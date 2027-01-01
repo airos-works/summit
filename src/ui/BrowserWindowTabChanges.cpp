@@ -414,12 +414,12 @@ int64 BrowserWindow::CurrentTabID(int64 id) const
 // session's tabs do. Its new identifier, or 0.
 int64 BrowserWindow::ReopenForUndo(const ClosedForUndo& closed)
 {
-    const uint32 container = closed.container && ContainerContext(closed.container) ? closed.container : 0;
+    if (GoneContainer(closed.container)) return 0;
     fRestoringState = closed.sessionState;
     fOpenDiscarded = true;
     fDiscardedTitle = closed.title;
     const int64 before = fNextID;
-    CreateTab(closed.url, false, nullptr, int32(std::min(closed.index, fTabs.size())), 0, 0, 0, container);
+    CreateTab(closed.url, false, nullptr, int32(std::min(closed.index, fTabs.size())), 0, 0, 0, closed.container);
     fOpenDiscarded = false;
     fDiscardedTitle.clear();
     auto* tab = fNextID == before ? nullptr : FindTabByID(fNextID - 1);

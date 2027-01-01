@@ -15,6 +15,7 @@
 #include <MenuItem.h>
 #include <MessageRunner.h>
 #include <PopUpMenu.h>
+#include <StringView.h>
 #include <algorithm>
 #include <cstdint>
 
@@ -64,6 +65,17 @@ void BrowserWindow::ReportHeldContainers()
     for (const auto& tab : fTabs) if (tab.container) held.insert(tab.container);
     for (const auto& closed : fClosedTabs) if (closed.container) held.insert(closed.container);
     Containers::Shared().SetHeld(uint64(reinterpret_cast<uintptr_t>(this)), std::move(held));
+}
+
+bool BrowserWindow::GoneContainer(uint32 container) const
+{
+    return container && !ContainerContext(container);
+}
+
+void BrowserWindow::DropOfGoneContainers(std::vector<PageRecord>& pages)
+{
+    if (std::erase_if(pages, [this](const auto& page) { return GoneContainer(ContainerOf(page)); }))
+        fStatus->SetText("Not reopened: its container has been removed.");
 }
 
 void BrowserWindow::ExpireClosedTemporaryTabs()

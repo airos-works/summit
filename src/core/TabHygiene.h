@@ -105,10 +105,11 @@ struct HygieneTab {
 // A tab for Profile::RecordCleanedTabs. Nothing has a default: no front end can
 // forget to say what it is.
 struct CleanedTab {
-    CleanedTab(std::string url, std::string title, std::string space, TabRecord record)
-        : url(std::move(url)), title(std::move(title)), space(std::move(space)), record(record) { }
+    CleanedTab(std::string url, std::string title, std::string space, uint32_t container, TabRecord record)
+        : url(std::move(url)), title(std::move(title)), space(std::move(space)), container(container), record(record) { }
     std::string url, title;
     std::string space; // its id, or "" as in the session
+    uint32_t container; // 0 for none: it opens again in it, or not at all
     TabRecord record;
 };
 

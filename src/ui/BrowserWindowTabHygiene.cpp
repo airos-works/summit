@@ -370,7 +370,7 @@ void BrowserWindow::CloseTabsWithUndo(const std::vector<int64>& ids, const std::
 
 void BrowserWindow::NoteTabClosing(const Tab& tab, size_t index)
 {
-    const auto page = fBulkClose.pending.contains(tab.id) ? ListedPage(tab) : std::nullopt;
+    const auto page = fBulkClose.pending.contains(tab.id) && !GoneContainer(tab.container) ? ListedPage(tab) : std::nullopt;
     if (page) fBulkClose.closed.push_back({ index, page->url, page->title, tab.sessionState, tab.group, tab.container, tab.id, tab.name, tab.icon, tab.space });
 }
 
@@ -383,7 +383,7 @@ void BrowserWindow::BulkCloseSettled(int64 id)
     if (done.cleaned && !fPrivate) {
         std::vector<CleanedTab> pages;
         // NoteTabClosing has left the others out.
-        for (const auto& closed : done.closed) pages.emplace_back(closed.url, closed.title, closed.space, TabRecord::Allowed);
+        for (const auto& closed : done.closed) pages.emplace_back(closed.url, closed.title, closed.space, closed.container, TabRecord::Allowed);
         fShared->Change([&](Profile& profile) {
             profile.RecordCleanedTabs(std::move(pages), TabUseNow());
             return SharedProfile::kClosedSessionsChanged;
@@ -680,12 +680,13 @@ void BrowserWindow::TabHygieneCommand(const BMessage& message)
             }
             return restore.empty() ? 0u : uint32(SharedProfile::kClosedSessionsChanged);
         });
+        DropOfGoneContainers(restore);
         for (size_t i = 0; i < restore.size(); ++i) {
             // One comes to the front; all of them wait unloaded.
             const bool front = restore.size() == 1;
             fOpenDiscarded = !front;
             fDiscardedTitle = restore[i].title;
-            CreateTab(restore[i].url, front, nullptr, -1);
+            CreateTab(restore[i].url, front, nullptr, -1, 0, 0, 0, ContainerOf(restore[i]));
             fOpenDiscarded = false;
             fDiscardedTitle.clear();
         }

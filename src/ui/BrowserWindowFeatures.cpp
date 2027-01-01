@@ -2306,12 +2306,11 @@ void BrowserWindow::ReopenProfileTab()
         closed.erase(std::next(last).base());
         return SharedProfile::kClosedSessionsChanged;
     });
-    if (!page) return;
+    if (!page || GoneContainer(ContainerOf(*page))) return;
     fRestoringState = page->sessionState;
     const int64 before = fNextID;
-    // In its container again, unless that is gone.
-    const uint32 container = page->closedPlace && ContainerContext(page->closedPlace->container) ? page->closedPlace->container : 0;
-    CreateTab(page->url, true, nullptr, -1, 0, 0, 0, container);
+    // In its container again.
+    CreateTab(page->url, true, nullptr, -1, 0, 0, 0, ContainerOf(*page));
     RestoreCreatedTab(before, *page, index);
     fWebKitContext->NotifySessionsChanged();
 }
@@ -2365,6 +2364,8 @@ void BrowserWindow::SessionsCommand(const BMessage& message, uint64 identifier)
     }
     fWebKitContext->NotifySessionsChanged();
     if (method == "forget") { respond(nullptr); return; }
+    DropOfGoneContainers(taken->tabs);
+    if (taken->tabs.empty()) { RespondToCommand(identifier, B_ERROR); return; }
     taken->time = static_cast<int64>(std::time(nullptr));
     BMessage open(B_WEBKIT_BROWSER_COMMAND);
     open.AddUInt64("identifier", identifier);
@@ -2379,7 +2380,7 @@ void BrowserWindow::SessionsCommand(const BMessage& message, uint64 identifier)
     auto reopen = std::find_if(fClosedTabs.rbegin(), fClosedTabs.rend(), [&](const ClosedTab& closed) { return closed.page.url == url; });
     if (reopen != fClosedTabs.rend()) fClosedTabs.erase(std::next(reopen).base());
     const auto& page = taken->tabs.front();
-    if (page.closedPlace && ContainerContext(page.closedPlace->container)) open.AddUInt32("container", page.closedPlace->container);
+    if (ContainerOf(page)) open.AddUInt32("container", ContainerOf(page));
     fRestoringState = page.sessionState;
     const int64 before = fNextID;
     OpenTabsForCommand(open, identifier, false);

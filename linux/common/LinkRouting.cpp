@@ -335,7 +335,7 @@ void Browser::closeUnusedSmallWindows()
         for (const auto& tab : window.fTabs) {
             ids.push_back(tab->fId);
             if (!window.fPrivate && !window.fTor && !tab->fUrl.empty() && tab->fUrl != "about:blank")
-                records.emplace_back(tab->closedURL(), tab->fTitle, tab->fSpace, tab->mayRecord());
+                records.emplace_back(tab->closedURL(), tab->fTitle, tab->fSpace, tab->fContainer, tab->mayRecord());
         }
         g_message("Summit: closed a small window not used for %d hours", hours);
         fProfile.RecordCleanedTabs(std::move(records), now);

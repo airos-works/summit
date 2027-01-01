@@ -434,7 +434,7 @@ size_t Store::ForgetGoneContainers(const ContainerList& list)
         if (!key.starts_with(kPrefix)) return false;
         const auto* end = key.data() + key.size();
         const auto [after, error] = std::from_chars(key.data() + kPrefix.size(), end, id);
-        return error == std::errc() && after != end && *after == ' ' && id && id < list.next && !list.containers.contains(id);
+        return error == std::errc() && after != end && *after == ' ' && list.Gone(id);
     });
 }
 

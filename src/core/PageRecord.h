@@ -81,6 +81,8 @@ struct PageRecord {
     std::shared_ptr<const ClosedPlace> closedPlace {};
     bool operator==(const PageRecord&) const = default;
 };
+// A closed or cleaned tab's container, 0 for none.
+inline uint32_t ContainerOf(const PageRecord& page) { return page.closedPlace ? page.closedPlace->container : 0; }
 constexpr size_t kMaxEarlierVisits = 60;
 // The largest sessionState kept for a tab (the engine drops the oldest
 // entries to stay within it on air/OS), and for all tabs of a profile file

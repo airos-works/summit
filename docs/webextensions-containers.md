@@ -48,6 +48,11 @@ container (the default), a new temporary container, or one of the
 containers. Links, Open Link in New Tab and tabs that already have a
 container are not affected; private and Tor windows never use one.
 
+The closed tabs and windows and the archived tabs of a deleted container leave
+their lists, and Undo does not bring its tabs back: a tab never opens again
+outside the container it was in. The same is done at start for containers that an
+older version deleted, when the whole list of containers could be read.
+
 These changes go through the engine as an extension's
 `contextualIdentities.create`, `update` and `remove` do, so extensions hear
 `onCreated`, `onUpdated` and `onRemoved` for them.

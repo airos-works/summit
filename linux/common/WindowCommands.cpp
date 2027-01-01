@@ -230,7 +230,7 @@ bool Window::clearSpace(const std::string& space)
             std::vector<summit::CleanedTab> records;
             for (uint64_t id : ids)
                 if (const Tab* tab = open->find(id); tab && !tab->fUrl.empty())
-                    records.emplace_back(tab->closedURL(), tab->fTitle, tab->fSpace, tab->mayRecord());
+                    records.emplace_back(tab->closedURL(), tab->fTitle, tab->fSpace, tab->fContainer, tab->mayRecord());
             browser->fProfile.RecordCleanedTabs(std::move(records), summit::TabUseNow());
             browser->fPages->refresh(summit::kArchivePage);
             open->closeTogether(ids, {}, true);

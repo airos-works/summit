@@ -611,7 +611,8 @@ void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnA
         // A whole closing window already has a single sessions record; the
         // clean-up's tabs go to Recently Cleaned (#633).
         uint64_t closedSession = 0;
-        if (!tab.unrecorded() && tab.answered() && !fForgetClosed && !fClosing && !fCleaning && !fBrowser->fQuitting && !tab.fUrl.empty()) {
+        if (!tab.unrecorded() && tab.answered() && !fForgetClosed && !fClosing && !fCleaning && !fBrowser->fQuitting && !tab.fUrl.empty()
+            && !fBrowser->containerGone(tab.fContainer)) {
             // Reopened in its container (#634).
             const auto before = fBrowser->fProfile.lastClosedSessionID;
             auto page = fBrowser->closedPage(tab);
@@ -1097,7 +1098,7 @@ void Window::cleanUp()
                 continue;
             ids.push_back(tab->fId);
             // Its address and title (it comes back as a new page).
-            records.emplace_back(tab->closedURL(), tab->fTitle, tab->fSpace, tab->mayRecord());
+            records.emplace_back(tab->closedURL(), tab->fTitle, tab->fSpace, tab->fContainer, tab->mayRecord());
         }
         if (!ids.empty()) {
             g_message("Summit: closed %zu tabs not used for a while", ids.size());
@@ -2680,6 +2681,9 @@ std::string Browser::open(WPEDisplay* display)
     webkit_web_context_set_preferred_languages(fContext, systemLanguages().data());
 
     loadContainers();
+    // What containers left that were deleted by an older version.
+    if (const auto list = fProfileWritable ? sincelastvisit::ReadContainerList(fDataDir / "containers" / "containers.json") : std::nullopt)
+        forgetContainerTabs([&](uint32_t id) { return list->Gone(id); });
     openContainerHistories();
     resolveContainerRules();
     fTabCards = std::make_unique<TabCards>(*this);
@@ -4210,7 +4214,7 @@ void Browser::closeWindow(Window& window)
         std::vector<summit::PageRecord> pages;
         std::vector<uint32_t> containers;
         for (auto& tab : window.tabs()) {
-            if (!tab->unrecorded() && tab->answered() && !window.needsNoTab(*tab)) {
+            if (!tab->unrecorded() && tab->answered() && !window.needsNoTab(*tab) && !containerGone(tab->fContainer)) {
                 pages.push_back(closedPage(*tab));
                 auto place = window.closedPlace(*tab);
                 place.selected = tab.get() == window.selected();
@@ -5911,14 +5915,17 @@ void Browser::reopenCleaned(Window& window, const std::string& id)
     const auto page = fProfile.TakeCleanedTab(id);
     if (!page)
         return;
-    // In its space, when that is still there, and in the space's container.
-    uint32_t container = 0;
+    std::vector<summit::PageRecord> kept { *page };
+    dropOfGoneContainers(kept, &window);
+    if (kept.empty()) {
+        fPages->refresh(summit::kArchivePage);
+        saveSoon();
+        return;
+    }
+    // In its container, and in its space when that is still there.
     const auto place = page->closedPlace;
     const bool placed = window.spacesOn() && place && summit::HasSpace(fSpaces, place->space);
-    if (placed)
-        if (const auto& space = summit::ResolveSpace(fSpaces, place->space); space.container && findContainer(space.container))
-            container = space.container;
-    Tab& tab = openTab(window, page->url, false, 0, container, page->sessionState);
+    Tab& tab = openTab(window, page->url, false, 0, summit::ContainerOf(*page), page->sessionState);
     tab.fAwaitsAnswer = false;
     if (placed && tab.fSpace != place->space) {
         tab.fSpace = place->space;
@@ -6052,8 +6059,11 @@ std::optional<ClosedSession> Browser::takeClosed(uint64_t id)
     return taken;
 }
 
-std::vector<Tab*> Browser::reopen(const ClosedSession& session, Window* window)
+std::vector<Tab*> Browser::reopen(ClosedSession session, Window* window)
 {
+    dropOfGoneContainers(session.tabs, window);
+    if (session.tabs.empty())
+        return { };
     if (session.window) {
         Window* made = newNormalWindow();
         if (!made)
@@ -6066,7 +6076,7 @@ std::vector<Tab*> Browser::reopen(const ClosedSession& session, Window* window)
         for (auto& page : session.tabs) {
             if (page.closedPlace && page.closedPlace->selected)
                 selected = tabs.size();
-            // In its container again (#634), unless that is gone.
+            // In its container again (#634).
             tabs.push_back(&made->newTab(page.url, false, nullptr, 0, closedContainer(page.closedWindowTabID), page.title, page.sessionState));
             tabs.back()->fAwaitsAnswer = false;
             restoreName(*tabs.back(), page);

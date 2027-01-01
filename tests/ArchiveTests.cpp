@@ -17,9 +17,9 @@ static void Check(bool value, const char* label)
     if (!value) { std::cerr << "FAIL " << label << '\n'; std::exit(1); }
 }
 
-static CleanedTab Tab(const std::string& url, const std::string& space = {}, TabRecord record = TabRecord::Allowed)
+static CleanedTab Tab(const std::string& url, const std::string& space = {}, TabRecord record = TabRecord::Allowed, uint32_t container = 0)
 {
-    return { url, "Title of " + url, space, record };
+    return { url, "Title of " + url, space, container, record };
 }
 
 static Profile Read(const Json& file)
@@ -97,7 +97,7 @@ static void Kept()
     Check(mixed.recentlyCleaned.size() == 2 && mixed.Serialize().find("hidden.test") == std::string::npos && RenderArchivePage(SelectArchivePage(mixed), 2000, {}, "token").find("hidden.test") == std::string::npos,
         "private, off the record and undecided ones are dropped");
     Profile secret;
-    secret.RecordCleanedTabs({ { "https://me:word@a.test/", "https://me:word@a.test/", "", TabRecord::Allowed } }, 1000);
+    secret.RecordCleanedTabs({ { "https://me:word@a.test/", "https://me:word@a.test/", "", 0, TabRecord::Allowed } }, 1000);
     Check(secret.Serialize().find("word@") == std::string::npos, "no passwords in the file");
 }
 
@@ -201,9 +201,53 @@ static void Page()
     Check(profile.ClearCleanedTabs() == 1 && render().find("not used for a while") != std::string::npos, "empty");
 }
 
+static void InContainers()
+{
+    Profile profile;
+    const auto add = [&](const std::string& url, uint32_t container, int64_t now) { profile.RecordCleanedTabs({ Tab(url, "", TabRecord::Allowed, container) }, now); };
+    profile.RecordCleanedTabs({ Tab("https://mail.test/", "", TabRecord::Allowed, 2), Tab("https://mail.test/", "", TabRecord::Allowed, 3), Tab("https://mail.test/") }, 1000);
+    std::set<std::string> ids;
+    for (const auto& page : profile.recentlyCleaned) ids.insert(ArchiveID(page));
+    Check(ids.size() == 3, "the same address in several containers");
+    add("https://a.test/", 2, 2000);
+    const auto containers = [](const Profile& profile) {
+        std::string all;
+        for (const auto& page : profile.recentlyCleaned) all += std::to_string(ContainerOf(page)) + " ";
+        return all;
+    };
+    auto file = Json::parse(profile.Serialize());
+    Check(containers(Read(file)) == "2 3 0 2 ", "kept with their containers");
+    // A version that doesn't know them writes archivedTabs without, and adds its own.
+    for (auto& entry : file["archivedTabs"]) entry.erase("container");
+    file["archivedTabs"].push_back({ { "url", "https://new.test/" }, { "title", "" }, { "visited", 3000 } });
+    file["recentlyCleaned"].push_back({ { "url", "https://new.test/" }, { "title", "" }, { "visited", 3000 } });
+    Check(containers(Read(file)) == "2 3 0 2 0 ", "and through an older version");
+    file["archivedContainers"] = { { "x", 5 }, { ArchiveID(profile.recentlyCleaned[0]), "2" } };
+    Check(containers(Read(file)) == "0 0 0 0 0 ", "odd ones left out");
+
+    // Closed tabs and a closed window, one tab of it in the container.
+    const auto closed = [](const std::string& url, uint32_t container) {
+        PageRecord page { url, "" };
+        ClosedPlace place;
+        place.container = container;
+        page.closedPlace = std::make_shared<const ClosedPlace>(place);
+        return page;
+    };
+    profile.RecordClosedSession({ closed("https://a.test/", 2) }, false, 0);
+    profile.RecordClosedSession({ closed("https://b.test/", 3) }, false, 0);
+    profile.RecordClosedSession({ closed("https://c.test/", 2), closed("https://d.test/", 3), closed("https://e.test/", 0) }, true, 0);
+    profile.RecordClosedSession({ closed("https://f.test/", 2), closed("https://g.test/", 2) }, true, 0);
+    Check(profile.ForgetContainers([](uint32_t container) { return container == 2; }), "a container gone");
+    Check(containers(profile) == "3 0 ", "its cleaned tabs go, others stay");
+    Check(profile.closedSessions.size() == 2 && profile.closedSessions[0].tabs[0].url == "https://b.test/" && profile.closedSessions[1].tabs.size() == 2
+        && profile.closedSessions[1].tabs[0].url == "https://d.test/", "its closed tabs too");
+    Check(!profile.ForgetContainers([](uint32_t container) { return container == 2 || !container; }), "no more of it, and none is no container");
+}
+
 int main()
 {
     Kept();
+    InContainers();
     Cleared();
     Page();
     std::cout << checks << " archive checks passed\n";

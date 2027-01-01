@@ -149,7 +149,7 @@ TABS_JNI(void, recordArchived)(JNIEnv* env, jclass, jstring list)
 {
     std::vector<summit::CleanedTab> pages;
     for (const auto& page : List(ToString(env, list)))
-        pages.emplace_back(page.value("url", ""), page.value("title", ""), page.value("space", ""), Record(page));
+        pages.emplace_back(page.value("url", ""), page.value("title", ""), page.value("space", ""), 0, Record(page));
     std::lock_guard lock(gLock);
     gProfile.RecordCleanedTabs(std::move(pages), summit::TabUseNow());
 }

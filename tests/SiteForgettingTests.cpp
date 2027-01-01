@@ -134,7 +134,7 @@ int main()
     // here until it is put in one list or the other.
     const std::set<std::string> perSite = { "history", "typedRedirects", "siteZoom", "trustedCertificates", "sitePermissions", "crossSiteCookieSites",
         "contentBlockingOff", "siteShields", "fingerprintingOff", "protocolHandlers", "declinedProtocolHandlers", "passwordNever",
-        "translation", "sinceLastVisit", "externalApplications", "closedSessions", "containerRules", "recentlyCleaned", "archivedTabs", "neverSuggest", "tabPreferences", "energySaver", "pageTweaks", "pageTweakLooks", "localPageScripts",
+        "translation", "sinceLastVisit", "externalApplications", "closedSessions", "containerRules", "recentlyCleaned", "archivedTabs", "archivedContainers", "neverSuggest", "tabPreferences", "energySaver", "pageTweaks", "pageTweakLooks", "localPageScripts",
         "mutedSites", "autoPictureInPicture", "darkPages", "darkPageSites", "startPages", "linkRouting", "liveFolders", "feedFolders", "liveFolderDrafts", "sentTabs" };
     const std::set<std::string> notPerSite = { "version", "windows", "tabs", "selected", "bookmarks", "bookmarkTree", "readingList", "homeURL",
         "showBookmarksBar", "verticalTabs", "verticalTabsCollapsed", "verticalTabsWidth", "extensionSidebarWidth", "addressInSidebar", "pins", "pinsJoined", "spaces", "spaceThemes", "spaceThemesLost", "spaceHours", "readerLook", "lostSettings", "spaceContainers", "spaceLocks", "sidebarSide", "compactMode", "showVpnButton", "spellingLanguage", "zoomTextOnly", "caretBrowsing", "reduceMotion", "increaseContrast",

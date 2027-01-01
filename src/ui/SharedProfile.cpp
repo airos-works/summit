@@ -75,6 +75,7 @@ SharedProfile::SharedProfile(std::filesystem::path path) : fPath(std::move(path)
         // Those of containers that are gone go at once. Read before the engine
         // opens the list.
         auto containers = sincelastvisit::ReadContainerList(fPath.parent_path() / "WebKit" / "Containers" / "containers.json");
+        if (containers && fProfile.ForgetContainers([&](uint32_t id) { return containers->Gone(id); })) { ++fRevision; fUnsavedOtherChanges = true; }
         std::thread([store = fSinceLastVisit.get(), keepDays, enabled, containers = std::move(containers)] {
             store->Load();
             if (containers) store->ForgetGoneContainers(*containers);

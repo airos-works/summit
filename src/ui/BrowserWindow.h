@@ -1176,6 +1176,9 @@ private:
     // The engine context for a tab of container (0: the window's own); null
     // when that container is gone.
     std::shared_ptr<BWebKitContext> ContainerContext(uint32 container) const;
+    // Of a container that has been removed: a closed tab of it does not open again outside it.
+    bool GoneContainer(uint32 container) const;
+    void DropOfGoneContainers(std::vector<PageRecord>& pages);
     // kContainersChanged: tabs of a removed container close, the rest redraw.
     void ContainersChanged(const BMessage&);
     // A "New Container Tab" style submenu of the containers, each item

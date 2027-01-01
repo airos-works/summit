@@ -107,7 +107,7 @@ void BrowserWindow::LookAtSmallWindow()
         if (const auto page = ListedPage(*tab); page && !page->url.starts_with("summit:"))
             fShared->Change([&](Profile& profile) {
                 std::vector<CleanedTab> pages;
-                pages.emplace_back(page->url, page->title, tab->space, window.record);
+                pages.emplace_back(page->url, page->title, tab->space, tab->container, window.record);
                 profile.RecordCleanedTabs(std::move(pages), now);
                 return SharedProfile::kClosedSessionsChanged;
             });

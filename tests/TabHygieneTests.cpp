@@ -188,7 +188,7 @@ int main()
         profile.tabPreferences.returnToOpener = true;
         profile.tabPreferences.linkPreviewClick = "alt";
         std::vector<CleanedTab> cleaned;
-        for (int i = 0; i < 2005; ++i) cleaned.push_back({ "https://old.example/" + std::to_string(i), "Old", "", TabRecord::Allowed });
+        for (int i = 0; i < 2005; ++i) cleaned.push_back({ "https://old.example/" + std::to_string(i), "Old", "", 0, TabRecord::Allowed });
         profile.RecordCleanedTabs(cleaned, 1700001000);
         Expect(profile.recentlyCleaned.size() == Profile::kMaxRecentlyCleaned
             && profile.recentlyCleaned.front().url == "https://old.example/5" && profile.recentlyCleaned.back().visited == 1700001000,
@@ -205,7 +205,7 @@ int main()
             "nor is it forgotten when no tab's site has answered");
         read.ForgetClosedPages([](const PageRecord& page, int64_t) { return page.url.ends_with("/7"); });
         Expect(read.recentlyCleaned.size() == Profile::kMaxRecentlyCleaned - 1, "forgetting pages reaches Recently Cleaned");
-        read.RecordCleanedTabs({ { "https://new.example/", "New", "", TabRecord::Allowed } }, 1700002000);
+        read.RecordCleanedTabs({ { "https://new.example/", "New", "", 0, TabRecord::Allowed } }, 1700002000);
         read.ForgetVisitsSince(1700001500);
         Expect(read.recentlyCleaned.size() == Profile::kMaxRecentlyCleaned - 1 && read.recentlyCleaned.back().visited == 1700001000,
             "clearing recent history reaches Recently Cleaned");

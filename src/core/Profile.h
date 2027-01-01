@@ -589,9 +589,10 @@ struct Profile {
     } tabPreferences;
     // Recently Cleaned (#633), the archive (#1355): tabs "Close tabs not used
     // for" closed, oldest first, at most kMaxRecentlyCleaned and a MiB. Each
-    // one's visited is when, and its closedPlace has the space it was in and
-    // nothing else. spacelock::MayShow says which may be listed. In the file
-    // the latest 100 are as older versions know them, and all in archivedTabs.
+    // one's visited is when, and its closedPlace has the space and the container
+    // it was in and nothing else. spacelock::MayShow says which may be listed. In the file
+    // the latest 100 are as older versions know them, and all in archivedTabs;
+    // archivedContainers has the containers, which those carry along.
     std::vector<PageRecord> recentlyCleaned;
     static constexpr size_t kMaxRecentlyCleaned = 2000;
     // Every way that closes tabs for the person (unused, a cleared space, small
@@ -601,6 +602,9 @@ struct Profile {
     std::optional<PageRecord> TakeCleanedTab(std::string_view id);
     // "Clear": all but those of locked spaces. How many went.
     size_t ClearCleanedTabs();
+    // Containers that are gone: their closed tabs and windows and cleaned tabs
+    // go, which would otherwise open again outside them. Whether any did.
+    bool ForgetContainers(const std::function<bool(uint32_t container)>& gone);
     // Push messages (#148) arrive only while Summit runs: closing the last
     // window leaves it running without windows while a site may notify.
     // File › Quit still quits.

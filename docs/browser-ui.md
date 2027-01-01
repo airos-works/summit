@@ -378,7 +378,9 @@ that page (`BrowserWindow::NewTabIndex`, `JoinGroup`).
   in the space's menu.
 - **The archive's page** (#1355), `summit:archive`, lists them by day with the
   address, the time and the space, and has a search field. Opening one puts it
-  back in its space if that is still there. Tabs of locked spaces are not shown.
+  back in its space if that is still there, and in the container it was in. When
+  a container is deleted, its tabs leave the list. What was cleaned by an older
+  version has no container noted and opens without one. Tabs of locked spaces are not shown.
   Private and Tor windows and off-the-record tabs put nothing there. A tab whose
   off-the-record question is still open, or whose https site has not answered
   yet (its answer can ask for no record), is not due for clean-up and stays open

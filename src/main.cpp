@@ -1016,7 +1016,7 @@ public:
             // A removed container's rules, and the choice of it for new tabs, go (#634, #635).
             if (!strcmp(message->GetString("event", ""), "removed")) ForgetContainer(message->GetUInt32("container", 0));
             // Nothing of an older one that had its number.
-            else if (!strcmp(message->GetString("event", ""), "created")) fShared->SinceLastVisit().ForgetContainer(message->GetUInt32("container", 0));
+            else if (!strcmp(message->GetString("event", ""), "created")) ForgetContainerRecords(message->GetUInt32("container", 0));
             ResolveContainerRules();
             SendPreferencesState();
             BMessage changed(summit::kContainersChanged);
@@ -1439,6 +1439,8 @@ public:
                 auto& closed = profile.closedSessions;
                 auto last = std::find_if(closed.rbegin(), closed.rend(), [](const auto& session) { return session.window; });
                 if (last == closed.rend()) return 0;
+                // Not outside a container that is gone.
+                std::erase_if(last->tabs, [](const auto& page) { return summit::ContainerOf(page) && !summit::Containers::Shared().Context(summit::ContainerOf(page)); });
                 options.session = summit::ReopenedWindow(std::move(last->tabs));
                 closed.erase(std::next(last).base());
                 return summit::SharedProfile::kClosedSessionsChanged;
@@ -4040,6 +4042,17 @@ private:
         if (!fWebKitContext || fWebKitContext->GetContainers(engine) != B_OK) return false;
         return std::any_of(engine.begin(), engine.end(), [&](const BWebKitContainer& entry) { return entry.identifier == container; });
     }
+    // What is remembered of a container's pages and its closed tabs.
+    void ForgetContainerRecords(uint32 container)
+    {
+        fShared->SinceLastVisit().ForgetContainer(container);
+        bool closed = false;
+        fShared->Change([&](summit::Profile& profile) -> uint32 {
+            closed = profile.ForgetContainers([&](uint32_t gone) { return gone == container; });
+            return closed ? summit::SharedProfile::kClosedSessionsChanged : 0;
+        });
+        if (closed && fWebKitContext) fWebKitContext->NotifySessionsChanged();
+    }
     // A container that is gone: its rules, the choice of it for new tabs,
     // and its place in the list of temporary ones.
     void ForgetContainer(uint32 container)
@@ -4047,7 +4060,7 @@ private:
         if (!container) return;
         fTemporaryMade.erase(container);
         fShared->ForgetContainerHistory(container);
-        fShared->SinceLastVisit().ForgetContainer(container);
+        ForgetContainerRecords(container);
         std::vector<summit::ContainerRule> rules;
         std::set<uint32> temporary;
         fShared->Change([&](summit::Profile& profile) -> uint32 {

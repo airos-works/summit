@@ -3261,6 +3261,11 @@ void BrowserWindow::ContainersChanged(const BMessage& message)
         std::vector<int64> doomed;
         for (const auto& tab : fTabs) if (removed && tab.container == removed) doomed.push_back(tab.id);
         for (auto id : doomed) CloseTab(id);
+        // And none that was closed opens again, by Undo neither.
+        const auto was = [&](const auto& closed) { return removed && closed.container == removed; };
+        std::erase_if(fClosedTabs, was);
+        std::erase_if(fClosedDetails, was);
+        std::erase_if(fUndoTabs, was);
     }
     RefreshChrome();
 }
@@ -4202,7 +4207,7 @@ void BrowserWindow::WebKitCloseCommitted(const BMessage& message)
 #if SUMMIT_MODERN_WEBKIT
         {
             std::vector<PageRecord> closed;
-            for (const auto& tab : fTabs) if (auto page = ListedPage(tab)) {
+            for (const auto& tab : fTabs) if (auto page = ListedPage(tab); page && !GoneContainer(tab.container)) {
                 closed.push_back(std::move(*page));
                 closed.back().sessionState = tab.sessionState;
                 closed.back().tabName = tab.name;
@@ -4367,7 +4372,11 @@ void BrowserWindow::FinishCloseTab(int64 id)
 #else
         const bool forgotten = false;
 #endif
-        if (const auto page = ListedPage(fTabs[i]); page && !forgotten) {
+        if (const auto page = ListedPage(fTabs[i]); page && !forgotten
+#if SUMMIT_MODERN_WEBKIT
+            && !GoneContainer(fTabs[i].container)
+#endif
+            ) {
 #if SUMMIT_MODERN_WEBKIT
             UpdateSessionState(fTabs[i]);
             fClosedTabs.push_back({*page, fTabs[i].container, system_time(), id, i});
@@ -10697,10 +10706,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #if SUMMIT_MODERN_WEBKIT
                 ForgetClosedSessionTab(page.url);
                 fRestoringState = page.sessionState;
-                // In its container, if that is still there (#634).
-                const uint32 container = closed.container && ContainerContext(closed.container) ? closed.container : 0;
+                // In its container (#634).
+                if (GoneContainer(closed.container)) break;
                 const int64 before = fNextID;
-                CreateTab(page.url, true, nullptr, -1, 0, 0, 0, container);
+                CreateTab(page.url, true, nullptr, -1, 0, 0, 0, closed.container);
                 RestoreCreatedTab(before, page, closed.index);
                 // Undo Tab Change knows it as the tab it was.
                 if (closed.id && fNextID != before) fReopenedTabs[closed.id] = fNextID - 1;

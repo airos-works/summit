@@ -211,7 +211,7 @@ Tab* Window::reopenGone(uint64_t key)
     const ClosedPlace place = std::move(found->second);
     fGone.erase(found);
     std::erase(fGoneOrder, key);
-    // A temporary container that is gone took its pages with it (#634).
+    // A container that is gone took its pages with it (#634).
     if (place.container && !fBrowser->findContainer(place.container))
         return nullptr;
     Tab& tab = newTab(place.page.url, false, nullptr, 0, place.container, place.page.title, place.page.sessionState);
@@ -235,7 +235,7 @@ Tab* Window::reopenGone(uint64_t key)
     if (place.cleaned) {
         auto& cleaned = fBrowser->fProfile.recentlyCleaned;
         for (auto it = cleaned.rbegin(); it != cleaned.rend(); ++it)
-            if (it->url == place.page.url) {
+            if (it->url == place.page.url && summit::ContainerOf(*it) == place.container) {
                 cleaned.erase(std::next(it).base());
                 break;
             }

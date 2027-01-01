@@ -456,12 +456,27 @@ template<typename Part> static void Odd(Part part)
 static constexpr size_t kOlderCleaned = 100;
 static constexpr size_t kMaxHistoryPages = 2000;
 static std::string SpaceOf(const PageRecord& page) { return page.closedPlace ? page.closedPlace->space : std::string(); }
-static std::shared_ptr<const ClosedPlace> PlaceIn(const std::string& space)
+static std::shared_ptr<const ClosedPlace> PlaceIn(const std::string& space, uint32_t container = 0)
 {
-    if (space.empty() || space.size() > kMaxSpaceID) return {};
-    auto place = std::make_shared<ClosedPlace>();
-    place->space = space;
-    return place;
+    ClosedPlace place;
+    place.space = space;
+    place.container = container;
+    return CheckedPlace(std::move(place));
+}
+// Apart from archivedTabs, whose entries a version that doesn't know the
+// container writes without it: {ArchiveID: container}.
+static json EncodeArchiveContainers(const std::vector<PageRecord>& pages)
+{
+    json list = json::object();
+    for (const auto& page : pages) if (const auto container = ContainerOf(page)) list[ArchiveID(page)] = container;
+    return list;
+}
+static void DecodeArchiveContainers(const json& list, std::vector<PageRecord>& pages)
+{
+    if (!list.is_object() || list.empty()) return;
+    for (auto& page : pages)
+        if (const auto found = list.find(ArchiveID(page)); found != list.end() && found->is_number_unsigned() && found->get<uint64_t>() <= UINT32_MAX)
+            page.closedPlace = PlaceIn(SpaceOf(page), found->get<uint32_t>());
 }
 static json EncodeArchive(const std::vector<PageRecord>& pages, const std::vector<PageRecord>& history)
 {
@@ -1200,6 +1215,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             profile.recentlyCleaned = Decode(*cleaned, kOlderCleaned);
         if (auto archive = j.find("archivedTabs"); archive != j.end() && archive->is_array())
             profile.recentlyCleaned = DecodeArchive(*archive, std::move(profile.recentlyCleaned), profile.history);
+        if (auto containers = j.find("archivedContainers"); containers != j.end()) DecodeArchiveContainers(*containers, profile.recentlyCleaned);
         if (auto save = j.find("savePasswords"); save != j.end() && save->is_boolean()) profile.savePasswords = *save;
         if (auto suggest = j.find("suggestPasswords"); suggest != j.end() && suggest->is_boolean()) profile.suggestPasswords = *suggest;
         if (auto never = j.find("passwordNever"); never != j.end() && never->is_array() && never->size() <= 10000)
@@ -2757,6 +2773,7 @@ std::string Profile::Serialize(uint64_t count) const
             {"sentTabs", {{"waiting", sentTabs}, {"done", doneSentTabs}}}, {"mouse", mouse::ToJson(mouse)}, {"memorySaver", memorySaver},
             {"recentlyCleaned", Encode({ recentlyCleaned.end() - std::min(recentlyCleaned.size(), kOlderCleaned), recentlyCleaned.end() }, EncodeTab)},
             {"archivedTabs", EncodeArchive(recentlyCleaned, history)},
+            {"archivedContainers", EncodeArchiveContainers(recentlyCleaned)},
             {"neverSuggest", neverSuggest},
             {"backgroundNotifications", backgroundNotifications},
             {"savePasswords", savePasswords}, {"suggestPasswords", suggestPasswords}, {"passwordNever", passwordNever}, {"spellChecking", spellChecking},
@@ -3145,9 +3162,13 @@ void Profile::RecordCleanedTabs(std::vector<CleanedTab> tabs, int64_t now)
     for (auto& page : tabs) {
         if (page.record != TabRecord::Allowed || page.url.empty() || page.url == "about:blank" || page.url.size() > 65536 || page.title.size() > 65536
             || page.url.find('\0') != std::string::npos || SyncAuthorizationURL(page.url)) continue;
-        // Only the address, the title and the space: a cleaned tab comes back as a new page.
-        recentlyCleaned.push_back({page.url, page.title, now});
-        recentlyCleaned.back().closedPlace = PlaceIn(page.space);
+        // Only the address, the title, the space and the container: a cleaned tab comes back as a new page.
+        // The same address twice (in two containers): a second apart, which tells them apart (ArchiveID).
+        int64_t time = now;
+        for (auto last = recentlyCleaned.rbegin(); last != recentlyCleaned.rend();)
+            if (last->url == page.url && last->visited == time) { --time; last = recentlyCleaned.rbegin(); } else ++last;
+        recentlyCleaned.push_back({page.url, page.title, time});
+        recentlyCleaned.back().closedPlace = PlaceIn(page.space, page.container);
     }
     // So much that an older version has room for it beside the other settings it doesn't know.
     size_t kept = 0, bytes = 0;
@@ -3168,6 +3189,15 @@ std::optional<PageRecord> Profile::TakeCleanedTab(std::string_view id)
 size_t Profile::ClearCleanedTabs()
 {
     return std::erase_if(recentlyCleaned, [&](const auto& page) { return spacelock::MayShow(*this, page); });
+}
+
+bool Profile::ForgetContainers(const std::function<bool(uint32_t)>& gone)
+{
+    const auto was = [&](const PageRecord& page) { return ContainerOf(page) && gone(ContainerOf(page)); };
+    size_t removed = std::erase_if(recentlyCleaned, was);
+    for (auto& session : closedSessions) removed += std::erase_if(session.tabs, was);
+    std::erase_if(closedSessions, [](const ClosedSession& session) { return session.tabs.empty(); });
+    return removed;
 }
 
 std::string ArchiveID(const PageRecord& page)

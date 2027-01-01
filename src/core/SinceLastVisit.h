@@ -72,6 +72,7 @@ std::filesystem::path WatchFile(const std::filesystem::path& directory, const st
 struct ContainerList {
     std::set<uint64_t> containers;
     uint64_t next = 0; // the number the next one gets: no older one is this or above
+    bool Gone(uint64_t id) const { return id && id < next && !containers.contains(id); }
 };
 // Nothing unless the whole list was read: not for one that is missing, damaged
 // or a newer version's.

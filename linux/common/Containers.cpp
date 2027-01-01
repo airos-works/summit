@@ -167,7 +167,6 @@ void Browser::forgetContainer(uint32_t id)
 {
     if (!id)
         return;
-    const bool temporary = isTemporaryContainer(id);
     bool changed = std::erase_if(fProfile.containerRules, [id](const summit::ContainerRule& rule) { return rule.container == id; }) > 0;
     if (fProfile.newTabContainer == static_cast<int64_t>(id)) {
         fProfile.newTabContainer = summit::kNewTabsNoContainer;
@@ -176,11 +175,8 @@ void Browser::forgetContainer(uint32_t id)
     changed |= std::erase(fProfile.temporaryContainers, id) > 0;
     if (fContainerHistories)
         fContainerHistories->Removed(id);
-    fSinceLastVisit->forgetContainer(id);
+    forgetContainerRecords(id);
     fTemporaryMade.erase(id);
-    // Its closed tabs would reopen outside it.
-    if (temporary)
-        dropClosedTabs([id](uint32_t container, int64_t) { return container == id; });
     if (changed)
         saveSoon();
 }
@@ -459,6 +455,35 @@ void Browser::removeUnusedTemporaryContainers()
     }
     if (waiting)
         scheduleTemporaryCheck();
+}
+
+void Browser::forgetContainerRecords(uint32_t id)
+{
+    fSinceLastVisit->forgetContainer(id);
+    forgetContainerTabs([id](uint32_t container) { return container == id; });
+}
+
+bool Browser::containerGone(uint32_t id) const
+{
+    return id && !findContainer(id);
+}
+
+void Browser::forgetContainerTabs(const std::function<bool(uint32_t container)>& gone)
+{
+    std::erase_if(fClosedContainers, [&](const auto& entry) { return gone(entry.second.container); });
+    if (!fProfile.ForgetContainers(gone))
+        return;
+    saveSoon();
+    if (fExtensions)
+        fExtensions->sessionsChanged();
+}
+
+void Browser::dropOfGoneContainers(std::vector<summit::PageRecord>& pages, Window* window)
+{
+    if (!std::erase_if(pages, [this](const auto& page) { return containerGone(summit::ContainerOf(page)); }))
+        return;
+    if (window && window->delegate())
+        window->delegate()->notice("Not reopened: its container has been removed");
 }
 
 void Browser::dropClosedTabs(const std::function<bool(uint32_t container, int64_t closed)>& drop)
