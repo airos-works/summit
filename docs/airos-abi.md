@@ -63,6 +63,23 @@ Web Serial uses `cfsetispeed` and `cfsetospeed` to set the baud rate.
 The arm64 and x86_64 4896 images both export these unversioned symbols
 from `libroot.so`. The 4896 `termios.h` matches both 5095 SDKs.
 
+The features of January 2027 (#1354 to #1377) added 45 names, the same on both
+architectures: 37 of `BMenuField`, and `BButton::SetPopUpMessage`,
+`BSplitView::ItemWeight`, `BTextView::LineHeight`, `BMenu::FindMarkedIndex`,
+`BNode::Sync`, `BMessage::SetInt32`, `BDateTimeFormat::Format` and
+`BFilePanel::SetMessage`. The libbe.so and libtracker.so of the published 4896
+images of both architectures export all of them, with the same symbol versions.
+`ProfileMenuField` derives from `BMenuField`, which brings in its virtual
+functions. `MenuField.h` is the same in 4896 and SDK 5104. The object is 336
+bytes with the headers of either, and the virtual tables of BMenuField (73
+slots) and BView (66) have the same functions in the same order in the
+libraries of both. On an x86_64 system of exactly 4896 a build of ac75de26b
+ran: the menus in Settings, the sidebar on the other side, a small window's
+button with its menu arrow, a name edited in its row, the export of page tweaks
+and a watched page with the time of its last check. `BMessage::SetInt32`, used
+in a second try, and the sync of a stored font file were not looked at. arm64
+was a static check.
+
 On the published x86_64 image of exactly 4896, pkgman installed all three
 packages rebuilt from the published payloads with the new requirement.
 It also updated Brotli. Summit launched and read a Desktop file through a
@@ -77,6 +94,11 @@ before packaging. The SDK sysroot contains boot/system/lib and develop headers.
 ```sh
 python3 tools/release/airos-abi.py "$ARCH" "$STAGE" "$SYSROOT"
 ```
+
+The check also runs on a local build, before front-end code lands: `STAGE` is
+then a folder with the `Summit` binary alone. A program for the check can be
+linked without the engine, with `-Wl,--unresolved-symbols=ignore-all`, so for
+the second architecture only the front end has to be compiled.
 
 A new import from a tracked library, a changed header, a missing input or
 an empty audit stops the build. The loader check runs separately. The audit
