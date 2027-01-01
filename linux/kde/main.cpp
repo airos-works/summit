@@ -593,6 +593,16 @@ void showPreferences(QWidget* parent, const std::string& page)
     developerForm->addRow(summit::kde::automationBox(developer));
     developerLayout->addWidget(developer);
     developerLayout->addWidget(summit::kde::mcpGroup(dialog));
+    auto* experimental = pages->addScrolled("experimental", QStringLiteral("Experimental"), "applications-science");
+    auto* minimap = new QCheckBox(QStringLiteral("Show a page minimap while scrolling"), dialog);
+    minimap->setChecked(Browser::shared().profile().pageMinimap);
+    QObject::connect(minimap, &QCheckBox::toggled, dialog, [](bool on) {
+        Browser::shared().profile().pageMinimap = on;
+        Browser::shared().applySettings();
+        Browser::shared().saveSoon();
+    });
+    experimental->addWidget(minimap);
+    experimental->addStretch();
     for (auto* page : { layout, lookLayout, tabsLayout, browsingLayout, privacyLayout, autofillLayout, developerLayout })
         page->addStretch();
     // A section the address field's settings rows name (#631).

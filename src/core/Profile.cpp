@@ -1129,6 +1129,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 std::pair { "shiftContextMenu", &profile.shiftContextMenu },
                 std::pair { "selectionSearchButton", &profile.selectionSearchButton },
                 std::pair { "hideToolbarWhileScrolling", &profile.hideToolbarWhileScrolling },
+                std::pair { "pageMinimap", &profile.pageMinimap },
                 std::pair { "pullToReload", &profile.pullToReload },
                 std::pair { "smallWindowsAbove", &profile.smallWindowsAbove },
                 std::pair { "backgroundNotifications", &profile.backgroundNotifications } })
@@ -2802,7 +2803,8 @@ std::string Profile::Serialize(uint64_t count) const
                 {"shareAcrossWindows", tabPreferences.shareAcrossWindows}, {"newTabsNextToCurrent", tabPreferences.newTabsNextToCurrent}, {"returnToOpener", tabPreferences.returnToOpener},
                 {"linkPreviewClick", tabPreferences.linkPreviewClick}, {"switchToOpen", tabPreferences.switchToOpen},
                 {"hoverCards", tabPreferences.hoverCards}, {"switcherCards", tabPreferences.switcherCards}}},
-            {"selectionSearchButton", selectionSearchButton}, {"hideToolbarWhileScrolling", hideToolbarWhileScrolling}, {"pullToReload", pullToReload},
+            {"selectionSearchButton", selectionSearchButton}, {"hideToolbarWhileScrolling", hideToolbarWhileScrolling},
+            {"pageMinimap", pageMinimap}, {"pullToReload", pullToReload},
             {"popUps", popUps}, {"smallWindowsAbove", smallWindowsAbove}, {"smallWindowHours", smallWindowHours},
             // Not in tabPreferences, where an older version would drop them.
             {"newTabsFirst", tabPreferences.newTabsFirst}, {"newTabsInGroup", tabPreferences.newTabsInGroup},

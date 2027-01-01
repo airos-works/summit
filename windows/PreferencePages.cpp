@@ -1424,6 +1424,10 @@ std::vector<PreferencePage> preferencePages(Application& app)
     pages.push_back(data(app));
     pages.push_back(compatibility(app));
     pages.push_back(developer(app));
+    PreferencePage experimental { "experimental", L"Experimental", L"\uE9D9" };
+    experimental.rows.push_back(toggle(app, "page-minimap", L"Show a page minimap while scrolling", app.profile.pageMinimap,
+        L"Highlights your position in a small overview of the page.", &Application::applyPageTools));
+    pages.push_back(std::move(experimental));
     return pages;
 }
 
@@ -1432,7 +1436,7 @@ std::string_view preferencePageFor(std::string_view section)
     if (section == "sync") return "autofill";
     if (section == "links") return "sites";
     if (section == "security") return "privacy";
-    for (std::string_view page : { "general", "browsing", "autofill", "containers", "since-last-visit", "shortcuts", "compatibility", "developer", "privacy", "network", "data", "sites", "languages" })
+    for (std::string_view page : { "general", "browsing", "autofill", "containers", "since-last-visit", "shortcuts", "compatibility", "developer", "experimental", "privacy", "network", "data", "sites", "languages" })
         if (page == section) return page;
     return {};
 }

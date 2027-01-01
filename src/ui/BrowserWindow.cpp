@@ -12700,6 +12700,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         tab->loadSuccessSequence = successSequence;
 #if SUMMIT_MODERN_WEBKIT
         RunSiteScript(*tab);
+        if (fPageMinimap && !fMobile) ApplyPageMinimap(*tab);
 #endif
         const char* successURL = nullptr;
         const char* successTitle = nullptr;

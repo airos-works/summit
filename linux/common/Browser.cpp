@@ -2045,7 +2045,7 @@ std::string_view preferencesPage(std::string_view section)
     if (section == "links") return "sites";
     if (section == "languages" || section == "since-last-visit") return "browsing";
     for (std::string_view page : { "appearance", "tabs", "browsing", "privacy", "autofill", "sites", "containers", "network", "sync", "shortcuts",
-             "developer" })
+             "developer", "experimental" })
         if (section == page) return page;
     return "general";
 }

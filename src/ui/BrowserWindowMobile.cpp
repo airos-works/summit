@@ -488,6 +488,10 @@ void BrowserWindow::SetMobileView(bool mobile)
 #endif
     auto& ui = fMobileUI;
     fMobile = mobile;
+#if SUMMIT_MODERN_WEBKIT
+    if (fPageMinimap)
+        for (auto& tab : fTabs) ApplyPageMinimap(tab);
+#endif
     fSuggestions->Hide();
     // A private window's bars are graphite, as a reminder.
     SetWindowSkin(this, mobile && fPrivate ? B_GRAPHITE_SKIN : B_PANEL_SKIN);

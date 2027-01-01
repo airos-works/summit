@@ -96,6 +96,7 @@ private:
     Application& fApp;
     std::vector<Controller> fControllers;
     bool fDark = false;
+    bool fMinimap = false;
     // Private windows' own, in memory, gone with the last of them.
     darkpages::Verdicts fPrivate;
     autopip::Controller fPictures;

@@ -943,6 +943,16 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     AddSection("sites", sites);
     AddSection("links", protocols);
     AddSection("developer", developer);
+#if SUMMIT_MODERN_WEBKIT
+    auto* experimental = new BGroupView("Experimental", B_VERTICAL, B_USE_DEFAULT_SPACING);
+    BLayoutBuilder::Group<>(experimental).SetInsets(B_USE_WINDOW_SPACING)
+        .Add(SectionTitle("experimental-title", "Experimental"))
+        .Add(new ProfileCheckBox("page-minimap", "Show a page minimap while scrolling", state.profile,
+            [](const Profile& profile) { return profile.pageMinimap; },
+            [](Profile& profile, bool on) { profile.pageMinimap = on; }))
+        .AddGlue();
+    AddSection("experimental", experimental);
+#endif
     fSections->ItemAt(0)->SetMarked(true);
     fSearch = new SettingsSearch(state.profile);
     pages->AddChild(fSearch);

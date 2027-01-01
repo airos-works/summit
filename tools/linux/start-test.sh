@@ -48,6 +48,26 @@ const timer = setInterval(() => {
     fetch(location.pathname + '-result?' + typeof globalThis.fromSummit);
 }, 25);
 </script>"""
+        if self.path.endswith('-minimap'):
+            body = b"""<!DOCTYPE html><title>Minimap</title><body style="height:500vh">
+<script>
+const report = value => fetch(location.pathname + '-result?' + value);
+const observer = new MutationObserver(() => {
+    const map = document.querySelector('html > div[inert][aria-hidden="true"]');
+    if (!map) return;
+    observer.disconnect();
+    clearInterval(scrolling);
+    const bounds = map.getBoundingClientRect();
+    if (globalThis.summitPageMinimap || map.shadowRoot || getComputedStyle(map).pointerEvents !== 'none'
+        || !bounds.width || bounds.width > 128 || bounds.height > innerHeight || bounds.right > innerWidth)
+        return report('bad-overlay');
+    new MutationObserver(() => { if (!map.isConnected) report('hidden'); })
+        .observe(document.documentElement, {childList:true});
+});
+observer.observe(document.documentElement, {childList:true});
+// The window and its scrollable area may still be settling at load.
+const scrolling = setInterval(() => scrollTo(0, scrollY ? 0 : innerHeight), 250);
+</script>"""
         if self.path.endswith('-extension'):
             port = self.server.server_port
             body = ''.join(f'<iframe src="{site}/frame"></iframe>' for site in ('', f'http://another-site.localhost:{port}', f'http://no-permission.localhost:{port}'))
@@ -218,6 +238,11 @@ script = lambda: [line.strip().split('-result?')[1] for line in open(work + '/as
 if not wait(script, 30) or script() != ['undefined']:
     sys.exit(f'approved site script did not run in isolation: {script()}')
 print('an approved site script changed the DOM in an isolated world')
+call('open_tab', url=f'{site}/{shell}-minimap')
+overview = lambda: [line.strip().split('-result?')[1] for line in open(work + '/asked') if f'/{shell}-minimap-result?' in line]
+if not wait(overview, 30) or overview() != ['hidden']:
+    sys.exit(f'page minimap did not appear and hide after scrolling: {overview()}')
+print('the isolated page minimap appeared and hid after scrolling')
 if os.environ.get('SUMMIT_START_TEST_RECORDS'):
     call('open_tab', url=f'{site}/{shell}-record')
     told = lambda: [line.strip().split('-recorded?')[1] for line in open(work + '/asked') if f'/{shell}-recorded?' in line]
@@ -393,6 +418,7 @@ for shell in gnome kde; do
     if [ -n "${SUMMIT_TEST_SHARED_TABS:-}" ]; then shared=true; fi
     cat > "$XDG_CONFIG_HOME/summit/profile.json" <<J
 {"version": 1, "bookmarks": [], "history": [], "tabs": [],
+ "pageMinimap": true,
  "pageTweaks": {"$HOST": {"script": "if (location.pathname === '/$shell-tweak') { globalThis.fromSummit = 1; document.documentElement.dataset.summit = 'ok'; }"}},
  "localPageScripts": {"$HOST": false},
  "tabPreferences": {"shareAcrossWindows": $shared},
