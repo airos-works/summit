@@ -113,13 +113,13 @@ selects one at launch. See [Summit for Linux](docs/linux.md).
 <!-- summit-android:builds:start -->
 ## Latest Android build
 
-Built automatically by CI from commit `906764b` on 2026-12-31 ([all files](https://github.com/airos-works/summit/releases/tag/latest-android)).
+Built automatically by CI from commit `9be3b76` on 2027-01-01 ([all files](https://github.com/airos-works/summit/releases/tag/latest-android)).
 
 | APK | For |
 |---|---|
-| [summit-0.1.0.git20261230.2042-universal.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20261230.2042-universal.apk) | Every Android 13+ device (all ABIs) |
-| [summit-0.1.0.git20261230.2042-arm64-v8a.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20261230.2042-arm64-v8a.apk) | ARM64 phones and tablets |
-| [summit-0.1.0.git20261230.2042-x86_64.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20261230.2042-x86_64.apk) | x86_64 emulators and Chromebooks |
+| [summit-0.1.0.git20261231.2346-universal.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20261231.2346-universal.apk) | Every Android 13+ device (all ABIs) |
+| [summit-0.1.0.git20261231.2346-arm64-v8a.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20261231.2346-arm64-v8a.apk) | ARM64 phones and tablets |
+| [summit-0.1.0.git20261231.2346-x86_64.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20261231.2346-x86_64.apk) | x86_64 emulators and Chromebooks |
 
 Open the APK on the device and allow installing from that app, or `adb install summit-*-universal.apk` ([Summit for Android](docs/android.md)).
 <!-- summit-android:builds:end -->
