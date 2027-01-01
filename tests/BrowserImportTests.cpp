@@ -361,7 +361,8 @@ static void DiscoveryTests(const fs::path& work)
     chromium(".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser");
     chromium("snap/chromium/common/chromium");
     chromium("snap/brave/12/.config/BraveSoftware/Brave-Browser");
-    fs::create_directory_symlink("12", home / "snap/brave/current");
+    if (!summit::MakeTestSymlink("12", home / "snap/brave/current", true))
+        fs::rename(home / "snap/brave/12", home / "snap/brave/current");
     firefox(".mozilla/firefox");
     firefox(".config/mozilla/firefox");
     firefox(".var/app/org.mozilla.firefox/.mozilla/firefox");
