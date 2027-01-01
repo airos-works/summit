@@ -92,7 +92,7 @@ internal fun ArchiveSettings(browser: Browser) {
   var hours by remember { mutableStateOf(SummitCore.setting("closeUnusedHours")) }
   var choosing by remember { mutableStateOf(false) }
   // The times are core/TabHygiene's kCloseUnusedChoices.
-  val choices = listOf("0" to "Never", "12" to "12 hours", "24" to "1 day", "168" to "7 days", "720" to "30 days")
+  val choices = listOf("0" to "Never", "8" to "8 hours", "12" to "12 hours", "24" to "1 day", "168" to "7 days", "720" to "30 days")
   SettingsLink("Archive tabs not used for", choices.firstOrNull { it.first == hours }?.second ?: "Never") { choosing = true }
   val count = remember(browser.archive.version) { browser.archive.pages().size }
   SettingsLink("Archived tabs", if (count == 0) "None" else "$count") { browser.showArchivedTabs?.invoke() }

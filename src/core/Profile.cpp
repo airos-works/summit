@@ -17,6 +17,7 @@
 #include "SyncRecords.h"
 #include "Favicon.h"
 #include "Shortcuts.h"
+#include "TabHygiene.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cctype>
@@ -913,6 +914,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
         if (auto tabs = j.find("verticalTabs"); tabs != j.end() && tabs->is_boolean()) profile.verticalTabs = tabs->get<bool>();
         if (auto collapsed = j.find("verticalTabsCollapsed"); collapsed != j.end() && collapsed->is_boolean())
             profile.verticalTabsCollapsed = collapsed->get<bool>();
+        if (Value(j, "sidebarSide", "") == "right") profile.sidebarSide = "right";
         if (auto address = j.find("addressInSidebar"); address != j.end() && address->is_boolean())
             profile.addressInSidebar = address->get<bool>();
         if (auto width = j.find("verticalTabsWidth"); width != j.end() && width->is_number_integer())
@@ -940,6 +942,16 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             for (const auto& [id, container] : containers->items())
                 if (profile.spaces.contains(id) && container.is_number_unsigned() && container.get<uint64_t>() <= UINT32_MAX)
                     profile.spaceContainers[id] = container.get<uint32_t>();
+        if (auto locks = j.find("spaceLocks"); locks != j.end() && locks->is_object()) {
+            if (auto ids = locks->find("spaces"); ids != locks->end() && ids->is_array())
+                for (const auto& id : *ids)
+                    if (id.is_string() && !id.get_ref<const std::string&>().empty() && id.get_ref<const std::string&>().size() <= kMaxSpaceID
+                        && profile.spaceLocks.spaces.size() < 4 * kMaxSpaces)
+                        profile.spaceLocks.spaces.insert(id.get<std::string>());
+            if (auto minutes = locks->find("minutes"); minutes != locks->end() && minutes->is_number_integer())
+                profile.spaceLocks.minutes = int(std::clamp<int64_t>(minutes->get<int64_t>(), 0, 24 * 60));
+            profile.spaceLocks.withScreen = Value(*locks, "withScreen", true);
+        }
         if (auto pins = j.find("pins"); pins != j.end() && pins->is_object()) {
             profile.pins = DecodePins(*pins);
             profile.pinsKept = true;
@@ -989,6 +1001,8 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             if (auto value = j.find(name); value != j.end() && value->is_boolean()) *field = value->get<bool>();
         if (auto popUps = j.find("popUps"); popUps != j.end() && popUps->is_string() && (*popUps == "tabs" || *popUps == "windows"))
             profile.popUps = *popUps;
+        if (auto hours = j.find("smallWindowHours"); hours != j.end() && hours->is_number_integer())
+            profile.smallWindowHours = SmallWindowHours(int(std::clamp<int64_t>(hours->get<int64_t>(), 0, 1000)));
         // Page Tweaks (#637): unusable hosts and values are left out.
         if (auto tweaks = j.find("pageTweaks"); tweaks != j.end() && tweaks->is_object())
             for (const auto& [name, item] : tweaks->items()) {
@@ -1065,6 +1079,8 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             flag("returnToOpener", prefs.returnToOpener);
             flag("hoverCards", prefs.hoverCards);
             flag("switcherCards", prefs.switcherCards);
+            prefs.newTabsFirst = Value(j, "newTabsFirst", false);
+            prefs.newTabsInGroup = Value(j, "newTabsInGroup", false);
             if (auto hours = tabs->find("closeUnusedHours"); hours != tabs->end() && hours->is_number_integer())
                 prefs.closeUnusedHours = std::clamp(hours->get<int>(), 0, 365 * 24);
             if (auto off = tabs->find("unreadBadgesOff"); off != tabs->end() && off->is_array() && off->size() <= 10000)
@@ -1314,6 +1330,27 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                     if (value.is_string() && id.size() <= 64) into[id] = value.get<std::string>();
             }
             shortcuts::Sanitize(profile.shortcuts);
+        }
+        // What an older version left out of the shortcuts and the mouse's
+        // settings, unless it used the gesture or button for something else.
+        if (auto added = j.find("addedCommands"); added != j.end() && added->is_object()) {
+            const auto take = [&](const char* part, std::map<std::string, std::string>& into, bool byCommand) {
+                const auto values = added->find(part);
+                if (values == added->end() || !values->is_object() || values->size() > 256) return;
+                for (const auto& [name, value] : values->items())
+                    if (value.is_string() && commands::AddedIn2027(byCommand ? name : value.get_ref<const std::string&>()))
+                        into.emplace(name, value.get<std::string>());
+            };
+            take("keys", profile.shortcuts.keys, true);
+            take("policies", profile.shortcuts.policies, true);
+            shortcuts::Sanitize(profile.shortcuts);
+            auto mouse = mouse::ToJson(profile.mouse);
+            auto strokes = profile.mouse.strokes, buttons = profile.mouse.buttons;
+            take("strokes", strokes, false);
+            take("buttons", buttons, false);
+            mouse["strokes"] = strokes;
+            mouse["buttons"] = buttons;
+            profile.mouse = mouse::FromJson(mouse);
         }
         if (auto zoom = j.find("siteZoom"); zoom != j.end() && zoom->is_object()) {
             for (const auto& [site, value] : zoom->items()) {
@@ -2546,7 +2583,7 @@ std::string Profile::Serialize(uint64_t count) const
                 return list;
             }()},
             {"homeURL", homeURL}, {"showBookmarksBar", showBookmarksBar}, {"verticalTabs", verticalTabs},
-            {"verticalTabsCollapsed", verticalTabsCollapsed}, {"verticalTabsWidth", verticalTabsWidth}, {"extensionSidebarWidth", extensionSidebarWidth}, {"addressInSidebar", addressInSidebar}, {"showVpnButton", showVpnButton},
+            {"verticalTabsCollapsed", verticalTabsCollapsed}, {"verticalTabsWidth", verticalTabsWidth}, {"extensionSidebarWidth", extensionSidebarWidth}, {"sidebarSide", sidebarSide}, {"addressInSidebar", addressInSidebar}, {"showVpnButton", showVpnButton},
             {"spaces", [&] {
                 json list = json::object();
                 for (const auto& [id, space] : spaces)
@@ -2563,6 +2600,7 @@ std::string Profile::Serialize(uint64_t count) const
                 for (const auto& [id, container] : spaceContainers) if (container && spaces.contains(id)) list[id] = container;
                 return list;
             }()},
+            {"spaceLocks", {{"spaces", spaceLocks.spaces}, {"minutes", spaceLocks.minutes}, {"withScreen", spaceLocks.withScreen}}},
             {"compactMode", compactMode},
             {"energySaver", {{"mode", energySaver}, {"unloadAfterMinutes", unloadUnusedMinutes}, {"keepAwake", keepAwakeSites}, {"busyTabWarnings", busyTabWarnings}}},
             {"translation", TranslationToJSON(translation)}, {"sinceLastVisit", SinceLastVisitToJSON(sinceLastVisit)}, {"zoomTextOnly", zoomTextOnly},
@@ -2585,7 +2623,9 @@ std::string Profile::Serialize(uint64_t count) const
                 {"linkPreviewClick", tabPreferences.linkPreviewClick}, {"switchToOpen", tabPreferences.switchToOpen},
                 {"hoverCards", tabPreferences.hoverCards}, {"switcherCards", tabPreferences.switcherCards}}},
             {"selectionSearchButton", selectionSearchButton}, {"hideToolbarWhileScrolling", hideToolbarWhileScrolling}, {"pullToReload", pullToReload},
-            {"popUps", popUps}, {"smallWindowsAbove", smallWindowsAbove},
+            {"popUps", popUps}, {"smallWindowsAbove", smallWindowsAbove}, {"smallWindowHours", smallWindowHours},
+            // Not in tabPreferences, where an older version would drop them.
+            {"newTabsFirst", tabPreferences.newTabsFirst}, {"newTabsInGroup", tabPreferences.newTabsInGroup},
             {"autoPictureInPicture", autopip::ToJson(autoPictureInPicture)},
             {"darkPages", darkpages::ToJson(darkPages)}, {"darkPageSites", darkPageSites.Json()},
             {"startUnloaded", startUnloaded}, {"startPages", startPages},
@@ -2690,6 +2730,18 @@ std::string Profile::Serialize(uint64_t count) const
                 for (const auto& [command, prefixes] : commandPicks)
                     for (const auto& [prefix, pick] : prefixes) picks[command][prefix] = json::array({pick.count, pick.last});
                 return picks;
+            }()},
+            {"addedCommands", [&] {
+                json added = json::object();
+                const auto give = [&](const char* part, const std::map<std::string, std::string>& from, bool byCommand) {
+                    for (const auto& [name, value] : from)
+                        if (commands::AddedIn2027(byCommand ? name : value)) added[part][name] = value;
+                };
+                give("keys", shortcuts.keys, true);
+                give("policies", shortcuts.policies, true);
+                give("strokes", mouse.strokes, false);
+                give("buttons", mouse.buttons, false);
+                return added;
             }()},
             {"shortcuts", {{"keys", shortcuts.keys}, {"policies", shortcuts.policies}}},
             {"siteZoom", siteZoom}, {"unpinnedExtensions", unpinnedExtensions}, {"extensionActionAreas", extensionActionAreas},

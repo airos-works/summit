@@ -728,8 +728,23 @@ static void Many()
     CHECK(AddPin(full, spaces, Page("more", kFavorites)).empty());
 }
 
+static void Leaving()
+{
+    for (const auto& [pin, page] : std::vector<std::pair<const char*, const char*>> {
+             { "https://mail.test/", "https://mail.test" }, { "http://mail.test/inbox", "https://www.mail.test/inbox/" }, { "https://mail.test/", "https://mail.test/#top" },
+             { "https://mail.test/", "https://mail.test/#/inbox" }, { "https://mail.test/app", "https://mail.test/app?session=7&lang=en" },
+             { "https://mail.test/app?box=a", "https://mail.test/app?lang=en&box=a" }, { "https://mail.test/app", "" }, { "https://mail.test/app", "about:blank" }, { "", "https://mail.test/" } })
+        CHECK(!LeftPin(pin, page));
+    for (const auto& [pin, page] : std::vector<std::pair<const char*, const char*>> {
+             { "https://mail.test/", "https://mail.test/inbox" }, { "https://mail.test/", "https://news.test/" }, { "https://a.mail.test/", "https://mail.test/" },
+             { "https://news.test/item?id=1", "https://news.test/item?id=2" }, { "https://news.test/item?id=1", "https://news.test/item" },
+             { "https://app.test/#/a", "https://app.test/#/b" }, { "https://mail.test/", "summit:history" } })
+        CHECK(LeftPin(pin, page));
+}
+
 int main()
 {
+    Leaving();
     if (!std::getenv("SUMMIT_PINS")) CHECK(PinsWanted());
     Editing();
     Damage();

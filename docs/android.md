@@ -581,7 +581,7 @@ profile format matches the compiler's.
   the same name and color that is open takes its tab back. Private and Tor
   tabs are never in it, and extensions do not see the tabs of containers there.
 - **Archived tabs** (#741). *Archive tabs not used for* in Settings › Tabs
-  and appearance (off, 12 hours to 30 days) closes tabs by the shared rules
+  and appearance (off, 8 hours to 30 days) closes tabs by the shared rules
   ([tab discarding](tab-discarding.md)); pinned, playing and private tabs and
   tabs in containers stay. The message offers Undo, and the last 100 are in
   **Archived tabs**, there and at the top of History. Summit looks when it

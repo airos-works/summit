@@ -87,7 +87,7 @@ int main(int argc, char** argv)
     for (const auto& setting : si::All()) {
         const std::string id(setting.id);
         Expect(!id.empty() && ids.insert(setting.id).second, "unique id " + id);
-        Expect(!setting.label.empty() && setting.platforms && !(setting.platforms & ~15u), id + ": label and platforms");
+        Expect(!setting.label.empty() && !(setting.platforms & ~15u), id + ": label and platforms");
         Expect(commands::Find("settings:" + std::string(setting.section)), id + ": section " + std::string(setting.section));
         Expect(setting.linuxSection.empty() || setting.linuxSection == "appearance" || setting.linuxSection == "tabs"
                 || commands::Find("settings:" + std::string(setting.linuxSection)),

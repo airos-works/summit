@@ -344,7 +344,7 @@ void showPreferences(QWidget* parent, const std::string& page)
             if (summit::kCloseUnusedChoices[i] == summit::CloseUnusedHours(preferences.closeUnusedHours))
                 hours = static_cast<int>(i);
         choice(QStringLiteral("Close tabs not used for:"),
-            { QStringLiteral("Never"), QStringLiteral("12 hours"), QStringLiteral("1 day"), QStringLiteral("7 days"), QStringLiteral("30 days") },
+            { QStringLiteral("Never"), QStringLiteral("8 hours"), QStringLiteral("12 hours"), QStringLiteral("1 day"), QStringLiteral("7 days"), QStringLiteral("30 days") },
             hours, [](int index) {
                 if (index >= 0 && static_cast<size_t>(index) < std::size(summit::kCloseUnusedChoices))
                     Browser::shared().profile().tabPreferences.closeUnusedHours = summit::kCloseUnusedChoices[index];

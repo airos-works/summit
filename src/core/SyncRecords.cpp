@@ -49,6 +49,7 @@ void VisitPreferences(A& from, B& to, Visitor visit)
     FIELD(showBookmarksBar);
     FIELD(verticalTabs);
     FIELD(verticalTabsCollapsed);
+    FIELD(sidebarSide);
     FIELD(addressInSidebar);
     FIELD(spaces);
     FIELD(showVpnButton);
@@ -65,6 +66,7 @@ void VisitPreferences(A& from, B& to, Visitor visit)
     FIELD(pullToReload);
     FIELD(popUps);
     FIELD(smallWindowsAbove);
+    FIELD(smallWindowHours);
     FIELD(autoPictureInPicture);
     FIELD(darkPages);
     FIELD(spellingLanguage);

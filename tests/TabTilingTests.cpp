@@ -209,6 +209,21 @@ int main()
     Check(cells.rows == 3 && cells.cells[3].top == 0 && cells.cells[3].bottom == 2 && cells.cells[4].top == 2 && cells.cells[4].bottom == 3,
         "a shorter column's cells are taller");
 
+    // A double click on a splitter, and the tile beside.
+    TabTiling split;
+    split.lines = { { 1, 2 }, { 3, 4, 5 } };
+    split.lineShares = { 0.3, 0.7 };
+    split.tileShares = { { 0.2, 0.8 }, { 0.5, 0.25, 0.25 } };
+    Check(EqualizeTiles(split, { 1, 0 }) && split.tileShares[1][0] == split.tileShares[1][2] && split.tileShares[0][0] == 0.2 && split.lineShares[0] == 0.3, "its line alone");
+    Check(!EqualizeTiles(split, { 1, 1 }), "equal already");
+    Check(EqualizeTiles(split, { 0, -1 }) && split.lineShares[0] == 0.5 && !EqualizeTiles(split, { 7, 0 }), "the lines");
+    Check(TileTowards(split, 1, TileSide::Right) == 2 && TileTowards(split, 2, TileSide::Left) == 1 && !TileTowards(split, 1, TileSide::Left) && !TileTowards(split, 2, TileSide::Right)
+        && !TileTowards(split, 1, TileSide::Top), "beside, and nothing past the edge");
+    Check(TileTowards(split, 1, TileSide::Bottom) == 3 && TileTowards(split, 2, TileSide::Bottom) == 4 && TileTowards(split, 5, TileSide::Top) == 2 && TileTowards(split, 3, TileSide::Top) == 1,
+        "the one that shares most of the edge");
+    split.columns = true;
+    Check(TileTowards(split, 1, TileSide::Bottom) == 2 && TileTowards(split, 2, TileSide::Right) == 4 && !TileTowards(split, 9, TileSide::Right), "columns");
+
     // The session keeps tilings (indices into the tabs), and drops broken ones.
     const auto directory = std::filesystem::temp_directory_path() / ("summit-tiling-" + std::to_string(getpid()));
     std::filesystem::create_directories(directory);

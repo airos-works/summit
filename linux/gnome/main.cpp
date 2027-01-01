@@ -727,7 +727,7 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         for (guint i = 0; i < std::size(summit::kCloseUnusedChoices); ++i)
             if (summit::kCloseUnusedChoices[i] == summit::CloseUnusedHours(preferences.closeUnusedHours))
                 hours = i;
-        choice("Close tabs not used for", { "Never", "12 hours", "1 day", "7 days", "30 days" }, hours, [](guint index) {
+        choice("Close tabs not used for", { "Never", "8 hours", "12 hours", "1 day", "7 days", "30 days" }, hours, [](guint index) {
             if (index < std::size(summit::kCloseUnusedChoices))
                 Browser::shared().profile().tabPreferences.closeUnusedHours = summit::kCloseUnusedChoices[index];
         });

@@ -25,6 +25,35 @@ const std::vector<Command> kCommands {
     // their own (#685).
     {"next-space", "Next Space", "switch space, workspace", "Mod+Option+PageDown", kOrdinary},
     {"previous-space", "Previous Space", "switch space, workspace", "Mod+Option+PageUp", kOrdinary},
+    {"new-space", "New Space", "add space, create workspace", "", kOrdinary},
+    // By place in the list, for keys; Suggest offers them for their number
+    // alone, as AddPlaces has the spaces by name.
+    {"space-1", "Go to Space 1", "switch space, first space", "", kOrdinary},
+    {"space-2", "Go to Space 2", "switch space, second space", "", kOrdinary},
+    {"space-3", "Go to Space 3", "switch space, third space", "", kOrdinary},
+    {"space-4", "Go to Space 4", "switch space", "", kOrdinary},
+    {"space-5", "Go to Space 5", "switch space", "", kOrdinary},
+    {"space-6", "Go to Space 6", "switch space", "", kOrdinary},
+    {"space-7", "Go to Space 7", "switch space", "", kOrdinary},
+    {"space-8", "Go to Space 8", "switch space", "", kOrdinary},
+    {"space-9", "Go to Space 9", "switch space", "", kOrdinary},
+    {"move-to-space", "Move Tab to Space", "send tab to space, other space", "", kOrdinary},
+    {"lock-space", "Lock This Space", "hide space, password", "", kOrdinary},
+    {"lock-spaces", "Lock All Spaces", "hide spaces, password", "", kOrdinary},
+    {"clear-space", "Close Unpinned Tabs of This Space", "clear space, clear tabs, close all tabs, archive tabs", "", kOrdinary},
+    {"copy-space-links", "Copy Links of This Space", "copy all links, markdown list, share space", "", kOrdinary},
+    {"export-spaces", "Export Spaces", "export pins, export tabs, save spaces to a file, html bookmarks", "", kOrdinary},
+    {"pin-tab", "Pin Tab", "unpin tab, keep tab", "", kOrdinary},
+    {"favorite-tab", "Add Tab to Favorites", "favorite, favourite, remove from favorites", "", kOrdinary},
+    {"back-to-pin", "Back to Pinned Page", "return to pinned page, reset pinned tab", "", kOrdinary},
+    {"return-pins", "Return All Pinned Tabs to Their Pages", "reset pinned tabs, reset pins", "", kOrdinary},
+    {"new-pin-folder", "New Pin Folder", "folder of pinned tabs, create folder", "", kOrdinary},
+    {"close-other-tabs", "Close Other Tabs", "close all but this", "", 0},
+    {"close-duplicate-tabs", "Close Duplicate Tabs", "duplicates, same page twice", "", 0},
+    {"sort-tabs-site", "Sort Tabs by Site", "order tabs, arrange tabs", "", 0},
+    {"sort-tabs-title", "Sort Tabs by Title", "order tabs, arrange tabs, alphabetical", "", 0},
+    {"unload-tab", "Unload Tab", "sleep tab, discard tab, free memory", "", 0},
+    {"show-archive", "Recently Cleaned", "archive, archived tabs, closed unused tabs, old tabs", "", kOrdinary},
     {"rename-tab", "Rename Tab", "name tab, tab title", "", 0},
     {"tab-icon", "Change Tab Icon", "tab emoji", "", 0},
     {"tidy-tabs", "Tidy Tabs", "organize tabs, group tabs by site, sort into groups", "", 0},
@@ -34,9 +63,15 @@ const std::vector<Command> kCommands {
     {"split-view", "Split View", "side by side, tile tabs, tile with previous tab, untile", "", 0},
     {"next-pane", "Next Pane", "next tile, split view", "", 0},
     {"previous-pane", "Previous Pane", "previous tile, split view", "", 0},
+    {"pane-left", "Pane on the Left", "focus tile left, split view", "", 0},
+    {"pane-right", "Pane on the Right", "focus tile right, split view", "", 0},
+    {"pane-up", "Pane Above", "focus tile up, split view", "", 0},
+    {"pane-down", "Pane Below", "focus tile down, split view", "", 0},
     {"undo-tabs", "Undo Tab Change", "undo close, undo move, undo group", "", 0},
     {"redo-tabs", "Redo Tab Change", "", "", 0},
     {"mute-site", "Mute Site", "unmute site, silence, sound off", "", kPage},
+    {"mute-all-tabs", "Mute All Tabs", "unmute all tabs, silence everything, sound off", "", 0},
+    {"pause-all-media", "Pause All Media", "stop all sound, pause music, pause videos", "", 0},
     {"merge-windows", "Merge All Windows", "combine windows, move all tabs here", "", kOrdinary},
     {"new-small-window", "New Small Window", "mini window, little window, quick search", "Mod+Option+N", 0},
     {"small-window", "Open in Small Window", "mini window, little window", "", kPage},
@@ -88,10 +123,12 @@ const std::vector<Command> kCommands {
     {"add-search-engine", "Add Search Engine", "opensearch, custom search engine, site search, search this site", "", kPage | kOrdinary},
     {"install-app", "Install as App", "web app, pwa", "", kPage | kNotTor},
     {"vertical-tabs", "Vertical Tabs", "tab sidebar, sidebar", "Mod+Option+V", 0},
+    {"sidebar-side", "Move Sidebar to the Other Side", "sidebar on the right, sidebar on the left, vertical tabs on the right", "", 0},
     {"bookmarks-bar", "Bookmarks Bar", "show bookmarks bar, hide bookmarks bar, favorites bar", "Mod+Shift+B", 0},
     {"compact-mode", "Compact Mode", "hide toolbar, hide tabs, zen mode, auto-hide", "Mod+Option+S", 0},
     {"focus-mode", "Focus Mode", "distraction free, hide everything, frameless", "Mod+Shift+F", 0},
     {"task-manager", "Task Manager", "processes, memory, cpu, activity monitor", "", 0},
+    {"watch-page", "Notify Me When This Page Changes", "watch page, monitor page, page alert, price alert, track changes", "", kPage | kOrdinary},
     {"page-tweaks", "Page Tweaks", "site look, custom css, font, dark, sticky header, allow copy, boosts", "", kPage | kNotTor},
     {"lock-private-windows", "Lock Private Windows", "lock private", "", 0},
     {"preferences", SUMMIT_SETTINGS, "preferences, settings, options", "Mod+,", 0},
@@ -286,6 +323,15 @@ const Command* Find(std::string_view id)
     return nullptr;
 }
 
+bool AddedIn2027(std::string_view id)
+{
+    static constexpr std::string_view kIds[] = {"new-space", "move-to-space", "lock-space", "lock-spaces", "clear-space", "copy-space-links",
+        "export-spaces", "pin-tab", "favorite-tab", "back-to-pin", "return-pins", "new-pin-folder", "close-other-tabs", "close-duplicate-tabs",
+        "sort-tabs-site", "sort-tabs-title", "unload-tab", "show-archive", "pane-left", "pane-right", "pane-up", "pane-down", "mute-all-tabs",
+        "pause-all-media", "sidebar-side", "space-1", "space-2", "space-3", "space-4", "space-5", "space-6", "space-7", "space-8", "space-9", "watch-page"};
+    return std::find(std::begin(kIds), std::end(kIds), id) != std::end(kIds);
+}
+
 bool Available(const Command& command, const Where& where)
 {
     if ((command.needs & kPage) && !where.page) return false;
@@ -378,6 +424,7 @@ std::vector<Suggestion> Suggest(std::string_view typedText, const Where& where, 
         }
     for (const auto& command : All()) {
         if (!Available(command, where) || (supported && !supported(command.id))) continue;
+        if (const auto at = command.id.starts_with("space-") ? command.id.back() : 0; at && lower.find(at) == std::string::npos) continue;
         double score = Best(typed, command.label, command.synonyms);
         if (score < kMinimumScore) continue;
         score *= 1 + RankingWeight(picks, lower, command.id, now);

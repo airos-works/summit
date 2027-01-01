@@ -257,6 +257,18 @@ bool MoveTileSplitter(TabTiling& tiling, const TileSplitter& splitter, float pos
     return true;
 }
 
+bool EqualizeTiles(TabTiling& tiling, const TileSplitter& splitter)
+{
+    NormalizeTiling(tiling);
+    if (splitter.line < 0 || size_t(splitter.line) >= tiling.lines.size()) return false;
+    auto& shares = splitter.index < 0 ? tiling.lineShares : tiling.tileShares[size_t(splitter.line)];
+    std::vector<double> equal;
+    Fix(equal, shares.size());
+    const bool same = std::equal(shares.begin(), shares.end(), equal.begin(), [](double a, double b) { return std::abs(a - b) < 1e-9; });
+    shares = std::move(equal);
+    return !same;
+}
+
 TileSide TileDropSide(const TileRect& area, float x, float y)
 {
     // The nearest edge, measured as a share of the tile so that a wide tile
@@ -352,6 +364,29 @@ int64_t NextTile(const TabTiling& tiling, int64_t tab, int direction)
     const auto count = int64_t(tabs.size());
     const auto index = ((at - tabs.begin()) + (direction < 0 ? count - 1 : 1)) % count;
     return tabs[size_t(index)];
+}
+
+int64_t TileTowards(const TabTiling& tiling, int64_t tab, TileSide side)
+{
+    const auto tabs = tiling.Tabs();
+    const auto frames = TileFrames(tiling, { 0, 0, 9999, 9999 }, 0);
+    const auto at = size_t(std::find(tabs.begin(), tabs.end(), tab) - tabs.begin());
+    if (at >= frames.size() || frames.size() != tabs.size()) return 0;
+    const auto& from = frames[at];
+    int64_t found = 0;
+    float most = 0;
+    for (size_t i = 0; i < frames.size(); ++i) {
+        const auto& to = frames[i];
+        const bool touches = side == TileSide::Left ? to.right + 1 == from.left : side == TileSide::Right ? to.left == from.right + 1
+            : side == TileSide::Top ? to.bottom + 1 == from.top : to.top == from.bottom + 1;
+        if (!touches) continue;
+        const float shared = side == TileSide::Left || side == TileSide::Right
+            ? std::min(from.bottom, to.bottom) - std::max(from.top, to.top) : std::min(from.right, to.right) - std::max(from.left, to.left);
+        if (shared <= most) continue;
+        most = shared;
+        found = tabs[i];
+    }
+    return found;
 }
 
 bool JoinTiles(TabTiling& tiling, int64_t tab, int64_t anchor)

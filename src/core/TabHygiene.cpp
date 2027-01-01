@@ -227,6 +227,34 @@ int64_t NextCleanUpTime(const std::vector<HygieneTab>& tabs, int64_t maxAge)
     return NextDueTime(tabs, maxAge, CleanUpCandidate);
 }
 
+std::vector<int64_t> TabsToClear(const std::vector<HygieneTab>& tabs, const std::string& space)
+{
+    std::vector<int64_t> ids;
+    for (const auto& tab : tabs)
+        if (tab.space == space && !tab.pinned && !tab.audible && !tab.capturing && !tab.shown) ids.push_back(tab.id);
+    return ids;
+}
+
+int SmallWindowHours(int stored)
+{
+    return std::find(std::begin(kSmallWindowChoices), std::end(kSmallWindowChoices), stored) != std::end(kSmallWindowChoices) ? stored : 0;
+}
+
+static bool SmallWindowIdle(const HygieneTab& window)
+{
+    return !window.audible && !window.capturing && !window.shown;
+}
+
+std::vector<int64_t> SmallWindowsToClose(const std::vector<HygieneTab>& windows, int64_t now, int hours)
+{
+    return DueTabs(windows, now, int64_t(hours) * 3600, SmallWindowIdle);
+}
+
+int64_t NextSmallWindowClose(const std::vector<HygieneTab>& windows, int hours)
+{
+    return NextDueTime(windows, int64_t(hours) * 3600, SmallWindowIdle);
+}
+
 int64_t CleanUpDelay(int64_t due, int64_t now)
 {
     if (!due) return -1;

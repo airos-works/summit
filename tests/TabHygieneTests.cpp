@@ -210,6 +210,22 @@ int main()
             && Profile().tabPreferences.linkPreviewClick == "shift" && Profile().tabPreferences.unreadBadges, "defaults");
     }
 
+    // Close Unpinned Tabs of This Space (#1356), small windows (#1371).
+    {
+        std::vector<HygieneTab> tabs;
+        for (int64_t id = 1; id <= 8; ++id) tabs.push_back(Tab(id, "https://a.test/" + std::to_string(id)));
+        for (auto& tab : tabs) tab.space = "work";
+        tabs[0].pinned = tabs[1].audible = tabs[2].capturing = tabs[3].shown = true;
+        tabs[4].grouped = tabs[5].tiled = true;
+        tabs[6].space = "home";
+        Expect(TabsToClear(tabs, "work") == std::vector<int64_t> { 5, 6, 8 } && TabsToClear(tabs, "home") == std::vector<int64_t> { 7 }, "the space's tabs that can go");
+        Expect(SmallWindowHours(12) == 12 && SmallWindowHours(7) == 0 && CloseUnusedHours(8) == 8, "hours");
+        std::vector<HygieneTab> windows { Tab(1, "https://a.test/", 1000), Tab(2, "https://b.test/", 1000), Tab(3, "https://c.test/", 1000), Tab(4, "https://d.test/", 5000) };
+        windows[1].shown = windows[2].audible = true;
+        Expect(SmallWindowsToClose(windows, 1000 + 6 * 3600, 6) == std::vector<int64_t> { 1 } && SmallWindowsToClose(windows, 1000000, 0).empty(), "small windows that are due");
+        Expect(NextSmallWindowClose(windows, 6) == 1000 + 6 * 3600 && !NextSmallWindowClose(windows, 0), "when the next one is");
+    }
+
     if (failures) {
         std::cerr << failures << " failure(s)\n";
         return 1;

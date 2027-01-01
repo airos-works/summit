@@ -188,7 +188,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         if (!menu->FindMarked()) menu->ItemAt(0)->SetMarked(true);
         return menu;
     };
-    fCloseUnused = choices("close-unused", {{"Never", "0"}, {"12 hours", "12"}, {"1 day", "24"}, {"7 days", "168"}, {"30 days", "720"}},
+    fCloseUnused = choices("close-unused", {{"Never", "0"}, {"8 hours", "8"}, {"12 hours", "12"}, {"1 day", "24"}, {"7 days", "168"}, {"30 days", "720"}},
         std::to_string(state.closeUnusedHours));
     fPinnedClose = choices("pinned-close", {{"Unloads it and goes back to its page", "reset"}, {"Unloads it", "unload"},
         {"Closes it", "close"}}, state.pinnedClose);

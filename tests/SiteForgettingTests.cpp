@@ -137,7 +137,7 @@ int main()
         "translation", "sinceLastVisit", "externalApplications", "closedSessions", "containerRules", "recentlyCleaned", "tabPreferences", "energySaver", "pageTweaks", "localPageScripts",
         "mutedSites", "autoPictureInPicture", "darkPages", "darkPageSites", "startPages", "linkRouting", "liveFolders", "sentTabs" };
     const std::set<std::string> notPerSite = { "version", "windows", "tabs", "selected", "bookmarks", "bookmarkTree", "readingList", "homeURL",
-        "showBookmarksBar", "verticalTabs", "verticalTabsCollapsed", "verticalTabsWidth", "extensionSidebarWidth", "addressInSidebar", "pins", "pinsJoined", "spaces", "spaceThemes", "spaceThemesLost", "spaceContainers", "compactMode", "showVpnButton", "spellingLanguage", "zoomTextOnly", "caretBrowsing", "reduceMotion", "increaseContrast",
+        "showBookmarksBar", "verticalTabs", "verticalTabsCollapsed", "verticalTabsWidth", "extensionSidebarWidth", "addressInSidebar", "pins", "pinsJoined", "spaces", "spaceThemes", "spaceThemesLost", "spaceContainers", "spaceLocks", "sidebarSide", "compactMode", "showVpnButton", "spellingLanguage", "zoomTextOnly", "caretBrowsing", "reduceMotion", "increaseContrast",
         "minimumFontSize", "overrideColors", "useWebsiteColors", "unloadWhenMemoryIsLow", "freezeHiddenTabs", "restoreSession", "recentTabOrder", "backgroundNotifications", "interfaceStyle",
         "startUnloaded", "closeWarnings", "blockNotificationRequests", "mouse", "memorySaver",
         "customEngines", "openTabFirst", "searchSuggestions", "searchEngine", "searchEngineFallback", "privateSearchEngine", "bangs", "bangsAI", "commandPicks", "shortcuts", "setupDone", "h264NoticeOff", "videoHelp", "userAgent", "unpinnedExtensions", "extensionActionAreas", "preventCrossSiteTracking", "httpsFirst", "contentBlocking",
@@ -146,7 +146,7 @@ int main()
         "containerProxies", "privateProxy", "mcp", "savePasswords", "suggestPasswords", "autoFill", "autoFillAddresses", "formHistory", "spellChecking", "autoplay",
         "webApps", "updates", "lockPrivateWindows", "lastClosedSessionID", "closePrivateWindows", "lockPrivateWindowsOnScreenSaver",
         "deviceAccess", "extensions", "fingerprintingBlendIn", "hardenedEverywhere", "hardenUnfamiliar", "httpsOnly", "preloadPages",
-        "recordDownloadOrigin", "downloadFolder", "askDownloadPlace", "askAfterCrash", "shiftContextMenu", "selectionSearchButton", "hideToolbarWhileScrolling", "pullToReload", "popUps", "smallWindowsAbove", "vpnNetworkLock", "trustLocalAuthorities", "vpnTimeZoneLookup", "webrtcIPPolicy", "services", "webFonts",
+        "recordDownloadOrigin", "downloadFolder", "askDownloadPlace", "askAfterCrash", "shiftContextMenu", "selectionSearchButton", "hideToolbarWhileScrolling", "pullToReload", "popUps", "smallWindowsAbove", "smallWindowHours", "newTabsFirst", "newTabsInGroup", "addedCommands", "vpnNetworkLock", "trustLocalAuthorities", "vpnTimeZoneLookup", "webrtcIPPolicy", "services", "webFonts",
         "newTabContainer", "temporaryContainers", "saves" };
     const auto directory = std::filesystem::temp_directory_path() / ("summit-forget-test-" + std::to_string(getpid()));
     std::filesystem::create_directories(directory);

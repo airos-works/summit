@@ -1,4 +1,5 @@
 #include "Address.h"
+#include "SpaceLock.h"
 #include "Suggest.h"
 #include <algorithm>
 #include <array>
@@ -318,6 +319,45 @@ void AddOpenTabs(AddressMatches& matches, const std::vector<OpenTab>& tabs, std:
             rows.push_back(std::move(page));
     }
     matches.pages = std::move(rows);
+}
+
+void DropLockedTabs(std::vector<OpenTab>& tabs, const Profile& profile)
+{
+    std::erase_if(tabs, [&](const auto& tab) { return !spacelock::MayShow(profile, tab.space); });
+}
+
+void AddPlaces(AddressMatches& matches, const Profile& profile, std::string_view typed, size_t limit, const std::string& shown)
+{
+    const auto words = Words(typed);
+    size_t letters = 0;
+    for (const auto& word : words) letters += word.size();
+    if (letters < 2) return;
+    const auto named = [&](const std::string& name) {
+        const auto text = Lower(name);
+        return std::all_of(words.begin(), words.end(), [&](const auto& word) {
+            for (size_t at = text.find(word); at != std::string::npos; at = text.find(word, at + 1))
+                if (!at || !(std::isalnum(static_cast<unsigned char>(text[at - 1])) || (text[at - 1] & 0x80))) return true;
+            return false;
+        });
+    };
+    const auto spaces = OrderedSpaces(profile.spaces, {});
+    std::vector<Suggestion> rows;
+    const auto add = [&](const std::string& name, Suggestion::Kind kind, std::string label, const std::string& id) {
+        if (rows.size() >= std::min(limit, kMaxPlaces) || !named(name)) return;
+        Suggestion row{{}, name, kind, 0, 0, std::move(label)};
+        row.command = id;
+        rows.push_back(std::move(row));
+    };
+    // A profile without spaces has one that nobody named.
+    if (spaces.size() > 1)
+        for (const auto& entry : spaces)
+            if (entry.id != shown) add(entry.space.name, Suggestion::Kind::Space, {}, entry.id);
+    for (const auto& place : PlacePins(profile.pins, spaces))
+        if (place.pin.folder && spacelock::MayShow(profile, place))
+            add(place.pin.title, Suggestion::Kind::PinFolder, place.space == kFavorites || spaces.size() < 2 ? std::string() : ResolveSpace(spaces, place.space).space.name, place.id);
+    auto& pages = matches.pages;
+    pages.insert(pages.begin(), std::make_move_iterator(rows.begin()), std::make_move_iterator(rows.end()));
+    if (pages.size() > limit) pages.resize(limit);
 }
 
 Autofill AutofillAddress(const std::vector<PageRecord>& history, const std::vector<PageRecord>& bookmarks,

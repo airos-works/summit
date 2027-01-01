@@ -67,6 +67,14 @@ std::vector<PlacedPin> PlacePins(const PinMap&, const std::vector<SpaceEntry>&);
 // selected: the pin whose tab is selected, which stays in sight below the
 // folder that is closed around it, as a closed group's selected tab does.
 std::vector<PlacedPin> PinRows(const std::vector<PlacedPin>&, const std::string& space, const std::set<std::string>& closed = {}, const std::string& selected = {});
+// Whether a pin's tab is somewhere else than the pin's address (#1357): its row
+// then has a mark ("PAGE, not on its pinned page" for a screen reader), and a
+// click on its icon goes back. Not another page: one that is the same for
+// DuplicateKey, by http or https, with or without "www."; and what the site
+// adds by itself, a query or an app's "#/" route where the pin has none, or
+// more parameters beside all of the pin's. Another path, or another value of a
+// parameter that the pin has, is another page.
+bool LeftPin(std::string_view pin, std::string_view page);
 // Whether other devices get it: a folder or a web page, not a file, a page of
 // an extension or one of Summit's own.
 bool PinTravels(const Pin&);

@@ -43,6 +43,9 @@ const std::vector<Command>& All();
 // Suggest and Find know them; they are no commands for keys and gestures.
 const std::vector<Command>& Settings();
 const Command* Find(std::string_view id);
+// A command that Summit before January 2027 doesn't know. That version leaves
+// out keys, gestures and buttons for it, so the profile has them apart as well.
+bool AddedIn2027(std::string_view id);
 inline bool IsSettings(const Command& command) { return command.id.starts_with("settings:"); }
 // A row that goes to one setting in Preferences (#740): a front end offers
 // those its Preferences show (SettingsIndex's Setting::platforms).

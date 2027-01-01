@@ -129,6 +129,7 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
     colour, the theme is lost. And a colour changed away and back in an older
     version between two syncs leaves the theme, as nothing shows that it was
     gone.
+- **Locks**: see [Locked spaces](#locked-spaces-1377).
 - **Pins of the profile** (#1030, `src/core/Pins.{h,cpp}` on all platforms):
   favourites, which every space shows, and pinned
   tabs of one space, in folders that can hold folders (8 deep, 2000 pins).
@@ -180,6 +181,27 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
 - The sideways swipe is counted by `src/core/SpaceSwipe.h`: 40 pixels, one
   space until the fingers lift or pause for 300 ms; a wheel's sideways notch
   counts by itself.
+
+### Locked spaces (#1377)
+
+`src/core/SpaceLock.{h,cpp}` has the rules; each front end asks for the
+password and hides things. A lock hides, it encrypts nothing: the pages are in
+the profile's files and its history like all others.
+
+- `Profile::spaceLocks` says which spaces have a lock and when it falls shut:
+  after 15 minutes without input (or 1, 5, 30, 60, never) and with the screen.
+  It is this device's and not synced. Another device shows the synced pins.
+- What is unlocked is only in memory. So every start, also after a crash, is
+  locked.
+- `MayShow` is the one question, for a tab, a pin and a closed tab. Without a
+  clear answer it says no: for a closed tab of an unknown space while any space
+  is locked, and for what belongs to a locked space that was deleted on another
+  device (`GoneSpaces`), which would otherwise show in the first space.
+- A name and a mark of a locked space stay, also in the address field. Its pin
+  folders and open tabs don't show there. Pages in the history do.
+- A version of Summit without locks shows such a space like any other. It
+  carries the setting along, and the lock is back in the next version that
+  knows it.
 
 ## Tests
 
@@ -234,5 +256,4 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
 
 ## Not done
 
-- Space lock, per-space bookmarks and routing sites to spaces (Zen has them)
-  are not part of #629.
+- Per-space bookmarks are not part of #629.

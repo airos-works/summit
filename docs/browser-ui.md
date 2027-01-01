@@ -333,7 +333,7 @@ On air/OS and on Linux (GNOME and KDE). The rules are shared in
 **Tab clean-up (#633).**
 
 - Preferences › Tabs › **Close tabs not used for**: Never (the default),
-  12 hours, 1 day, 7 days or 30 days. A tab's last use is when it was last
+  8 or 12 hours, 1 day, 7 days or 30 days. A tab's last use is when it was last
   selected or left (or opened). Never closed: pinned, grouped and tiled
   tabs, tabs playing sound or capturing, the tabs on screen, tabs an
   extension hid, and private windows' tabs. One timer per window is set to
@@ -493,6 +493,11 @@ command bars), on air/OS, GNOME and KDE:
   are those of `src/core/SettingsIndex.cpp` that the platform has, three at
   most, behind the commands that match as well, and Preferences opens with the
   setting in view and marked (#740).
+- **Spaces and folders of pins** (#1354). Typing the start of each word of a
+  space's or a pin folder's name offers to go there, above the pages
+  (`AddPlaces`, three at most). Not in private and Tor windows, and not the
+  folders of a locked space. "Go to Space 1" to 9 are commands for keys; typing
+  offers them only with their number.
 - **Learning.** The command chosen for a text is remembered with that text
   (lower case, at most 24 characters, 16 texts per command), weighing half as
   much after 30 days. A command chosen for exactly this text within the last

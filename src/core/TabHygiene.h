@@ -70,10 +70,12 @@ struct HygieneTab {
     // in sight).
     bool pinned = false, grouped = false, tiled = false, audible = false, capturing = false, shown = false;
     int64_t group = 0, tiling = 0;
+    // Its space's id as the list of spaces has it (ResolveSpace).
+    std::string space {};
 };
 
 // The choices of "Close tabs not used for", in hours (0: never, the default).
-constexpr int kCloseUnusedChoices[] = { 0, 12, 24, 7 * 24, 30 * 24 };
+constexpr int kCloseUnusedChoices[] = { 0, 8, 12, 24, 7 * 24, 30 * 24 };
 // The nearest choice to a stored value (an unknown value becomes 0).
 int CloseUnusedHours(int stored);
 
@@ -93,6 +95,22 @@ int64_t NextCleanUpTime(const std::vector<HygieneTab>&, int64_t maxAge);
 // How long a front end waits for that time: at least a second, at most an
 // hour (the wall clock can jump while the computer sleeps); -1 for none.
 int64_t CleanUpDelay(int64_t due, int64_t now);
+
+// Close Unpinned Tabs of This Space (#1356): all of its tabs, in their order,
+// except those that are pinned, audible, capturing or shown. The front end
+// hands their pages to Profile::RecordCleanedTabs and closes them in one step
+// of Undo Tab Change, which takes them out of Recently Cleaned again.
+std::vector<int64_t> TabsToClear(const std::vector<HygieneTab>&, const std::string& space);
+
+// Small windows (#1371) not used for Profile::smallWindowHours close. A front
+// end gives each as a HygieneTab: id is the window's, lastUsed when it last had
+// the focus, shown while it has it. One that plays or records stays. The pages
+// of ordinary ones go to Recently Cleaned, those of private and Tor ones
+// nowhere. 0 hours: none, the default.
+constexpr int kSmallWindowChoices[] = { 0, 6, 12, 24 };
+int SmallWindowHours(int stored); // a choice, 0 for anything else
+std::vector<int64_t> SmallWindowsToClose(const std::vector<HygieneTab>&, int64_t now, int hours);
+int64_t NextSmallWindowClose(const std::vector<HygieneTab>&, int hours); // with CleanUpDelay
 
 // Two tabs show the same page when these are equal: the address without
 // its fragment (a "#/" or "#!/" route stays: it is the page in an app),

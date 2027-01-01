@@ -161,6 +161,9 @@ line).
 - `TileFrames` gives every tile whole-pixel frames, 6 pixels apart and 3 from
   the page area's edges. `TileSplitters` gives the gaps; `MoveTileSplitter`
   trades space between the two parts beside a gap.
+- `EqualizeTiles` makes the two sides of a gap, and all others in its line,
+  equal (a double click on it). `TileTowards` finds the tile on one side of
+  another: the one that shares most of that edge (#1369).
 - `TileDropSide` picks the side of a tile nearest the pointer, measured as a
   share of the tile's size, so that wide tiles do not favour top and bottom.
   The drop target on the page appears only where `AddTile` has room.

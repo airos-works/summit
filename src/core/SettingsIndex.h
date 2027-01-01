@@ -46,7 +46,7 @@ struct Setting {
     std::string_view label;      // what the results show
     std::string_view section;    // a core/Commands "settings:<section>"
     std::string_view synonyms;   // other words for it, comma-separated
-    uint32_t platforms = 0;      // which Preferences have it
+    uint32_t platforms = 0;      // which Preferences have it (0: none yet)
     // The title of its row where that is not the label (see RowOn).
     std::string_view airos = {}, gnome = {}, kde = {}, windows = {};
     // The section on Linux, where its page is another one than air/OS's.

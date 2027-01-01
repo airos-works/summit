@@ -95,7 +95,7 @@ private:
 
 std::string UnusedLabel(int hours)
 {
-    if (hours == 12) return "12 hours";
+    if (hours < 24) return std::to_string(hours) + " hours";
     if (hours == 24) return "a day";
     return std::to_string(hours / 24) + " days";
 }

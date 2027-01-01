@@ -393,6 +393,8 @@ struct Profile {
     // The width of the panel an extension shows beside the page (#1086), in
     // points; 0 for the usual one.
     int extensionSidebarWidth = 0;
+    // The side of the vertical tabs (#1378): "left" or "right". Synced.
+    std::string sidebarSide = "left";
     // The address field at the top of the sidebar, and not in the toolbar
     // (#1036). Only with vertical tabs that are not collapsed.
     bool addressInSidebar = false;
@@ -403,6 +405,15 @@ struct Profile {
     // themes: what it lacks of them was not removed here. Until the next sync.
     bool spaceThemesLost = false;
     SpaceContainers spaceContainers;
+    // The spaces with a lock (#1377, SpaceLock.h), and when it falls shut.
+    // This device's: not synced.
+    struct SpaceLocks {
+        std::set<std::string> spaces;
+        int minutes = 15;
+        bool withScreen = true;
+        // Those that are unlocked now, and when they were used last. Never saved.
+        std::map<std::string, int64_t> open;
+    } spaceLocks;
     // Pinned tabs, their folders and the favourites (#1030, Pins.h), the same
     // in every window. pinsKept: the profile has its own (MakePins() was here);
     // until then the windows' pinned tabs are all there is. pinsJoined: they
@@ -474,6 +485,9 @@ struct Profile {
     // New small windows (#716) stay above other programs' windows (#841),
     // where a program can ask for that. Synced.
     bool smallWindowsAbove = false;
+    // Small windows not used for this many hours close (#1371, TabHygiene.h
+    // SmallWindowHours); 0: never. Synced.
+    int smallWindowHours = 0;
     // Automatic Picture in Picture (#719, AutoPictureInPicture.h) and the
     // sites it is off for.
     autopip::Settings autoPictureInPicture;
@@ -537,6 +551,18 @@ struct Profile {
         int closeUnusedHours = 0;
         bool shareAcrossWindows = false;
         bool newTabsNextToCurrent = false;
+        // At the top, below the pins (#1372). Older versions know only the one
+        // above, which wins when it is set there: use the two functions.
+        bool newTabsFirst = false;
+        // A new tab joins the group of the tab on show.
+        bool newTabsInGroup = false;
+        enum class Place { End, Next, Top };
+        Place NewTabPlace() const { return newTabsNextToCurrent ? Place::Next : newTabsFirst ? Place::Top : Place::End; }
+        void SetNewTabPlace(Place place)
+        {
+            newTabsNextToCurrent = place == Place::Next;
+            newTabsFirst = place == Place::Top;
+        }
         bool returnToOpener = false;
         std::string linkPreviewClick = "shift";
         // A link or address already open goes to its tab (#731,
