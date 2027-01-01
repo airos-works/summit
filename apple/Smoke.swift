@@ -1231,6 +1231,44 @@ extension Browser {
     #endif
 
     #if os(iOS)
+    private func checkMobileFind(port: UInt16) async throws {
+        let original = active!
+        let tab = newTab(hidden: true)
+        let web = tab.view
+        defer { select(original); close(tab) }
+        func wait(_ step: String, _ ready: () -> Bool) async throws {
+            for _ in 0..<200 {
+                if ready() { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            print("Find failed", step, finding, web.findInteraction?.activeFindSession?.resultCount ?? -1)
+            throw CocoaError(.fileReadUnknown)
+        }
+        tab.open("http://127.0.0.1:\(port)/find")
+        try await wait("load") { web.window != nil && web.title == "On the trail" && !web.isLoading }
+        startFind()
+        try await wait("open") { finding && web.findInteraction?.activeFindSession != nil }
+        guard let find = web.findInteraction, let session = find.activeFindSession else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        session.performSearch(query: "ridge", options: nil)
+        try await wait("visible text") { session.resultCount == 2 }
+        if session.highlightedResultIndex == NSNotFound { find.findNext() }
+        try await wait("highlight") { (0..<2).contains(session.highlightedResultIndex) }
+        let first = session.highlightedResultIndex
+        find.findNext()
+        try await wait("next") { session.highlightedResultIndex == 1 - first }
+        find.findPrevious()
+        try await wait("previous") { session.highlightedResultIndex == first }
+        tab.open("http://127.0.0.1:\(port)/tile/2")
+        try await wait("navigation") { web.title == "Page 2" && !web.isLoading && web.findInteraction == nil }
+        startFind()
+        try await wait("new page") { finding && web.findInteraction?.activeFindSession != nil }
+        select(original)
+        guard !finding, web.findInteraction == nil else { throw CocoaError(.fileReadNoPermission) }
+        print("Find on Page verified visible matches, next, previous, navigation and tab switch")
+    }
+
     private func checkPrinting(port: UInt16) async throws {
         let original = active!
         let page = newTab(hidden: true)
@@ -2351,6 +2389,7 @@ extension Browser {
             try await checkSubmittedFocus(port: port)
             #else
             try await checkPrinting(port: port)
+            try await checkMobileFind(port: port)
             #endif
             try await checkBookmarks(port: port)
             try await checkFormResend(port: port)

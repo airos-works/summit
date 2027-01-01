@@ -75,6 +75,9 @@ class Fixture(BaseHTTPRequestHandler):
             agent = html.escape(self.headers.get('User-Agent', ''))
             body = (f'<!doctype html><title>Viewport</title><p>{agent}</p>'
                     '<form method="POST"><input name="item" value="apple"></form>').encode()
+        if self.path == '/find':
+            body = b'''<!doctype html><title>On the trail</title>
+                <h1>North Ridge</h1><p>South ridge</p><p hidden>Hidden ridge</p>'''
         if self.path == '/print':
             body = b'''<!doctype html><title>Trip / Plan</title>
                 <style>@page { size: letter landscape }

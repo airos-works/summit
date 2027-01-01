@@ -178,13 +178,13 @@ private struct Chrome: View {
     @State private var dismissedSuggestions = false
     #if os(macOS)
     @State private var pageOrigin = CGPoint.zero
+    @FocusState private var finding: Bool
     #else
     @State private var availableWidth: CGFloat = 0
     private var showTabletSidebar: Bool {
         UIDevice.current.userInterfaceIdiom == .pad && !compact && browser.verticalTabs && availableWidth >= 600
     }
     #endif
-    @FocusState private var finding: Bool
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var compact: Bool { sizeClass == .compact }
     private var core: SummitCore { browser.core }
@@ -306,9 +306,6 @@ private struct Chrome: View {
             }
             #endif
             pageArea
-            #if os(iOS)
-            if browser.finding { findBar }
-            #endif
             if compact {
                 Divider()
                 HStack(spacing: 0) { controls; Spacer(minLength: 0); more }
@@ -326,7 +323,9 @@ private struct Chrome: View {
         .sheet(item: $offline) { OfflineReader(browser: browser, copy: $0) }
         .onChange(of: tab.number) { _, _ in
             text = browser.focusAddress ? core.display(tab.address) : ""
+            #if os(macOS)
             finding = false
+            #endif
             reply = tab.dialog?.prompt ?? ""
         }
         #if os(iOS)
@@ -343,7 +342,9 @@ private struct Chrome: View {
             dismissedSuggestions = false
             if value { text = core.display(tab.address) }
         }
+        #if os(macOS)
         .onChange(of: browser.finding) { _, value in finding = value }
+        #endif
         .onChange(of: tab.dialog?.id) { _, _ in reply = tab.dialog?.prompt ?? "" }
         .alert(tab.dialog?.host ?? "", isPresented: Binding(get: { tab.dialog != nil }, set: { _ in }),
                presenting: tab.dialog) { dialog in
@@ -588,7 +589,7 @@ private struct Chrome: View {
         case "duplicate-tab": browser.duplicate(tab)
         case "reopen-closed-tab": browser.reopen()
         case "reload": tab.reload()
-        case "find": browser.finding = true
+        case "find": browser.startFind()
         case "reader": Task { await tab.toggleReader() }
         case "zoom-in": tab.adjustZoom(1)
         case "zoom-out": tab.adjustZoom(-1)
@@ -639,6 +640,7 @@ private struct Chrome: View {
         .shadow(color: .black.opacity(0.14), radius: 10, y: 5).padding(.horizontal)
     }
 
+    #if os(macOS)
     private var findBar: some View {
         HStack {
             TextField("Find on page", text: $tab.findText).focused($finding)
@@ -648,6 +650,7 @@ private struct Chrome: View {
             Button("Done") { browser.finding = false; tab.find("", backwards: false) }
         }.padding(8)
     }
+    #endif
 
     private var more: some View {
         Menu {
@@ -694,7 +697,7 @@ private struct Chrome: View {
                 Button(tab.reader ? "Show Original" : "Show Reader", systemImage: "doc.plaintext") {
                     Task { await tab.toggleReader() }
                 }
-                Button("Find on Page", systemImage: "magnifyingglass") { browser.finding = true }
+                Button("Find on Page", systemImage: "magnifyingglass") { browser.startFind() }
                 let site = core.ruleSite(page.address)
                 if !tab.hidden && !site.isEmpty && core.blockTrackers {
                     let paused = core.blockingOff(page.address)
@@ -1491,7 +1494,7 @@ struct BrowserCommands: Commands {
             Button("Back") { browser?.active.backOrForward(false) }.keyboardShortcut("[")
             Button("Forward") { browser?.active.backOrForward(true) }.keyboardShortcut("]")
             Button("Reload") { browser?.active.reload() }.keyboardShortcut("r")
-            Button("Find on Page") { browser?.finding = true }.keyboardShortcut("f")
+            Button("Find on Page") { browser?.startFind() }.keyboardShortcut("f")
             Button("Next Tab") { browser?.cycle(1) }.keyboardShortcut("]", modifiers: [.command, .shift])
             Button("Previous Tab") { browser?.cycle(-1) }.keyboardShortcut("[", modifiers: [.command, .shift])
             Button("Zoom In") { browser?.active.adjustZoom(1) }.keyboardShortcut("=")

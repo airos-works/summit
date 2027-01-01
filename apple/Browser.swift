@@ -446,13 +446,24 @@ final class Browser: NSObject, ObservableObject {
         }
         #endif
     }
+    #if os(macOS)
     @Published var finding = false {
-        didSet {
-            #if os(macOS)
-            if finding { pageEditor?.close(returnFocus: false) }
-            #endif
-        }
+        didSet { if finding { pageEditor?.close(returnFocus: false) } }
     }
+    func startFind() { finding = true }
+    #else
+    var finding: Bool { active?.existingView?.findInteraction?.isFindNavigatorVisible == true }
+
+    func startFind() {
+        guard let tab = active, tab.page != nil, tab.failure == nil, panel == nil,
+              let web = tab.existingView, web.window != nil else { return }
+        focusAddress = false
+        web.isFindInteractionEnabled = true
+        guard let find = web.findInteraction else { return }
+        if !find.isFindNavigatorVisible { find.searchText = "" }
+        find.presentFindNavigator(showingReplace: false)
+    }
+    #endif
     private static var downloadDirectory: URL {
         #if DEBUG
         if CommandLine.arguments.contains("--summit-smoke") {
@@ -724,6 +735,7 @@ final class Browser: NSObject, ObservableObject {
             if let resend, resend.tab !== tab { resend.answer(false) }
             #if os(iOS)
             if let previous { MobilePrintJob.cancel(previous) }
+            previous?.endFind()
             previous?.pull?.cancel()
             #endif
             let now = TabUse.now
@@ -752,7 +764,9 @@ final class Browser: NSObject, ObservableObject {
         if #available(macOS 15.4, iOS 18.4, *), !tab.hidden, tab !== previous {
             extensions.controller.didActivateTab(tab, previousActiveTab: previous?.hidden == false ? previous : nil)
         }
+        #if os(macOS)
         finding = false
+        #endif
         focusAddress = false
         panel = nil
         activatePanes()

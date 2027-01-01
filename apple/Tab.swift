@@ -24,9 +24,9 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     @Published var viewport: SummitViewport?
     private(set) var pageContainer: NSView?
     var soundRetry: Task<Void, Never>?
+    @Published var findText = ""
     #endif
     @Published var title = ""
-    @Published var findText = ""
     @Published var loading = false
     @Published var progress = 0.0
     @Published var back = false
@@ -281,6 +281,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         cancelResend()
         #if os(iOS)
         MobilePrintJob.cancel(self)
+        endFind()
         pull?.detach()
         pull = nil
         #endif
@@ -426,11 +427,22 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         view.pageZoom = zoom
     }
 
+    #if os(macOS)
     func find(_ text: String, backwards: Bool) {
         let config = WKFindConfiguration()
         config.backwards = backwards
         view.find(text, configuration: config) { _ in }
     }
+    #else
+    // A tiled or background view can stay alive after the user leaves it.
+    // Discard its query and highlights with the old document.
+    func endFind() {
+        guard let web = existingView, let find = web.findInteraction else { return }
+        find.dismissFindNavigator()
+        find.searchText = nil
+        web.isFindInteractionEnabled = false
+    }
+    #endif
 
     // Use the same isolated selection logic as the desktop port. Never attach
     // the result to another document, even after a reload of the same URL.
@@ -648,6 +660,7 @@ extension Tab: WKNavigationDelegate {
         use.navigated()
         #if os(iOS)
         MobilePrintJob.cancel(self)
+        endFind()
         #endif
         #if os(macOS)
         browser?.focusSubmittedPage(self)
@@ -706,6 +719,10 @@ extension Tab: WKNavigationDelegate {
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         cancelResend()
+        #if os(iOS)
+        MobilePrintJob.cancel(self)
+        endFind()
+        #endif
         loadStart = .page
         loading = false
         failure = "The web process stopped. Reload to continue."

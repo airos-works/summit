@@ -121,6 +121,11 @@ or drag below 120 points to collapse it. The button above the tabs also
 collapses and expands the sidebar. The preference survives switching to a
 compact window. Compare the [mobile checks](apple-mobile.md) with Android.
 
+Choose **More → Find on Page** or press ⌘F. WebKit’s find navigator
+highlights matches as you type. Check the count and move in both
+directions. Open another page or select a different tab, including a
+second pane in the same window. The old search should close.
+
 Try **Settings → Pull down to reload** on both sizes. At the top of a
 page pull down with one finger and release after the arrow turns into a
 reload symbol. Pull back before releasing to cancel. The distance and
