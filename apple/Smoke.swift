@@ -189,7 +189,7 @@ extension Browser {
         let form = #"{"type":"submit","topFrame":true,"frameOrigin":"https://example.org","history":[["q","summit"]],"address":{"givenName":"Sam","email":"sample@example.org","tel":"123"}}"#
         let query = #"{"type":"field","topFrame":true,"frameOrigin":"https://example.org","kind":"address","field":"name","keys":["name","email"]}"#
         func request(_ core: SummitCore, _ message: String, password: Bool = true) -> SummitFieldOffer? {
-            core.offer(message, address: address, secure: true, privateMode: false, passwords: password)
+            core.offer(message, address: address, secure: true, privateMode: false, passwords: password, container: 0)
         }
         let key = SymmetricKey(size: .bits256), otherKey = SymmetricKey(size: .bits256)
         first.prepareDetails { DeviceVault.protect($0, $1, using: key) }
@@ -197,8 +197,8 @@ extension Browser {
         first.startSync("macos", name: "First")
         second.startSync("ios", name: "Second")
         let file = smokeProfileURL.appending(path: "First/sign-ins.bin")
-        guard first.offer(login, address: address, secure: true, privateMode: true, passwords: true) == nil,
-              first.offer(login, address: address, secure: false, privateMode: false, passwords: true) == nil,
+        guard first.offer(login, address: address, secure: true, privateMode: true, passwords: true, container: 0) == nil,
+              first.offer(login, address: address, secure: false, privateMode: false, passwords: true, container: 0) == nil,
               let save = request(first, login), save.saving, save.prepare(), save.answer(0) == "",
               first.signInAccounts()?.count == 1, let sealed = try? Data(contentsOf: file),
               sealed.range(of: Data("fixture-value".utf8)) == nil,
@@ -230,7 +230,13 @@ extension Browser {
             print("CSV merge, exact username, local password report, edit and removal verified")
         } catch { return false }
         first.restoreSession = false
-        first.saveWindows([SummitWindow(tabs: [item, oauth], selected: 0)])
+        let local = SummitPage(address: "https://example.org/local-only", title: "Local")
+        local.container = 71
+        guard let owner = first.addSpace("Local", container: local.container) else { return false }
+        local.space = owner
+        first.saveWindows([SummitWindow(tabs: [item, oauth, local], selected: 0)])
+        // A tab already in the snapshot must disappear from Sync immediately.
+        guard first.beginOwnHistory(local.container).isEmpty else { return false }
         second.saveWindows([SummitWindow(tabs: [other], selected: 0)])
         first.toggleBookmark(item)
         guard second.readLater(other) != nil else { return false }
@@ -268,7 +274,7 @@ extension Browser {
         guard arrivals == [other.address], !message.isEmpty, first.openArrivals({ _ in }).isEmpty else { return false }
         a.press("lock", values: [:])
         guard await finish(first, a), first.syncDevices().isEmpty, !first.detailsAvailable, request(first, field) == nil else { return false }
-        print("Sync verified saved sign-ins, addresses, bookmarks, reading list, open tabs, authorization exclusion, delivery and lock")
+        print("Sync verified saved sign-ins, addresses, bookmarks, reading list, open tabs, own history and authorization exclusions, delivery and lock")
         return true
     }
 
@@ -2030,6 +2036,58 @@ extension Browser {
         print("Containers verified fresh GET after POST, cookie and Back isolation, temporary reopen and cleanup, group, split, background, pin, private and default choices")
     }
 
+    private func checkContainerHistory(port: UInt16) async throws {
+        let before = Set(tabs), start = active!
+        let origin = "http://127.0.0.1:\(port)/history/"
+        clearHistory()
+        addSpace("Journal", separate: true)
+        let owner = activeSpace, id = owner.container
+        defer {
+            select(start)
+            for tab in tabs where !before.contains(tab) { close(tab) }
+            if core.hasOwnHistory(id) { _ = setOwnHistory(id, enabled: false) }
+            deleteSpace(owner)
+            clearHistory()
+        }
+        guard id != 0, setOwnHistory(id, enabled: true).isEmpty,
+              ownsSeparateHistory(owner), !core.removeSpace(owner.identifier) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        func load(_ tab: Tab, _ number: String) async throws {
+            let url = origin + number
+            tab.open(url)
+            for _ in 0..<400 {
+                if !tab.loading, tab.existingView?.title == "History " + number,
+                   core.history(in: tab.container).contains(where: { $0.address == url }) { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            throw CocoaError(.fileReadUnknown)
+        }
+        let journal = active!
+        try await load(journal, "1")
+        let regular = newTab(container: 0)
+        try await load(regular, "2")
+        guard core.history.map(\.address) == [origin + "2"],
+              core.history(in: id).map(\.address) == [origin + "1"] else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        select(start)
+        close(regular)
+        close(journal)
+        clearOwnHistory(id)
+        guard core.history(in: id).isEmpty, core.hasOwnHistory(id), canReopen else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        reopen()
+        guard active.container == 0, !canReopen else { throw CocoaError(.fileReadNoPermission) }
+        let fresh = newTab(container: id)
+        try await load(fresh, "3")
+        guard setOwnHistory(id, enabled: false, merge: true).isEmpty,
+              Set(core.history.map(\.address)) == Set([origin + "2", origin + "3"]),
+              !core.hasOwnHistory(id) else { throw CocoaError(.fileReadNoPermission) }
+        print("Own history verified separate visits, scoped clearing, closed tabs, owner protection and merge")
+    }
+
     private func checkSpaceTheme(_ space: SummitSpace) throws {
         let choice = SummitSpaceTheme(colors: [0xff0000, 0x0000ff], angle: 90, strength: 80, grain: 30)
         guard core.changeSpaceTheme(space.identifier, theme: choice),
@@ -2892,6 +2950,7 @@ extension Browser {
             try await checkMemorySaver(port: port)
             try await checkSpaces(port: port)
             try await checkContainers(port: port)
+            try await checkContainerHistory(port: port)
             try await checkTabLayouts(port: port)
             #if os(macOS)
             try await checkWindowTransfers(port: port)

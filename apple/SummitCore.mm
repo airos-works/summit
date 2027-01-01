@@ -43,6 +43,7 @@
 #include "core/ProfileLock.h"
 #include "core/Protocol.h"
 #include "core/ProfileWriter.h"
+#include "core/ContainerHistory.h"
 #include "core/Suggest.h"
 #include "core/Zoom.h"
 #include "core/DownloadPlace.h"
@@ -902,8 +903,9 @@ static memory::Budget DeviceBudget(const Profile& profile)
     linkprivacy::Rules _rules;
     BOOL _writable;
     std::unique_ptr<FormHistory> _forms;
+    std::unique_ptr<ContainerHistories> _histories;
     std::shared_ptr<cloud::LocalSignIns> _signIns;
-    std::vector<cloud::SyncedTab> _syncTabs;
+    std::vector<std::pair<uint32_t, cloud::SyncedTab>> _syncTabs;
     std::unique_ptr<cloud::Service> _sync;
 }
 
@@ -933,6 +935,10 @@ static memory::Budget DeviceBudget(const Profile& profile)
         }
         _warning = String(loaded.error);
     }
+    std::vector<uint32_t> permanent;
+    for (SummitSpace *owner in self.containers) permanent.push_back(owner.container);
+    _histories = std::make_unique<ContainerHistories>(directory / "Containers", permanent, _writable);
+    if (_writable) _forms = std::make_unique<FormHistory>(directory / "form-history.json", true);
     bangs::SetListLoader([] { return Resource(@"bangs.tsv"); });
     _profile.ApplySearchSettings();
     _rules.AddQueryFilter(Resource(@"query-filter.json"));
@@ -1011,7 +1017,6 @@ static memory::Budget DeviceBudget(const Profile& profile)
 - (void)prepareDetails:(NSData *(^)(BOOL, NSData *))protect
 {
     if (_sync || !_writable || _warning.length || _signIns) return;
-    _forms = std::make_unique<FormHistory>(_path.parent_path() / "form-history.json", true);
     _signIns = std::make_shared<cloud::LocalSignIns>(_path.parent_path() / "sign-ins.bin",
         [operation = [protect copy]](bool seal, std::string_view input, std::string& output) {
             @autoreleasepool {
@@ -1099,11 +1104,12 @@ return true;
 + (NSString *)detailScript:(BOOL)passwords { return String(SavedDetailsScript(passwords)); }
 
 - (SummitFieldOffer *)offer:(NSString *)text address:(NSString *)address secure:(BOOL)secure
-                privateMode:(BOOL)hidden passwords:(BOOL)passwords
+                privateMode:(BOOL)hidden passwords:(BOOL)passwords container:(uint32_t)container
 {
     if (!self.detailsAvailable || text.length > 131072) return nil;
     auto input = Native(text);
-    auto offer = cloud::WebDetailRequest(_profile, *_forms, passwords ? cloud::Logins : cloud::Forms,
+    auto *forms = _histories->Forms(container);
+    auto offer = cloud::WebDetailRequest(_profile, forms ? *forms : *_forms, passwords ? cloud::Logins : cloud::Forms,
         Native(address), secure, hidden, passwords, input);
     cloud::Erase(input);
     if (offer.kind == cloud::DetailOffer::None) return nil;
@@ -1197,7 +1203,11 @@ return true;
 - (void)setSavePasswords:(BOOL)enabled { _profile.savePasswords = enabled; [self save]; }
 - (BOOL)suggestPasswords { return _profile.suggestPasswords; }
 - (void)setSuggestPasswords:(BOOL)enabled { _profile.suggestPasswords = enabled; [self save]; }
-- (void)clearForms { if (_forms) _forms->Clear(0); }
+- (void)clearForms
+{
+    if (_forms) _forms->Clear(0);
+    _histories->Clear(nullptr, std::nullopt, 0);
+}
 
 - (void)startSync:(NSString *)platform name:(NSString *)name
 {
@@ -1217,7 +1227,12 @@ return true;
     stores.deviceName = Native(name);
     // Service invokes this only on the profile thread. Avoid a cycle back
     // through the core object that owns it.
-    stores.openTabs = [tabs = &_syncTabs] { return *tabs; };
+    stores.openTabs = [tabs = &_syncTabs, histories = _histories.get()] {
+        std::vector<cloud::SyncedTab> shared;
+        for (const auto& [container, tab] : *tabs)
+            if (!histories->Has(container)) shared.push_back(tab);
+        return shared;
+    };
 #if TARGET_OS_OSX
     auto helper = std::filesystem::path(NSBundle.mainBundle.bundleURL.fileSystemRepresentation)
         / "Contents" / "Helpers" / "summit-rclone";
@@ -1328,7 +1343,14 @@ return true;
 }
 
 - (void)save { if (_writable) _writer.Schedule(_profile, _path); }
-- (NSString *)flush { return String(_writer.Flush()); }
+- (NSString *)flush
+{
+    if (_forms) _forms->Flush();
+    for (auto id : _histories->Containers()) _histories->Forms(id)->Flush();
+    auto error = _writer.Flush();
+    auto own = _histories->Flush();
+    return String(error.empty() ? own : error);
+}
 
 - (NSURLRequest *)resolve:(NSString *)text privateMode:(BOOL)hidden
 {
@@ -1402,10 +1424,16 @@ return true;
     return result;
 }
 
-- (NSArray<SummitPage *> *)suggest:(NSString *)text privateMode:(BOOL)hidden
+- (const Profile&)records:(uint32_t)container
+{
+    const auto *own = _histories->Find(container);
+    return own ? *own : _profile;
+}
+
+- (NSArray<SummitPage *> *)suggest:(NSString *)text privateMode:(BOOL)hidden container:(uint32_t)container
 {
     static const std::vector<PageRecord> empty;
-    return Rows(SuggestPages(hidden ? empty : _profile.history, _profile.bookmarks.Pages(), Native(text), time(nullptr), 6));
+    return Rows(SuggestPages(hidden ? empty : [self records:container].history, _profile.bookmarks.Pages(), Native(text), time(nullptr), 6));
 }
 
 - (NSString *)display:(NSString *)url { return String(DisplayAddress(Native(url))); }
@@ -1590,6 +1618,10 @@ static std::string SpaceToEdit(SpaceMap& spaces, NSString *identifier)
 
 - (BOOL)removeSpace:(NSString *)identifier
 {
+    // A deleted space leaves live and restored tabs in their original store.
+    // Require an explicit decision about its local records before detaching it.
+    auto owner = _profile.spaceContainers.find(Native(identifier));
+    if (owner != _profile.spaceContainers.end() && _histories->Has(owner->second)) return NO;
     if (!_writable || !RemoveSpace(_profile.spaces, _profile.spaceContainers, Native(identifier))) return NO;
     _profile.spaceContainerSources = ValidSpaceContainerSources(_profile.spaces, _profile.spaceContainers,
         _profile.spaceContainerSources);
@@ -1915,7 +1947,7 @@ static std::string SpaceToEdit(SpaceMap& spaces, NSString *identifier)
             SummitPage *entry = snapshot.tabs[index];
             auto page = Record(entry);
             if (WebActionURL(page.url).empty() || SyncAuthorizationURL(page.url)) continue;
-            if (_sync) _syncTabs.push_back({ page.url, page.title });
+            if (_sync) _syncTabs.push_back({ entry.container, { page.url, page.title } });
             if (!_profile.restoreSession) continue;
             if (i < count) {
                 auto id = Native(entry.pinID);
@@ -1947,13 +1979,66 @@ static std::string SpaceToEdit(SpaceMap& spaces, NSString *identifier)
 - (NSArray<SummitPage *> *)bookmarks { return Rows(_profile.bookmarks.Pages()); }
 - (NSArray<SummitPage *> *)history { return Rows(_profile.history); }
 - (NSArray<SummitPage *> *)reading { return Rows(_profile.readingList); }
-- (NSArray<SummitPage *> *)frequent { return Rows(FrequentSites(_profile.history, time(nullptr), 8)); }
+- (BOOL)hasOwnHistory:(uint32_t)container { return _histories->Has(container); }
+
+- (NSString *)beginOwnHistory:(uint32_t)container
+{
+    if (!_writable || !container || !KnownContainer(_profile, container)) return @"Choose a permanent container in a writable profile.";
+    // Commit its owner first so a restart can discover this store.
+    if (auto error = _writer.Flush(); !error.empty()) return String(error);
+    return String(_histories->TurnOn(container));
+}
+
+- (NSString *)endOwnHistory:(uint32_t)container merge:(BOOL)merge
+{
+    if (!_writable || !_histories->Has(container)) return @"This history is unavailable.";
+    if (merge) {
+        auto history = _profile.history;
+        auto redirects = _profile.typedRedirects;
+        // Merge commits form values first. If either write fails, restore
+        // the shared values too, before Sync or another tab can read them.
+        std::vector<FormHistoryEntry> before;
+        if (!_forms->Snapshot(before)) return @"Could not read shared form values.";
+        auto rollback = [&](NSString *message) {
+            std::vector<FormHistoryEntry> current;
+            if (!_forms->Snapshot(current) || !_forms->Replace(current, before))
+                return @"The merge failed. Some form values may remain in shared history.";
+            return message;
+        };
+        if (!_histories->Merge(container, _profile, _forms.get()))
+            return rollback(@"Could not merge form values. The container still has its own history.");
+        [self save];
+        if (auto error = _writer.Flush(); !error.empty()) {
+            _profile.history = std::move(history);
+            _profile.typedRedirects = std::move(redirects);
+            // Replace the writer's pending retry with the unmerged profile.
+            [self save];
+            return rollback(String(error));
+        }
+    }
+    return String(_histories->TurnOff(container));
+}
+
+- (void)clearOwnHistory:(uint32_t)container
+{
+    _histories->Clear([](Profile& records) { records.ClearHistory(); }, container);
+}
+
+- (NSArray<SummitPage *> *)historyForContainer:(uint32_t)container { return Rows([self records:container].history); }
+- (NSArray<SummitPage *> *)frequentForContainer:(uint32_t)container
+{
+    return Rows(FrequentSites([self records:container].history, time(nullptr), 8));
+}
+
 - (void)visit:(SummitPage *)page
 {
     auto record = Record(page);
     if (auto item = FindReadingListURL(_profile.readingList, record.url))
         FindReadingListItem(_profile.readingList, item->id)->read = time(nullptr);
-    _profile.Visit(record);
+    if (_histories->Has(page.container))
+        _histories->Change(page.container, [&](Profile& records) { return records.Visit(record); });
+    else
+        _profile.Visit(record);
     [self save];
 }
 - (NSData *)exportBookmarks
@@ -1976,7 +2061,12 @@ static std::string SpaceToEdit(SpaceMap& spaces, NSString *identifier)
         result.added, result.duplicates, result.unsupported + result.overLimit];
 }
 
-- (void)clearHistory { _profile.ClearHistory(); [self save]; }
+- (void)clearHistory
+{
+    _histories->Clear([](Profile& records) { records.ClearHistory(); });
+    _profile.ClearHistory();
+    [self save];
+}
 - (BOOL)bookmarked:(NSString *)url { return _profile.bookmarks.Contains(WithoutUserInfo(Native(url))); }
 - (BOOL)showBookmarksBar { return _profile.showBookmarksBar; }
 - (void)setShowBookmarksBar:(BOOL)value { _profile.showBookmarksBar = value; [self save]; }
@@ -2002,12 +2092,12 @@ static std::string SpaceToEdit(SpaceMap& spaces, NSString *identifier)
 
 - (NSString *)bookmarkPath:(int64_t)number { return String(_profile.bookmarks.FolderPath(number)); }
 
-- (NSArray<SummitBookmark *> *)smartResults:(int64_t)number
+- (NSArray<SummitBookmark *> *)smartResults:(int64_t)number container:(uint32_t)container
 {
     const auto& tree = _profile.bookmarks;
     const auto* node = tree.Find(number);
     if (!node || !IsBookmarkQueryURL(node->url)) return @[];
-    auto menu = BookmarkMenuFolder(*node, tree, _profile.history);
+    auto menu = BookmarkMenuFolder(*node, tree, [self records:container].history);
     return [[SummitBookmark alloc] initWithNode:menu parent:0 position:0].children;
 }
 

@@ -49,8 +49,11 @@ space to Default, then reopen a grouped pane in a temporary container.
 Check that the split and group survive while the Back list and sign-in
 are empty. Close and reopen within two minutes, then test expiry and
 session restore. Check the same operations on a background tab, a pin
-and a link in another frame. Compare long-lived container management,
-separate histories and per-container proxies with air/OS.
+and a link in another frame. Enable **Separate History** on the store
+used by both spaces. Check suggestions and frequent sites in each window
+and after relaunch. Try clearing only that history. Test cancelling a
+merge, then merging and deleting with different test sites. Compare
+standalone container management and per-container proxies with air/OS.
 
 ### Small windows and links
 
@@ -252,7 +255,7 @@ and Copy Link with Highlight. The tests check the sharing rules and the
 selection on a loaded document without overwriting the system clipboard.
 
 Clear History in the address field asks before clearing the profile's
-history and recently closed tabs. Test cancellation first. The remaining
+shared and separate histories and recently closed tabs. Test cancellation first. The remaining
 13 command IDs fall into these groups.
 
 | Area | Missing from the address field |

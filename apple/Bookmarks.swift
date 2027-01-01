@@ -271,7 +271,7 @@ private struct BookmarkActions: View {
         }
         if item.container {
             Button("Open All in Tabs") {
-                browser.openFolder(item.smart ? browser.core.smartResults(item.number) : item.children)
+                browser.openFolder(item.smart ? browser.core.smartResults(item.number, container: browser.active.container) : item.children)
             }
         }
         if item.folder {
@@ -311,7 +311,7 @@ private struct FolderMenu: View {
                 Menu(item.caption, systemImage: item.symbol) {
                     // The core has applied nesting limits and expandQueries to
                     // all descendants of a saved search. Don't resolve them twice.
-                    FolderMenu(browser: browser, items: item.folder ? item.children : browser.core.smartResults(item.number),
+                    FolderMenu(browser: browser, items: item.folder ? item.children : browser.core.smartResults(item.number, container: browser.active.container),
                                resolved: resolved || item.smart)
                 }
             } else {
@@ -420,7 +420,7 @@ struct BookmarkLibrary: View {
             Divider().frame(height: 18).accessibilityLabel("Separator")
         } else if item.smart {
             Menu(item.caption, systemImage: item.symbol) {
-                FolderMenu(browser: browser, items: core.smartResults(item.number), resolved: true)
+                FolderMenu(browser: browser, items: core.smartResults(item.number, container: browser.active.container), resolved: true)
             }
         } else {
             Button { browser.openBookmark(item) } label: {
@@ -597,7 +597,7 @@ private struct BarItem: View {
                 Divider().padding(vertical ? .vertical : .horizontal, 5)
             } else if item.container {
                 Menu {
-                    FolderMenu(browser: browser, items: item.folder ? item.children : browser.core.smartResults(item.number),
+                    FolderMenu(browser: browser, items: item.folder ? item.children : browser.core.smartResults(item.number, container: browser.active.container),
                                resolved: item.smart)
                 } label: {
                     Label(item.caption, systemImage: item.symbol)

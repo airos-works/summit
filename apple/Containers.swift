@@ -2,6 +2,23 @@ import SwiftUI
 import WebKit
 
 extension Browser {
+    func ownsSeparateHistory(_ space: SummitSpace) -> Bool {
+        core.containers.contains { $0.identifier == space.identifier && core.hasOwnHistory($0.container) }
+    }
+
+    func setOwnHistory(_ id: UInt32, enabled: Bool, merge: Bool = false) -> String {
+        let error = enabled ? core.beginOwnHistory(id) : core.endOwnHistory(id, merge: merge)
+        if !enabled && !core.hasOwnHistory(id) { clearContainerActivity(id) }
+        for window in profile.browsers { window.objectWillChange.send() }
+        return error
+    }
+
+    func clearOwnHistory(_ id: UInt32) {
+        guard core.hasOwnHistory(id) else { return }
+        core.clearOwnHistory(id)
+        clearContainerActivity(id)
+    }
+
     var inheritedContainer: UInt32 {
         guard !active.hidden, validContainer(active.container) else { return 0 }
         return active.container
@@ -143,6 +160,45 @@ struct ContainerSettings: View {
             } footer: {
                 Text("A space’s own choice takes priority. Temporary tabs share history and bookmarks with regular tabs. Their website data stays in memory until their last tab and its two-minute reopen period end, or until you quit.")
             }
+            if !browser.core.containers.isEmpty {
+                Section {
+                    ForEach(browser.core.containers, id: \.identifier) { owner in
+                        HistorySetting(browser: browser, owner: owner)
+                    }
+                } header: {
+                    Text("Separate History")
+                } footer: {
+                    Text("Start an empty history for all tabs and spaces using this container. Visits, form suggestions and open tabs stay on this device. Bookmarks, saved passwords and addresses remain shared.")
+                }
+            }
         }
+    }
+}
+
+private struct HistorySetting: View {
+    @ObservedObject var browser: Browser
+    let owner: SummitSpace
+    @State private var ending = false
+    @State private var error = ""
+
+    var body: some View {
+        Toggle(owner.name, isOn: Binding(get: { browser.core.hasOwnHistory(owner.container) }, set: { enabled in
+            if enabled { error = browser.setOwnHistory(owner.container, enabled: true) }
+            else { ending = true }
+        }))
+        .confirmationDialog("Stop keeping separate history for “\(owner.name)”?", isPresented: $ending, titleVisibility: .visible) {
+            Button("Merge into Shared History") {
+                error = browser.setOwnHistory(owner.container, enabled: false, merge: true)
+            }
+            Button("Delete Separate History", role: .destructive) {
+                error = browser.setOwnHistory(owner.container, enabled: false)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This includes remembered form values. Shared history, form values and open tabs can sync to your other devices.")
+        }
+        .alert("Couldn’t Change History", isPresented: Binding(get: { !error.isEmpty }, set: { if !$0 { error = "" } })) {
+            Button("OK") { error = "" }
+        } message: { Text(error) }
     }
 }

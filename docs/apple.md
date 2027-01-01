@@ -374,8 +374,8 @@ the destination space. Deleting a space clears tab layout undo history.
 ### Containers on Apple
 
 A container separates website data such as cookies and local storage.
-History, bookmarks and saved details belong to the browser profile.
-Use private browsing for private history.
+By default, all containers share browsing history. Temporary containers
+always use shared history. Use a private tab to browse without recording visits.
 
 * **New Space → Container for New Tabs** starts with the active tab's
   named container. Choose **New Separate Container** to create a store
@@ -385,6 +385,22 @@ Use private browsing for private history.
   **Default** follows **Settings → Containers → New tabs open in**.
   Even when a space uses another store, its own named store stays
   available. Links opened from pages normally keep the source store.
+* **Settings → Containers → Separate History** gives a named container
+  an empty history on this device. The setting follows the container
+  across windows and spaces. Earlier visits stay in the shared history.
+  The address field, frequent sites and saved searches use the current
+  tab's history. Form suggestions are separate too. Bookmarks, reading
+  list, saved addresses and passwords are still shared.
+* In **History**, choose **Show History** to switch between shared and
+  separate histories. Opening an entry from a different history starts
+  a new tab in that container or an uncontained tab for shared history.
+  **Clear This Container’s History** removes visits and recently closed
+  tabs for just that container. **Clear All History** includes every
+  container. To clear remembered form values, use **Saved Details**.
+* Turn off **Separate History** to merge visits and form values into the
+  shared profile or delete them. Choose before deleting the space that
+  owns the container. Open tabs keep their website data and resume
+  using the shared history.
 * For one tab, use **New Tab in Container** or hold the New Tab button.
   On Mac, right-click the plus or a web link. A **New Temporary Container**
   starts with empty, memory-only website data. Reopen Closed Tab keeps
@@ -597,7 +613,9 @@ to create or join an [encrypted Summit vault](sync.md). The Apple apps use
 the shared service for preferences, bookmarks, history, addresses and form
 history, reading list, tabs and optional website passwords. When tabs are
 enabled, the page menu can send the current tab to a connected device.
-The service excludes private tabs and authorization links. Unlock the vault
+The service excludes private tabs and authorization links. A container
+with separate history keeps its visits, form values and automatic open
+tab list out of Sync. Sending a page explicitly still shares it. Unlock the vault
 after restarting Summit. Keep the app in the foreground for mobile tests.
 
 **Settings → Saved Details** controls two opt-in features for new regular
@@ -627,7 +645,10 @@ resumes the clip through the end. A loopback server also encrypts the test clip 
 a fresh key using OpenSSL. WebKit must request a Clear Key license and
 present frames through the end of the encrypted HLS stream. The test
 checks that an HttpOnly cookie stays available to a second private tab and
-disappears after the last private tab closes. It unloads and reloads a
+disappears after the last private tab closes. It loads distinct pages into
+shared and separate histories, clears one, reopens a shared tab and merges
+the next visit. The Sync test also checks a tab that was open when
+history separation started. It unloads and reloads a
 background tab in a new web view. A simulated critical memory warning
 checks a site exception, an edited field and an idle page with both back
 and forward entries. The test checks the restored scroll offset, navigates

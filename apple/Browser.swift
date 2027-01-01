@@ -1371,6 +1371,24 @@ final class Browser: NSObject, ObservableObject {
         if !error.isEmpty { notice = error }
     }
 
+    func clearContainerActivity(_ id: UInt32) {
+        for window in profile.browsers {
+            window.closed.removeAll { $0.container == id }
+            if let batch = window.recentClose, batch.tabs.contains(where: { $0.container == id }) {
+                window.recentClose = nil
+            } else {
+                window.recentClose?.previous.removeAll { $0.container == id }
+            }
+            for tab in window.tabs where tab.container == id {
+                tab.forgetSuspendedHistory()
+                #if os(macOS)
+                window.cards.forget(tab)
+                #endif
+            }
+            window.objectWillChange.send()
+        }
+    }
+
     func clearHistory() {
         for window in profile.browsers {
             #if os(macOS)
@@ -1380,6 +1398,7 @@ final class Browser: NSObject, ObservableObject {
             window.recentClose = nil
             for tab in window.tabs { tab.forgetSuspendedHistory() }
             window.layout.clearChanges()
+            window.objectWillChange.send()
         }
         profile.releaseTemporaryStores()
         core.clearHistory()

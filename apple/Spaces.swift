@@ -71,7 +71,7 @@ private struct SpaceForm: View {
                             }
                         }
                     } footer: {
-                        Text("A container separates website data and sign-ins. History and bookmarks are shared.")
+                        Text("Containers separate website data and sign-ins. To separate browsing history too, use Settings → Containers.")
                     }
                     if let tab = draft.moving {
                         Section("Move Tab") {
@@ -144,7 +144,11 @@ private struct SpaceActions: View {
         if spaces.count > 1 {
             Button("Delete Space…", role: .destructive) {
                 browser.panel = nil
-                browser.removingSpace = space
+                if browser.ownsSeparateHistory(space) {
+                    browser.notice = "To delete this space, first merge or delete its history in Settings → Containers."
+                } else {
+                    browser.removingSpace = space
+                }
             }
         }
     }

@@ -94,7 +94,7 @@ final class FieldChooser: NSObject, WKScriptMessageHandlerWithReply {
         guard frame.protocol == "https", url.host() == frame.host, url.port != 0,
               (url.port ?? 443) == (frame.port == 0 ? 443 : frame.port),
               let offer = browser.core.offer(body, address: url.absoluteString, secure: true,
-                                             privateMode: tab.hidden, passwords: passwords) else {
+                                             privateMode: tab.hidden, passwords: passwords, container: tab.container) else {
             replyHandler(nil, nil)
             return
         }
@@ -381,7 +381,7 @@ struct SavedDetailsPanel: View {
         .onChange(of: core.detailsAvailable) { _, available in
             if !available { accounts = []; verified = false; report = ""; editing = nil; removing = nil }
         }
-        .confirmationDialog("Clear all remembered form values?", isPresented: $clear) {
+        .confirmationDialog("Clear remembered form values in all containers?", isPresented: $clear) {
             Button("Clear Form History", role: .destructive) { core.clearForms() }
         }
         .confirmationDialog("Remove this sign-in?", isPresented: Binding(

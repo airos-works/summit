@@ -323,7 +323,7 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 @property(nonatomic, readonly) BOOL canUndoBookmarkDeletion;
 - (nullable SummitBookmark *)bookmarkAtAddress:(NSString *)address NS_SWIFT_NAME(bookmark(at:));
 - (NSString *)bookmarkPath:(int64_t)number;
-- (NSArray<SummitBookmark *> *)smartResults:(int64_t)number;
+- (NSArray<SummitBookmark *> *)smartResults:(int64_t)number container:(uint32_t)container;
 - (int64_t)saveBookmark:(int64_t)number folder:(BOOL)folder parent:(int64_t)parent title:(NSString *)title
     address:(NSString *)address tags:(NSString *)tags keywords:(NSString *)keywords notes:(NSString *)notes;
 - (BOOL)moveBookmark:(int64_t)number parent:(int64_t)parent position:(NSInteger)position;
@@ -333,7 +333,12 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 - (BOOL)undoBookmarkDeletion;
 @property(nonatomic, readonly) NSArray<SummitPage *> *history;
 @property(nonatomic, readonly) NSArray<SummitPage *> *reading;
-@property(nonatomic, readonly) NSArray<SummitPage *> *frequent;
+- (BOOL)hasOwnHistory:(uint32_t)container;
+- (NSString *)beginOwnHistory:(uint32_t)container;
+- (NSString *)endOwnHistory:(uint32_t)container merge:(BOOL)merge;
+- (void)clearOwnHistory:(uint32_t)container;
+- (NSArray<SummitPage *> *)historyForContainer:(uint32_t)container NS_SWIFT_NAME(history(in:));
+- (NSArray<SummitPage *> *)frequentForContainer:(uint32_t)container NS_SWIFT_NAME(frequent(in:));
 @property(nonatomic, readonly) NSDictionary<NSString *, NSString *> *engines;
 @property(nonatomic, copy) NSString *searchEngine;
 @property(nonatomic, copy) NSString *privateEngine;
@@ -392,7 +397,7 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 @property(nonatomic) BOOL httpsOnly;
 @property(nonatomic) BOOL allowAutoplay;
 - (nullable NSURLRequest *)resolve:(NSString *)text privateMode:(BOOL)hidden;
-- (NSArray<SummitPage *> *)suggest:(NSString *)text privateMode:(BOOL)hidden;
+- (NSArray<SummitPage *> *)suggest:(NSString *)text privateMode:(BOOL)hidden container:(uint32_t)container;
 - (NSString *)display:(NSString *)url;
 - (NSString *)share:(NSString *)url privateMode:(BOOL)hidden;
 - (NSString *)markdown:(SummitPage *)page privateMode:(BOOL)hidden;
@@ -428,7 +433,7 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 + (NSString *)mediaScript;
 + (NSString *)detailScript:(BOOL)passwords;
 - (nullable SummitFieldOffer *)offer:(NSString *)text address:(NSString *)address secure:(BOOL)secure
-                         privateMode:(BOOL)hidden passwords:(BOOL)passwords;
+                         privateMode:(BOOL)hidden passwords:(BOOL)passwords container:(uint32_t)container;
 - (BOOL)saveAddress:(SummitFieldOffer *)offer;
 - (nullable NSArray<SummitAccount *> *)signInAccounts;
 - (BOOL)forgetAccount:(SummitAccount *)item NS_SWIFT_NAME(forgetAccount(_:));

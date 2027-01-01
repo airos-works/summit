@@ -88,8 +88,9 @@ struct BrowserView: View {
             .overlay(alignment: .bottom) { CloseNotice(browser: browser) }
             .overlay(alignment: .bottom) { CaptureProgress(browser: browser) }
             .sheet(item: $browser.captured) { PicturePreview(picture: $0) }
-            .confirmationDialog("Clear browsing history and recently closed tabs?", isPresented: $browser.confirmHistoryClear) {
-                Button("Clear History", role: .destructive) { browser.clearHistory() }
+            .confirmationDialog("Clear browsing history and recently closed tabs in all containers?",
+                                isPresented: $browser.confirmHistoryClear, titleVisibility: .visible) {
+                Button("Clear All History", role: .destructive) { browser.clearHistory() }
             }
             #if os(iOS)
             .alert(browser.capturePrompt?.message ?? "", isPresented: Binding(
@@ -714,7 +715,7 @@ private struct Chrome: View {
                 }
                 Divider()
             }
-            ForEach(core.suggest(text, privateMode: tab.hidden), id: \.address) { match in
+            ForEach(core.suggest(text, privateMode: tab.hidden, container: tab.container), id: \.address) { match in
                 Button { editing = false; browser.submitAddress(match.address) } label: {
                     PageRow(page: match).padding(10).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }
@@ -1259,7 +1260,7 @@ private struct StartPage: View {
                     }
                 }.frame(maxWidth: 332)
                 if !tab.hidden {
-                    ForEach(browser.core.frequent, id: \.address) { site in
+                    ForEach(browser.core.frequent(in: tab.container), id: \.address) { site in
                         Button { tab.open(site.address) } label: {
                             PageRow(page: site).frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -1278,13 +1279,19 @@ private struct LibraryPanel: View {
     @State private var query = ""
     @State private var clearing = false
     @State private var clearingDownloads = false
+    @State private var chosenHistory: UInt32?
+    @State private var clearingHistory: SummitSpace?
+    private var historyContainer: UInt32 {
+        let selected = chosenHistory ?? tab.container
+        return !tab.hidden && core.hasOwnHistory(selected) ? selected : 0
+    }
     @State private var offline: OfflinePage?
     @State private var onlyUnread = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var core: SummitCore { browser.core }
     private var pages: [SummitPage] {
         switch panel {
-        case .history: core.history
+        case .history: core.history(in: historyContainer)
         case .reading: core.reading
         default: []
         }
@@ -1314,8 +1321,9 @@ private struct LibraryPanel: View {
             }
             .navigationTitle(panel.rawValue)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { browser.panel = nil } } }
-            .confirmationDialog("Clear browsing history and recently closed tabs?", isPresented: $clearing) {
-                Button("Clear History", role: .destructive) { browser.clearHistory() }
+            .confirmationDialog("Clear browsing history and recently closed tabs in all containers?",
+                                isPresented: $clearing, titleVisibility: .visible) {
+                Button("Clear All History", role: .destructive) { browser.clearHistory() }
             }
         }
         #if os(macOS)
@@ -1369,11 +1377,47 @@ private struct LibraryPanel: View {
         #endif
     }
 
+    @ViewBuilder private var historyControls: some View {
+        let separate = core.containers.filter { core.hasOwnHistory($0.container) }
+        if !tab.hidden && !separate.isEmpty {
+            Picker("Show History", selection: Binding(get: { historyContainer }, set: { chosenHistory = $0 })) {
+                Text("Shared").tag(UInt32(0))
+                ForEach(separate, id: \.identifier) { owner in
+                    Text(owner.name).tag(owner.container)
+                }
+            }
+            if let selected = separate.first(where: { $0.container == historyContainer }) {
+                Button("Clear This Container’s History…", role: .destructive) { clearingHistory = selected }
+                    .confirmationDialog("Clear this container’s history?", isPresented: Binding(
+                        get: { clearingHistory != nil }, set: { if !$0 { clearingHistory = nil } }
+                    ), titleVisibility: .visible, presenting: clearingHistory) { owner in
+                        Button("Clear History", role: .destructive) { browser.clearOwnHistory(owner.container) }
+                        Button("Cancel", role: .cancel) {}
+                    } message: { owner in
+                        Text("Visits and recently closed tabs in “\(owner.name)” will be removed. Form suggestions will stay.")
+                    }
+            }
+        }
+        Button("Clear All History…", role: .destructive) { clearing = true }
+    }
+
+    private func openSaved(_ page: SummitPage) {
+        if panel == .history, !tab.hidden, let url = URL(string: page.address) {
+            let current = core.hasOwnHistory(tab.container) ? tab.container : 0
+            if current != historyContainer {
+                // A visit selected from a different history belongs to its
+                // original store, even when the active space overrides it.
+                browser.panel = nil
+                browser.newTab(container: historyContainer).loadInContainer(url)
+                return
+            }
+        }
+        tab.open(page.address)
+    }
+
     private var saved: some View {
         List {
-            if panel == .history {
-                Button("Clear History…", role: .destructive) { clearing = true }
-            }
+            if panel == .history { historyControls }
             if panel == .reading {
                 Toggle("Unread Only", isOn: $onlyUnread)
             }
@@ -1384,7 +1428,7 @@ private struct LibraryPanel: View {
                     if panel == .reading && core.unread(page.address) {
                         Circle().fill(Color.accentColor).frame(width: 7, height: 7).accessibilityLabel("Unread")
                     }
-                    Button { tab.open(page.address) } label: { PageRow(page: page) }
+                    Button { openSaved(page) } label: { PageRow(page: page) }
                     Spacer()
                     if panel == .reading {
                         let file = core.offlineFile(page.address)
@@ -1576,7 +1620,7 @@ private struct LibraryPanel: View {
                 Toggle("Remove tracking parameters", isOn: preference(\.removeTracking))
                 Toggle("Skip tracking redirects", isOn: preference(\.skipRedirects))
                 Toggle("HTTPS-Only", isOn: preference(\.httpsOnly))
-                Button("Clear History…", role: .destructive) { clearing = true }
+                Button("Clear All History…", role: .destructive) { clearing = true }
                 Button("Clear Website Data…", role: .destructive) { clearData = true }
                     .confirmationDialog("Clear cookies, cache and local site data? This signs you out of websites.",
                                         isPresented: $clearData) {

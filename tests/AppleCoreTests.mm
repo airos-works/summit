@@ -285,7 +285,7 @@ int main()
             auto smart = [core saveBookmark:0 folder:NO parent:2 title:@"On the river" address:@"place:queryType=1&terms=River"
                 tags:@"" keywords:@"" notes:@""];
             CHECK(smart && core.bookmarkRoots[1].children[0].smart);
-            CHECK([[core smartResults:smart].firstObject.address isEqual:address]);
+            CHECK([[core smartResults:smart container:0].firstObject.address isEqual:address]);
             CHECK(![core flush].length);
         }
         @autoreleasepool {
@@ -429,8 +429,8 @@ int main()
             CHECK([core recordDownload:file privateMode:NO]);
             CHECK([core recordDownload:file privateMode:NO]);
             [core visit:page];
-            CHECK([core suggest:@"ridge" privateMode:NO].count == 1);
-            CHECK([core suggest:@"ridge" privateMode:YES].count == 0);
+            CHECK([core suggest:@"ridge" privateMode:NO container:0].count == 1);
+            CHECK([core suggest:@"ridge" privateMode:YES container:0].count == 0);
             [core toggleBookmark:page];
             NSString *readingID = [core readLater:page];
             CHECK(readingID.length && [core unread:page.address]);
@@ -666,6 +666,81 @@ int main()
             CHECK([core removeSpace:second.space] && !core.pins[0].available);
             CHECK([core unpin:second.pinID] && !core.pins.count);
             CHECK(![core unpin:second.pinID]);
+        }
+        NSURL *histories = [folder URLByAppendingPathComponent:@"Histories"];
+        auto local = [[SummitPage alloc] initWithAddress:@"https://local.example.org/valley" title:@"Valley"];
+        local.container = 71;
+        auto shared = [[SummitPage alloc] initWithAddress:@"https://shared.example.org/hill" title:@"Hill"];
+        auto start = [](SummitCore *core) {
+            [core prepareDetails:^NSData *(BOOL, NSData *) { return nil; }];
+            [core startSync:@"ios" name:@"Test"];
+        };
+        auto form = [](SummitCore *core, uint32_t container, bool submit) {
+            NSString *message = submit
+                ? @"{\"type\":\"submit\",\"topFrame\":true,\"frameOrigin\":\"https://example.org\",\"history\":[[\"q\",\"valley\"]]}"
+                : @"{\"type\":\"field\",\"topFrame\":true,\"frameOrigin\":\"https://example.org\",\"kind\":\"history\",\"history\":\"q\"}";
+            return [core offer:message address:@"https://example.org/" secure:YES privateMode:NO passwords:NO container:container];
+        };
+        @autoreleasepool {
+            auto core = [[SummitCore alloc] initWithFolder:histories];
+            start(core);
+            [core visit:shared];
+            CHECK([core beginOwnHistory:0].length && [core beginOwnHistory:71].length);
+            local.space = [core addSpace:@"Local" container:71];
+            CHECK([core useContainer:71 space:@"home"] && [core useContainer:0 space:local.space]);
+            CHECK(![core beginOwnHistory:71].length && ![core historyForContainer:71].count);
+            CHECK(![core removeSpace:local.space]);
+            [core visit:local];
+            auto next = [[SummitPage alloc] initWithAddress:@"https://local.example.org/lake" title:@"Lake"];
+            next.container = 71;
+            next.space = @"home";
+            [core visit:next];
+            CHECK([core frequentForContainer:71].count == 1 && ![core frequentForContainer:0].count);
+            CHECK([core suggest:@"valley" privateMode:NO container:71].count == 1);
+            CHECK(![core suggest:@"valley" privateMode:YES container:71].count);
+            CHECK(![core suggest:@"hill" privateMode:NO container:71].count);
+            CHECK(![core suggest:@"valley" privateMode:NO container:0].count);
+            CHECK([core historyForContainer:72].count == 1 && core.history.count == 1);
+            form(core, 71, true);
+            CHECK(form(core, 71, false) && !form(core, 0, false));
+            CHECK(![core flush].length);
+        }
+        @autoreleasepool {
+            auto core = [[SummitCore alloc] initWithFolder:histories];
+            start(core);
+            CHECK([core hasOwnHistory:71] && [core historyForContainer:71].count == 2);
+            CHECK(form(core, 71, false) && !form(core, 0, false));
+            [core clearOwnHistory:71];
+            CHECK(![core historyForContainer:71].count && core.history.count == 1 && form(core, 71, false));
+            [core visit:local];
+            CHECK(![core flush].length);
+            // Make only the profile write fail, after form values have been merged.
+            auto file = std::filesystem::path(path) / "Histories" / "profile.json";
+            auto savedFile = file.parent_path() / "saved.json";
+            std::filesystem::rename(file, savedFile);
+            CHECK(std::filesystem::create_directory(file));
+            CHECK([core endOwnHistory:71 merge:YES].length);
+            CHECK(std::filesystem::remove(file));
+            std::filesystem::rename(savedFile, file);
+            CHECK(![core flush].length && [core hasOwnHistory:71] && core.history.count == 1);
+            CHECK(form(core, 71, false) && !form(core, 0, false));
+            CHECK(![core endOwnHistory:71 merge:YES].length);
+            CHECK(![core hasOwnHistory:71] && core.history.count == 2 && form(core, 0, false));
+            CHECK(![core beginOwnHistory:71].length && !form(core, 71, false));
+            [core visit:local];
+            form(core, 71, true);
+            [core clearForms];
+            CHECK(!form(core, 0, false) && !form(core, 71, false) && [core historyForContainer:71].count == 1);
+            [core clearHistory];
+            CHECK(!core.history.count && ![core historyForContainer:71].count && [core hasOwnHistory:71]);
+            [core visit:local];
+            CHECK(![core endOwnHistory:71 merge:NO].length && !core.history.count);
+            CHECK([core removeSpace:local.space]);
+            CHECK(![core flush].length);
+        }
+        @autoreleasepool {
+            auto core = [[SummitCore alloc] initWithFolder:histories];
+            CHECK(![core hasOwnHistory:71] && !core.history.count && !core.containers.count);
         }
         std::filesystem::remove_all(path);
     }
