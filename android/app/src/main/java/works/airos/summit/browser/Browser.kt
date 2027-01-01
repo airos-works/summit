@@ -312,6 +312,9 @@ class Browser private constructor(private val appContext: Context) {
   private val handler = Handler(Looper.getMainLooper())
   internal val offTheRecord by lazy { OffTheRecord.get(this, appContext) }
   internal fun askingOffTheRecord(tab: Tab) = offTheRecord.asking(tab)
+
+  /** The tab's site has answered, and no question stands in its place: only then do closed and archived tabs keep its address. */
+  internal fun answered(tab: Tab) = !tab.awaitingResponse && !offTheRecord.asking(tab)
   private val backgroundDiscard = Runnable {
     pictures.clear()
     discardPages(keepSelected = false)
@@ -1214,7 +1217,7 @@ class Browser private constructor(private val appContext: Context) {
       val index = tabs.indexOf(tab)
       if (index < 0) continue
       if (!tab.private) {
-        if (tab.recorded && !tab.awaitingResponse && !offTheRecord.asking(tab) && extensions.reopenable(tab)) {
+        if (tab.recorded && answered(tab) && extensions.reopenable(tab)) {
           recorded += tab to tabs.subList(0, index).count { it.recorded }
           // Its page goes next: Undo and Reopen bring its back/forward list back (#627).
           tab.state = tab.sessionState()

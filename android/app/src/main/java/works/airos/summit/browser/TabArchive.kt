@@ -24,7 +24,8 @@ class TabArchive(private val browser: Browser, private val handler: Handler) {
   /** Archives what is due, and waits for the next: at the start, on coming back, and when the setting changes. */
   fun run() {
     handler.removeCallbacks(check)
-    val tabs = browser.tabs.filter { !it.private && !it.isolated }
+    // One that still waits for its site stays too: Undo could not bring it back.
+    val tabs = browser.tabs.filter { !it.private && !it.isolated && browser.answered(it) }
     val result = JSONObject(TabRules.archiveDue(JSONArray(tabs.map {
       JSONObject().put("id", it.id).put("lastUsed", it.lastUsed).put("pinned", it.pinned).put("grouped", it.group != null)
         .put("audible", it.playingAudio)
