@@ -208,6 +208,19 @@ class PageWatch(private val browser: Browser, private val context: Context) {
     told.forEach { it() }
     // What is due and wasn't checked had something against it: not again at once.
     schedule(later = true)
+    handler.postDelayed(leave, LEAVES_MS)
+  }
+
+  /** Summit has been on screen since this process began. */
+  var opened = false
+  // A process that Android started for the job alone ends with its page's: nobody needs them in memory until the next
+  // one. Cached says that no service of Summit's works in it either.
+  private val leave = Runnable {
+    val state = android.app.ActivityManager.RunningAppProcessInfo().also(android.app.ActivityManager::getMyMemoryState)
+    if (!opened && !running && state.importance >= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED) {
+      Log.i(TAG, "the run is over")
+      android.os.Process.killProcess(android.os.Process.myPid())
+    }
   }
 
   private fun load(taken: JSONObject) {
@@ -375,6 +388,7 @@ class PageWatch(private val browser: Browser, private val context: Context) {
     private const val JOB = 1376
     private const val SETTLES_MS = 4000L
     private const val TIMEOUT_MS = 60_000L
+    private const val LEAVES_MS = 10_000L
     private const val LOCKED = "summit.locked"
     const val SHOW = "works.airos.summit.SHOW_WATCHED_PAGE"
     const val KEY = "key"

@@ -696,6 +696,7 @@ class Browser private constructor(private val appContext: Context) {
     privateTabsReturned()
     spaceLocks.run()
     // Once the engine has the tab on show.
+    pageWatch.opened = true
     handler.postDelayed({ pageWatch.run() }, 10_000)
     updateCheck.checkIfDue()
     energySaver.foreground(true)

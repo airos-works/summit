@@ -796,7 +796,8 @@ phone unless you separately share open tabs. **Import from Arc** takes
 file picker (#1364), previews it and lists what was skipped. The Markdown file
 doesn't tell favorites, pins and open tabs apart: its pages come as pins, or as
 open tabs if you choose that. Spaces have no container of their own on Android,
-so all profiles of the file share the ordinary sign-ins. Undo keeps tabs you have already used.
+so all profiles of the file share the ordinary sign-ins. Of a gradient, a space
+shows the nearest single color. Undo keeps tabs you have already used.
 
 For a UI and session check, open the tab screen on a disposable Android
 emulator with a debug build. Run `tools/android/test-spaces.py` with
@@ -1399,7 +1400,8 @@ The list with Stop is in Settings › Since Last Visit.
   silent, with the session or container, blocker and site settings of an ordinary
   tab. It is read four seconds after it has loaded and ended after a minute at
   most. If Android stops the job or Summit quits, the page is ended, and the
-  check counts neither as a change nor as a failure.
+  check counts neither as a change nor as a failure. A process that Android
+  started for the job alone ends ten seconds later, with the page's processes.
 - **Notifications** are the channel **Watched pages**. Summit asks for the
   permission when a watch is turned on. Without it no page is loaded and no job
   is planned, and the list says so. A notification of a locked space's page names
