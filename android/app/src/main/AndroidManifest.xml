@@ -105,6 +105,12 @@
         <category android:name="android.intent.category.DEFAULT" />
         <data android:mimeType="text/plain" />
       </intent-filter>
+      <!-- The menu of text selected in another app (#1374). -->
+      <intent-filter android:label="@string/search_selected">
+        <action android:name="android.intent.action.PROCESS_TEXT" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="text/plain" />
+      </intent-filter>
     </activity>
     <!-- A site that is an app, from the Home screen (#951): a task for each. Only Summit's own shortcuts open it. -->
     <activity

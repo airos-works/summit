@@ -42,6 +42,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -779,7 +781,7 @@ private fun Toolbar(
   val input = remember(tab?.id) { AddressInput() }
   var focused by remember { mutableStateOf(false) }
   Column {
-    Row(
+    ToolbarSwipe(browser, tab, enabled = !focused) { Row(
       Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -799,11 +801,11 @@ private fun Toolbar(
         BookmarkStar(browser, tab)
         ShareButton(browser, tab)
         ToolIcon(SummitIcons.Bookmarks, "Bookmarks and history", onClick = onLibrary)
-        TabCountButton(browser.windowTabs.count { it.private == (tab?.private == true) }, onTabs)
+        TabCountButton(browser, tab, onTabs)
         ToolIcon(SummitIcons.Add, "New tab") { browser.newTab(private = tab?.private == true, tor = tab?.tor == true) }
         ToolIcon(SummitIcons.More, "Menu", onClick = onMenu)
       }
-    }
+    } }
     if (focused) Suggestions(browser, tab, input)
   }
 }
@@ -1295,7 +1297,9 @@ private fun PageSuggestion(browser: Browser, tab: Tab?, input: AddressInput, pag
       page.bookmark -> SummitIcons.Star
       page.site || page.search -> SummitIcons.Search
       else -> SummitIcons.Reload
-    }, page.title.ifBlank { page.url }, detail) {
+    }, page.title.ifBlank { page.url }, detail,
+      // A command has no text to go on with, an open tab is there already, and what is typed is in the field.
+      onEdit = if (page.command.isNotEmpty() || page.tabID != 0L || page.title == typed) null else ({ input.completion = if (page.search) page.title else page.url })) {
       if (!browser.focusPage()) focusManager.clearFocus()
       choosePage(browser, tab, page, typed)
     }
@@ -1303,8 +1307,9 @@ private fun PageSuggestion(browser: Browser, tab: Tab?, input: AddressInput, pag
 }
 
 @Composable
-private fun SuggestionRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
-  Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+private fun SuggestionRow(icon: ImageVector, title: String, subtitle: String, onEdit: (() -> Unit)? = null, onClick: () -> Unit) {
+  Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = if (onEdit == null) 16.dp else 4.dp)
+    .heightIn(min = 56.dp).padding(vertical = if (onEdit == null) 10.dp else 4.dp),
     verticalAlignment = Alignment.CenterVertically) {
     Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     Spacer(Modifier.width(14.dp))
@@ -1313,6 +1318,8 @@ private fun SuggestionRow(icon: ImageVector, title: String, subtitle: String, on
       Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+    // Puts the text in the field to go on typing after it (#1374).
+    if (onEdit != null) ToolIcon(SummitIcons.Insert, "Edit $title", onClick = onEdit)
   }
 }
 
@@ -1326,7 +1333,7 @@ private fun BottomBar(browser: Browser, tab: Tab?, onTabs: () -> Unit, onLibrary
       HistoryButton(browser, tab, forward = true)
       ShareButton(browser, tab)
       ToolIcon(SummitIcons.Bookmarks, "Bookmarks and history", onClick = onLibrary)
-      TabCountButton(browser.windowTabs.count { it.private == (tab?.private == true) }, onTabs)
+      TabCountButton(browser, tab, onTabs)
       ToolIcon(SummitIcons.More, "Menu", onClick = onMenu)
     }
   }
@@ -1347,9 +1354,17 @@ fun ToolIcon(icon: ImageVector, description: String, enabled: Boolean = true, on
 }
 
 @Composable
-private fun TabCountButton(count: Int, onClick: () -> Unit) {
+private fun TabCountButton(browser: Browser, tab: Tab?, onClick: () -> Unit) {
+  val count = browser.windowTabs.count { it.private == (tab?.private == true) }
   val label = if (count == 1) "1 tab" else "$count tabs"
-  IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }) {
+  // What a swipe over the toolbar does (ToolbarSwipe), for screen readers and switches.
+  val steps = if (tab == null) emptyList() else listOf("Next tab" to 1, "Previous tab" to -1).mapNotNull { (name, step) ->
+    neighbor(browser, tab, step)?.let { CustomAccessibilityAction(name) { browser.select(it); true } }
+  }
+  IconButton(onClick = onClick, modifier = Modifier.semantics {
+    contentDescription = label
+    customActions = steps
+  }) {
     Box(
       Modifier.size(22.dp).border(1.8.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(5.dp)),
       contentAlignment = Alignment.Center,

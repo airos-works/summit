@@ -572,6 +572,15 @@ profile format matches the compiler's.
   the downloads. Meta+/ lists all of them.
 - **Ctrl+Enter and Alt+Enter** in the address field (#824): see
   [the browser's interface](browser-ui.md).
+- **Swipe the toolbar** (#1374). A sideways swipe over the toolbar at the top
+  shows the next or the previous tab of the list; its name comes in from the
+  side. It stays in the space, among private tabs when one is shown, and does
+  nothing while private tabs are locked. Screen readers have *Next tab* and
+  *Previous tab* as actions of the tabs button.
+- **An arrow on a suggestion** (#1374) puts its address or search into the
+  field to go on typing. Commands and open tabs have none.
+- **Search with Summit** (#1374) in the menu of text selected in another app
+  opens a tab with the search, or with the address if the text is one.
 - **A link from a pinned tab to another site** (#1358) opens in a preview over
   it, so the pinned page stays. Links within the site, forms, scripts and
   redirects stay in the tab

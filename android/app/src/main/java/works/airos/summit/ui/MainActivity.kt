@@ -345,7 +345,7 @@ open class MainActivity : ComponentActivity() {
     browser.leftForResult = false
     if (app == null) {
       val opensPage = savedInstanceState == null && intent?.action in
-        setOf(Intent.ACTION_VIEW, Intent.ACTION_WEB_SEARCH, Intent.ACTION_SEND) + HomeScreen.actions
+        setOf(Intent.ACTION_VIEW, Intent.ACTION_WEB_SEARCH, Intent.ACTION_SEND, Intent.ACTION_PROCESS_TEXT) + HomeScreen.actions
       browser.restoreSession(openHome = !opensPage)
       if (savedInstanceState == null) handleIntent(intent)
     }
@@ -539,6 +539,8 @@ open class MainActivity : ComponentActivity() {
     val text = when (intent.action) {
       Intent.ACTION_VIEW -> intent.dataString
       Intent.ACTION_WEB_SEARCH -> intent.getStringExtra(SearchManager.QUERY)
+      // Selected in another app (#1374).
+      Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.trim()
       Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let(::sharedAddress)
       else -> null
     } ?: return
