@@ -1,5 +1,47 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 1 January 2027 — Strings in UTF-16 JSON
+
+When JavaScriptCore recognizes a repeated property name, it can now
+read a UTF-16 string with its usual lexer and resume at the delimiter
+without fetching a second token. The parser also skips a space after
+the colon on this path. The Latin-1 cache and reviver paths are unchanged.
+A trial that also changed Latin-1 made repeated short strings slower
+and was dropped.
+
+The [regression page](../tests/engine/web/json-literals.html) covers
+escaped text, mixed string lengths, delimiters and malformed values.
+In a separate comparison with the previous JavaScriptCore shell, all
+40,000 generated cases agreed, including 26,916 syntax errors.
+
+On the [JSON page](../tools/bench/pages/json-literals.html), a local
+copy marked each batch of 100,000 records for page-thread CPU timing.
+Each cell gives the mean of the browser medians over 40 pairs of fresh
+headless Linux x86-64 WPE browsers, alternating which version ran first.
+The last column is the standard error of the paired differences.
+
+| Records | Before (ms) | After (ms) | Paired SE (ms) |
+| --- | ---: | ---: | ---: |
+| Japanese titles | 19.19 | 19.26 | 0.16 |
+| Japanese titles, indented | 24.53 | 23.42 | 0.60 |
+| Escaped text | 30.44 | 29.87 | 0.20 |
+| Long text | 76.43 | 76.83 | 1.25 |
+| Latin-1 titles | 21.69 | 21.53 | 0.34 |
+| Numbers | 10.79 | 10.87 | 0.11 |
+
+Indented Japanese titles used less CPU in 33 pairs, escaped text in 36.
+
+Full Speedometer 3.1 averaged **8.280 before and 8.372 after** over 24
+alternating pairs. The changed build scored higher in 17 pairs. The
+paired mean difference was +0.092 with a 95% t interval of +0.022 to
++0.161. The two JavaScript TodoMVC suites changed little, and several
+other suites also moved, so the score alone cannot isolate a parser gain.
+
+Both engines started with the same Summit WebKit patch as 290c1c7ad.
+These were Release development builds without LTO or PGO, using software
+rendering on CPUs 12–19 of a shared server. Each score used a new browser,
+1280 × 900, all 20 suites and ten iterations without diagnostics.
+
 ## 1 January 2027 — Restoring a session
 
 Summit can drop the profile file's input buffer as soon as it has

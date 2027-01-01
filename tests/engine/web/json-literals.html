@@ -66,6 +66,23 @@ try {
         if (visited !== 2 * rows.length)
             throw new Error("Missing reviver calls");
     }
+    // Alternate widths, escapes and property delimiters on a repeated shape.
+    // An escaped or malformed field can follow several cache hits in a row.
+    for (const prefix of ["", "買い物"]) {
+        const rows = Array.from({ length: 128 }, (_, i) => ({
+            id: i, title: prefix + i, label: "X".repeat(i), count: i + 0.25,
+            note: prefix + "\n\t" + i, last: prefix + '"\\' + i
+        }));
+        const compact = JSON.stringify(rows);
+        for (const text of [compact, JSON.stringify(rows, null, 2),
+            compact.replaceAll(":", ": "), compact.replaceAll(',"', ' \r\n,"')]) {
+            if (JSON.stringify(JSON.parse(text)) !== compact)
+                throw new Error("Wrong strings or numbers");
+        }
+        const start = compact.slice(0, -1) + ',{"id": 128,"title": ';
+        for (const suffix of ['"', '"abc', '"abc\\', '"\\z"}]', '"x\n"}]', '"x"1}]', '00}]', '2.}]', '4E}]'])
+            reject(start + suffix);
+    }
     document.title = "PASS";
 } catch (error) {
     document.title = "FAIL " + error;

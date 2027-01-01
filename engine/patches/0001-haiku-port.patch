@@ -3946,10 +3946,46 @@ index 2fecc6b1029aa0e1b53dc9b3dc181028394dbf83..4fe3656be2d0468025c1f08d44f0a0c0
      String result = Stringifier::stringify(globalObject, value, replacer, space);
  #if FAST_STRINGIFY_LOG_USAGE
 diff --git a/Source/JavaScriptCore/runtime/LiteralParser.cpp b/Source/JavaScriptCore/runtime/LiteralParser.cpp
-index c64d230dad1d6069cad3fdfbb5e2401981187ae5..6daa9e658379c10aecc6a73028d9a31007b51c21 100644
+index c64d230dad1d6069cad3fdfbb5e2401981187ae5..691cb67fd831778932f887ca86f14c4b33381ecb 100644
 --- a/Source/JavaScriptCore/runtime/LiteralParser.cpp
 +++ b/Source/JavaScriptCore/runtime/LiteralParser.cpp
-@@ -1859,6 +1859,24 @@ JSValue LiteralParser<CharType, reviverMode>::parseRecursively(VM& vm, uint8_t*
+@@ -1834,8 +1834,17 @@ JSValue LiteralParser<CharType, reviverMode>::parseRecursively(VM& vm, uint8_t*
+                     PropertyOffset offset = entry->offset;
+                     structureNameIndex = entry->toNameIndex;
+ 
++#if USE(SUMMIT)
++                    // Indented JSON commonly has one space after the colon. Keep the
++                    // UTF-16 string and number paths below available in that case.
++                    if constexpr (sizeof(CharType) == 2) {
++                        if (cursor < end && *cursor == ' ')
++                            ++cursor;
++                    }
++#else
+                     // The name text ends at the colon. Whitespace after it, which only indented JSON has, is left to
+                     // the lexer, so that compact JSON does not pay for checking it here.
++#endif
+                     JSValue value;
+                     if (cursor < end) [[likely]] {
+                         if (*cursor == '"') {
+@@ -1845,6 +1854,17 @@ JSValue LiteralParser<CharType, reviverMode>::parseRecursively(VM& vm, uint8_t*
+                                     value = stringEntry->string();
+                                     cursor += stringEntry->textLength();
+                                 }
++#if USE(SUMMIT)
++                            } else {
++                                // The source-text cache above handles Latin-1 only. Lex a UTF-16
++                                // value once, then keep reading separators with the local cursor.
++                                m_lexer.setPtr(cursor);
++                                if (m_lexer.nextString() != TokString) [[unlikely]]
++                                    return parsePrimitiveValue(vm);
++                                EnsureStillAliveScope newStructureScope(newStructureID.decode());
++                                value = makeJSString(vm, jsonCache);
++                                cursor = m_lexer.ptr();
++#endif
+                             }
+                         } else if (isASCIIDigit(*cursor)) {
+                             auto endsProperty = [&](const CharType* position) ALWAYS_INLINE_LAMBDA {
+@@ -1859,6 +1879,24 @@ JSValue LiteralParser<CharType, reviverMode>::parseRecursively(VM& vm, uint8_t*
                                  value = jsNumber(WTF::parseDoubleFromDecimalDigits(decimal->mantissa, decimal->exponent, decimal->digitCount));
                                  cursor = decimal->end;
                              }
