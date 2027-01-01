@@ -94,6 +94,13 @@ void FilterList(std::string_view input)
     contentblocker::ParseListInfo(input);
     contentblocker::PageExceptions(input);
     contentblocker::Convert({ input }, { });
+    contentblocker::HostIndex hosts;
+    hosts.Build({ { "list", input } });
+    hosts.ListFor("www.ads.example");
+    contentblocker::BlockedHosts({ input });
+    contentblocker::DocumentBlocks pages;
+    pages.Build({ { "list", input } });
+    pages.ListFor("https://ads.example/");
 }
 
 void CharacterReferences(std::string_view input)

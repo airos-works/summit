@@ -1,0 +1,9 @@
+||ads.example^$doc
+||ADS.example^$doc
+@@||cdn.ads.example^$document
+||münchen.example^$all
+||shop.example/prices/$usd/*^$doc
+||ads.example:8080^
+||ads.example?*
+127.0.0.1 local.example
+0.0.0.0 tracking.example # hosts format

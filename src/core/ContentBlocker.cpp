@@ -2,6 +2,7 @@
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstring>
 #include <deque>
@@ -3342,6 +3343,48 @@ bool HostInSite(std::string_view host, std::string_view site)
     return EndsWith(host, site) && host[host.size() - site.size() - 1] == '.';
 }
 
+detail::IndexedHost::IndexedHost(uint64_t digest, uint16_t list)
+    : list(list)
+{
+    std::memcpy(bytes, &digest, sizeof(digest));
+}
+
+uint64_t detail::IndexedHost::Digest() const
+{
+    uint64_t digest;
+    std::memcpy(&digest, bytes, sizeof(digest));
+    return digest;
+}
+
+bool detail::IndexedHost::operator<(const IndexedHost& other) const
+{
+    return Digest() != other.Digest() ? Digest() < other.Digest() : list < other.list;
+}
+
+bool detail::IndexedHost::operator==(const IndexedHost& other) const
+{
+    return Digest() == other.Digest() && list == other.list;
+}
+
+// Classify each byte once when scanning large filter lists.
+static constexpr auto Separators(std::string_view chars)
+{
+    std::array<bool, 256> table {};
+    for (unsigned char c : chars) table[c] = true;
+    return table;
+}
+
+static size_t FindSeparator(std::string_view text, const std::array<bool, 256>& table, size_t start = 0)
+{
+    for (size_t i = start; i < text.size(); ++i)
+        if (table[static_cast<unsigned char>(text[i])]) return i;
+    return std::string_view::npos;
+}
+
+static constexpr auto kHostEnd = Separators("^/$*:|?");
+static constexpr auto kPatternHostEnd = Separators("^/*|?:"); // Options have already been removed.
+static constexpr auto kLiteralEnd = Separators("*^|");
+
 void HostIndex::Build(const std::vector<std::pair<std::string, std::string_view>>& lists)
 {
     clear();
@@ -3355,7 +3398,7 @@ void HostIndex::Build(const std::vector<std::pair<std::string, std::string_view>
             std::string_view host;
             if (StartsWith(line, "||")) {
                 line.remove_prefix(2);
-                const size_t stop = line.find_first_of("^/$*:|?");
+                const size_t stop = FindSeparator(line, kHostEnd);
                 if (stop == std::string_view::npos || line[stop] != '^')
                     continue;
                 // ||host^ alone or with options (types, parties, sites).
@@ -3385,10 +3428,10 @@ std::string HostIndex::ListFor(std::string_view host, const std::function<bool(c
 {
     while (!host.empty()) {
         const uint64_t digest = HostDigest(host);
-        auto found = std::lower_bound(fEntries.begin(), fEntries.end(), digest, [](const auto& entry, uint64_t value) { return entry.first < value; });
-        for (; found != fEntries.end() && found->first == digest; ++found) {
-            if (!accept || accept(fNames[found->second]))
-                return fNames[found->second];
+        auto found = std::lower_bound(fEntries.begin(), fEntries.end(), digest, [](const auto& entry, uint64_t value) { return entry.Digest() < value; });
+        for (; found != fEntries.end() && found->Digest() == digest; ++found) {
+            if (!accept || accept(fNames[found->list]))
+                return fNames[found->list];
         }
         const size_t dot = host.find('.');
         if (dot == std::string_view::npos)
@@ -3411,7 +3454,7 @@ std::vector<std::string> BlockedHosts(const std::vector<std::string_view>& lists
             std::string_view host;
             if (StartsWith(line, "||") || exception) {
                 line.remove_prefix(exception ? 4 : 2);
-                const size_t stop = line.find_first_of("^/$*:|?");
+                const size_t stop = FindSeparator(line, kHostEnd);
                 if (stop == std::string_view::npos || line[stop] != '^')
                     continue;
                 std::string_view options = line.substr(stop + 1);
@@ -3491,7 +3534,7 @@ std::string MatchingRule(std::string_view text, std::string_view url)
         // fail here.
         std::string_view literal;
         for (size_t at = 0; at < pattern.size();) {
-            const size_t stop = std::min(pattern.find_first_of("*^|", at), pattern.size());
+            const size_t stop = std::min(FindSeparator(pattern, kLiteralEnd, at), pattern.size());
             if (stop - at > literal.size())
                 literal = pattern.substr(at, stop - at);
             at = stop + 1;
@@ -3551,7 +3594,7 @@ void DocumentBlocks::Build(const std::vector<std::pair<std::string, std::string_
             // ||host^ (or ||host): the whole host.
             if (StartsWith(pattern, "||")) {
                 std::string_view rest = pattern.substr(2);
-                const size_t stop = std::min(rest.find_first_of("^/*|?:"), rest.size());
+                const size_t stop = std::min(FindSeparator(rest, kPatternHostEnd), rest.size());
                 const std::string_view host = rest.substr(0, stop);
                 if (host.empty() || host.find('.') == std::string_view::npos)
                     continue;
@@ -3584,7 +3627,7 @@ void DocumentBlocks::Build(const std::vector<std::pair<std::string, std::string_
                 fText[i] = char(std::tolower(static_cast<unsigned char>(fText[i])));
             const auto stored = std::string_view(fText).substr(start);
             for (size_t at = 0; at < stored.size();) {
-                const size_t stop = std::min(stored.find_first_of("*^|", at), stored.size());
+                const size_t stop = std::min(FindSeparator(stored, kLiteralEnd, at), stored.size());
                 if (stop - at > entry.literalLength) {
                     entry.literalOffset = uint16_t(at);
                     entry.literalLength = uint16_t(stop - at);
@@ -3682,12 +3725,13 @@ std::string DocumentBlocks::ListFor(std::string_view address) const
     };
     for (std::string_view part = host; !part.empty() && !excepted;) {
         const uint64_t digest = HostDigest(part);
-        for (auto found = std::lower_bound(fHosts.begin(), fHosts.end(), std::make_pair(digest, uint16_t(0)));
-             found != fHosts.end() && found->first == digest; ++found) {
-            if (found->second == kException)
+        for (auto found = std::lower_bound(fHosts.begin(), fHosts.end(), digest,
+                 [](const auto& entry, uint64_t key) { return entry.Digest() < key; });
+             found != fHosts.end() && found->Digest() == digest; ++found) {
+            if (found->list == kException)
                 excepted = true;
             else
-                consider(found->second);
+                consider(found->list);
         }
         lookAnchored(digest);
         if (!segment.empty())

@@ -858,6 +858,36 @@ int main(int argc, char** argv)
         const auto blocked = BlockedHosts({ "||a.example^\n||b.example^$3p\n||c.example^$domain=x.com\n||d.example/path\n@@||b.example^\n0.0.0.0 e.example\n||A.example^\n||f.example^\n||f.example^$badfilter\n" });
         Expect(blocked == std::vector<std::string>({ "a.example", "e.example" }), "blocked hosts");
     }
+    {
+        // Preserve both bytes of the list number and all entries for
+        // a host in conversion order, including the exception sentinel.
+        std::vector<std::pair<std::string, std::string_view>> lists(258);
+        lists[1] = { "first", "||one.example^$doc\n||ONE.example^$doc\n||two.example^$doc\n" };
+        lists[256] = { "later", "||one.example^$doc\n||three.example^$doc\n||four.example^$doc\n" };
+        lists[257] = { "exceptions", "@@||two.example^$doc\n@@||three.example^$doc\n" };
+        HostIndex index;
+        index.Build(lists);
+        Expect(index.size() == 5 && index.ListFor("sub.one.example") == "first", "host digest and list order");
+        Expect(index.ListFor("one.example", [](const auto& name) { return name != "first"; }) == "later",
+            "later list number above 255");
+        DocumentBlocks pages;
+        pages.Build(lists);
+        Expect(pages.Hosts() == 7 && pages.ListFor("https://one.example/") == "first"
+            && pages.ListFor("https://sub.four.example/path") == "later", "page list order");
+        Expect(pages.ListFor("https://sub.two.example/").empty() && pages.ListFor("https://three.example/").empty(),
+            "page exceptions override both list numbers");
+
+        std::string text = "||münchen.example^$all\n";
+        for (char delimiter : std::string_view("/$*:|?"))
+            text += std::string("||example.test") + delimiter + "other^\n";
+        index.Build({ { "new", text } });
+        Expect(index.size() == 1 && index.ListFor("münchen.example") == "new" && index.ListFor("one.example").empty(),
+            "host separators, high bytes and rebuilding");
+        Expect(BlockedHosts({ text }) == std::vector<std::string>({ "münchen.example" }), "whole-host separators");
+        pages.Build({ { "price", "||shop.example/prices/$usd/*^$doc\n" } });
+        Expect(pages.ListFor("https://shop.example/prices/$usd/day/") == "price"
+            && pages.ListFor("https://shop.example/prices/usd/day/").empty(), "dollar in pattern before options");
+    }
     // Web fonts (#639): Summit's own rules, content rules for fonts only.
     {
         Expect(FontRules("allow", { }).find('$') == std::string::npos, "fonts allowed: no rules");

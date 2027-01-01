@@ -112,6 +112,22 @@ void History()
     }
 }
 
+void HostRules()
+{
+    std::string ads, privacy;
+    for (int i = 0; i < 240000; ++i) {
+        const std::string rule = "||ad" + std::to_string(i) + ".example^$doc\n";
+        ads += rule;
+        if (!(i % 4)) privacy += rule;
+    }
+    const std::vector<std::pair<std::string, std::string_view>> lists { { "ads", ads }, { "privacy", privacy } };
+    contentblocker::HostIndex index;
+    Start();
+    index.Build(lists);
+    Report("HostIndex");
+    if (index.size() != 300000) throw std::runtime_error("Unexpected host count");
+}
+
 void PageRules()
 {
     // Match the large DocumentBlocks fixture in ContentBlockerTests.
@@ -135,5 +151,6 @@ int main()
     Sessions(summit::kMaxTabSessionState, directory / "profile.json");
     std::filesystem::remove_all(directory);
     History();
+    HostRules();
     PageRules();
 }

@@ -1,5 +1,34 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 1 January 2027 — Host indexes for filter lists
+
+The indexes for explaining a block and blocking a whole page now
+store an eight-byte host digest and a two-byte list number in ten
+bytes. They read and write the digest with `memcpy` so it need not
+be aligned. Host and pattern scans use byte tables for their different
+sets of delimiters. List order, host matching and exceptions are unchanged.
+
+On Linux x86-64 the nine bundled text files produced 117,304 distinct
+host and list pairs. The second case in the table uses the
+[core memory probe](../tools/bench/core-memory.cpp) with 240,000 hosts,
+60,000 of them on two lists. Counts cover ordinary C++ allocations
+during `HostIndex::Build`, excluding input storage.
+
+| Input | Peak bytes before | After | Retained before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Bundled | 3,974,528 | 2,484,272 | 1,877,376 | 1,173,552 |
+| 300,000 pairs | 13,188,672 | 8,242,944 | 4,800,064 | 3,000,064 |
+
+In 32 alternating pairs on one CPU (GCC 15.2, -O2), median thread CPU
+to build the bundled index fell from 32.01 to 29.90 ms. A shuffled
+batch of 100,000 subdomain hits and 100,000 misses took 91.98 vs
+91.90 ms. The larger index took 59.94 vs 55.26 ms to build and 119.82
+vs 113.78 ms for the same number of lookups.
+
+Separate comparisons covered the bundled lists, 500 generated list
+sets, the 16-bit list boundary and 300,000 page lookups against
+generated rules and exceptions. The answers matched the earlier build.
+
 ## 1 January 2027 — Text widths across changes of font size
 
 Adding new text already checked WebCore's break cache budget. Changing
