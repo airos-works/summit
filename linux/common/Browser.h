@@ -177,10 +177,7 @@ public:
     // a private window's tab, or one off the record. As air/OS's Unrecorded.
     bool unrecorded() const { return fPrivate || fOtr; }
     // For the clean-up: one that no page has come to yet stays.
-    summit::TabRecord mayRecord() const
-    {
-        return unrecorded() ? summit::TabRecord::Never : answered() ? summit::TabRecord::Allowed : summit::TabRecord::Undecided;
-    }
+    summit::TabRecord mayRecord() const;
     // The page, or null while the tab has none (not yet shown, or discarded
     // to save memory: it loads again when shown).
     WebKitWebView* view() const { return fView; }

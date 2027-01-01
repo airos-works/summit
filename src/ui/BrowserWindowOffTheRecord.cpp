@@ -9,6 +9,7 @@
 // site (the engine hands such a navigation back) or closes, or with End
 // Off-the-Record Visit in the address field's mask menu.
 #include "BrowserWindow.h"
+#include "SharedProfile.h"
 #include "Chrome.h"
 #include "core/LinkPrivacy.h"
 #include "core/RequestOtr.h"
@@ -101,6 +102,12 @@ bool BrowserWindow::LeavesNoRecord(const Tab& tab) const
     if (!tab.loadSuccessSequence && tab.deferredURL.empty() && AsksForOffTheRecord(tab.url)) return true;
     // Over an earlier page the tab still has that one's address.
     return tab.safetyReason.starts_with("request-otr") && (!tab.safetyBack || tab.url == tab.safetyURL);
+}
+
+TabRecord BrowserWindow::MayRecord(const Tab& tab) const
+{
+    const bool asking = !tab.offTheRecordPending.empty() || tab.safetyReason.starts_with("request-otr");
+    return RecordOf(Unrecorded(tab), asking || Unanswered(tab), true, fShared->HasOwnHistory(tab.container), tab.url);
 }
 
 std::optional<PageRecord> BrowserWindow::ListedPage(const Tab& tab) const

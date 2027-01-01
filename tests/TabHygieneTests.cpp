@@ -248,13 +248,25 @@ int main()
         secret.record = TabRecord::Never;
         const std::vector<HygieneTab> tabs { asked, secret, plain };
         constexpr int64_t later = 1000 + 9 * 3600;
-        Expect(RecordOf(true, true, false, "https://a.test/") == TabRecord::Never && RecordOf(false, true, true, "https://a.test/") == TabRecord::Undecided
-            && RecordOf(false, false, false, "https://a.test/") == TabRecord::Undecided && RecordOf(false, false, true, "https://a.test/") == TabRecord::Allowed
-            && RecordOf(false, false, false, "http://a.test/") == TabRecord::Allowed, "private, asking, unanswered, answered");
+        Expect(RecordOf(true, true, false, false, "https://a.test/") == TabRecord::Never && RecordOf(false, true, true, false, "https://a.test/") == TabRecord::Undecided
+            && RecordOf(false, false, false, false, "https://a.test/") == TabRecord::Undecided && RecordOf(false, false, true, false, "https://a.test/") == TabRecord::Allowed
+            && RecordOf(false, false, false, false, "http://a.test/") == TabRecord::Allowed, "private, asking, unanswered, answered");
+        Expect(RecordOf(false, false, true, true, "https://a.test/") == TabRecord::OwnHistory && RecordOf(true, false, true, true, "https://a.test/") == TabRecord::Never
+            && RecordOf(false, true, true, true, "https://a.test/") == TabRecord::Undecided, "a container with a history of its own");
         Expect(HygieneTab().record == TabRecord::Undecided, "who says nothing closes nothing");
         Expect(TabsToCleanUp(tabs, later, int64_t(8 * 3600)) == std::vector<int64_t> { 2, 3 } && TabsToCleanUp(tabs, later, 8, SpaceMap()) == std::vector<int64_t> { 2, 3 }, "an undecided tab is not due");
         Expect(!NextCleanUpTime({ asked }, int64_t(3600)) && !NextCleanUpTime({ asked }, 8, SpaceMap()), "nor waited for");
         Expect(TabsToClear(tabs, "") == std::vector<int64_t> { 2, 3 } && SmallWindowsToClose(tabs, later, 6) == std::vector<int64_t> { 2, 3 } && !NextSmallWindowClose({ asked }, 6), "cleared space, small windows");
+        // In a container with a history of its own: only a person closes it, and nothing notes it.
+        auto own = Tab(4, "https://own.test/", 1000);
+        own.record = TabRecord::OwnHistory;
+        Expect(TabsToCleanUp({ own, plain }, later, 8, SpaceMap()) == std::vector<int64_t> { 3 } && !NextCleanUpTime({ own }, 8, SpaceMap())
+            && SmallWindowsToClose({ own, plain }, later, 6) == std::vector<int64_t> { 3 } && !NextSmallWindowClose({ own }, 6), "one with a history of its own is not due");
+        Expect(TabsToClear({ own, plain }, "") == std::vector<int64_t> { 4, 3 }, "a cleared space takes it along");
+        Profile profile;
+        profile.RecordCleanedTabs({ { own.url, "Own", "", 3, own.record }, { plain.url, "A", "", 4, plain.record } }, later);
+        Expect(profile.recentlyCleaned.size() == 1 && ContainerOf(profile.recentlyCleaned[0]) == 4 && profile.Serialize().find("own.test") == std::string::npos,
+            "and nothing notes it; another names its container");
     }
     {
         std::vector<HygieneTab> tabs;

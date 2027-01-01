@@ -382,8 +382,9 @@ void BrowserWindow::BulkCloseSettled(int64 id)
     // Recently Cleaned (History menu) keeps what the clean-up closed.
     if (done.cleaned && !fPrivate) {
         std::vector<CleanedTab> pages;
-        // NoteTabClosing has left the others out.
-        for (const auto& closed : done.closed) pages.emplace_back(closed.url, closed.title, closed.space, closed.container, TabRecord::Allowed);
+        // NoteTabClosing has left out those that may not be noted.
+        for (const auto& closed : done.closed)
+            pages.emplace_back(closed.url, closed.title, closed.space, closed.container, fShared->HasOwnHistory(closed.container) ? TabRecord::OwnHistory : TabRecord::Allowed);
         fShared->Change([&](Profile& profile) {
             profile.RecordCleanedTabs(std::move(pages), TabUseNow());
             return SharedProfile::kClosedSessionsChanged;

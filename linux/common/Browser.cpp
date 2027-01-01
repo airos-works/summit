@@ -4565,6 +4565,11 @@ template<typename Step> static void StepIn(summit::PageAddress& address, Step&& 
     step();
 }
 
+summit::TabRecord Tab::mayRecord() const
+{
+    return summit::RecordOf(unrecorded(), !answered(), true, Browser::shared().hasOwnHistory(fContainer), fUrl);
+}
+
 bool Tab::answered() const
 {
     const bool web = !g_ascii_strncasecmp(fUrl.c_str(), "http://", 7) || !g_ascii_strncasecmp(fUrl.c_str(), "https://", 8);

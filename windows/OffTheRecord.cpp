@@ -91,7 +91,7 @@ bool Tab::unrecorded() const { return apart() || (warning && warning->offTheReco
 // Without a page of the engine it was there before.
 TabRecord Tab::mayRecord() const
 {
-    return RecordOf(apart(), unrecorded(), !page || !arrivedURL().empty(), record.url);
+    return RecordOf(apart(), unrecorded(), !page || !arrivedURL().empty(), false, record.url);
 }
 
 bool Window::unrecorded() const { return privateMode || (tab() && tab()->unrecorded()); }

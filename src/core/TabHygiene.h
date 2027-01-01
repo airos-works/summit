@@ -71,6 +71,11 @@ enum class TabRecord {
     // A private, Tor or off-the-record tab. It can be closed, and is written
     // nowhere.
     Never,
+    // A tab of a container with a history of its own (#1318). Its pages stay out
+    // of the profile's lists, so it is never due either: it stays open. A person
+    // can close it with others (TabsToClear); then it is written nowhere, and
+    // only Undo, from the front end's memory, brings it back.
+    OwnHistory,
     // Every other one. Also one that loads its next page, with its last answered
     // address, and a restored one that has not been loaded since the start.
     Allowed,
@@ -78,16 +83,19 @@ enum class TabRecord {
 
 // answered: a page of the tab was committed from its site, also before a
 // restart. Not one that waits, was stopped, or never began to load. The session
-// keeps it, for example with a WindowSession::lastUsed of 0.
-inline TabRecord RecordOf(bool unrecorded, bool asking, bool answered, std::string_view url)
+// keeps it, for example with a WindowSession::lastUsed of 0. ownHistory: its
+// container has a history of its own now (ContainerHistories::Has).
+inline TabRecord RecordOf(bool unrecorded, bool asking, bool answered, bool ownHistory, std::string_view url)
 {
     if (unrecorded)
         return TabRecord::Never;
-    return asking || (!answered && url.starts_with("https://")) ? TabRecord::Undecided : TabRecord::Allowed;
+    if (asking || (!answered && url.starts_with("https://")))
+        return TabRecord::Undecided;
+    return ownHistory ? TabRecord::OwnHistory : TabRecord::Allowed;
 }
 
-// A tab as the clean-up rules see it. When one goes from Undecided to Allowed,
-// the front end asks NextCleanUpTime again.
+// A tab as the clean-up rules see it. When one goes to Allowed, from
+// Undecided or because its container's own history was turned off, the front end asks NextCleanUpTime again.
 struct HygieneTab {
     TabRecord record = TabRecord::Undecided;
     int64_t id = 0;
@@ -119,7 +127,7 @@ constexpr int kCloseUnusedChoices[] = { 0, 8, 12, 24, 7 * 24, 30 * 24 };
 int CloseUnusedHours(int stored);
 
 // Tabs closed automatically: not pinned, grouped, tiled, audible,
-// capturing, shown or undecided, with a known last use.
+// capturing, shown, undecided or with a history of their own, with a known last use.
 bool CleanUpCandidate(const HygieneTab&);
 // Of tabs a rule applies to (a predicate such as CleanUpCandidate), those
 // last used maxAge seconds or more before now, oldest first.
@@ -148,7 +156,8 @@ std::vector<int64_t> TabsToClear(const std::vector<HygieneTab>&, const std::stri
 
 // Small windows (#1371) not used for Profile::smallWindowHours close. A front
 // end gives each as a HygieneTab: id is the window's, lastUsed when it last had
-// the focus, shown while it has it. One that plays, records or is undecided stays. The pages
+// the focus, shown while it has it. One that plays, records, is undecided
+// or has a history of its own stays. The pages
 // of ordinary ones go to Recently Cleaned, those of private and Tor ones
 // nowhere. 0 hours: none, the default.
 constexpr int kSmallWindowChoices[] = { 0, 6, 12, 24 };

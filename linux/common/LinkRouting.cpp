@@ -281,7 +281,8 @@ std::vector<summit::HygieneTab> Browser::smallWindows() const
         if (!window->fSmall || window->fClosing)
             continue;
         summit::HygieneTab entry;
-        // One that no page has come to yet stays, as a tab does.
+        // One that no page has come to yet stays, as a tab does, and one of a
+        // container with a history of its own.
         entry.record = summit::TabRecord::Allowed;
         entry.id = static_cast<int64_t>(window->fId);
         entry.lastUsed = window->fLastFocused;
@@ -289,8 +290,8 @@ std::vector<summit::HygieneTab> Browser::smallWindows() const
         for (const auto& tab : window->fTabs) {
             entry.audible |= tab->fPlayingAudio && !tab->fMuted;
             entry.capturing |= tab->capturing();
-            if (tab->mayRecord() == summit::TabRecord::Undecided)
-                entry.record = summit::TabRecord::Undecided;
+            if (const auto record = tab->mayRecord(); record == summit::TabRecord::Undecided || record == summit::TabRecord::OwnHistory)
+                entry.record = record;
         }
         list.push_back(std::move(entry));
     }

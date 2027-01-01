@@ -75,6 +75,9 @@ or are deleted; Return and Escape change nothing.
   **History to clear** chooses one. Clearing on quit, Clear Form History and
   Forget This Site always cover all, and deleting the container deletes its
   history.
+- Its tabs are never written to the archive (Recently Cleaned): they stay open
+  however long they are not used, and when Close Unpinned Tabs of This Space
+  closes them, Undo brings them back, for as long as it is offered.
 - Closed tabs, bookmarks, smart folders, zoom, permissions, statistics, icons
   and the downloads list stay shared. It is not synced, and neither are the
   open tabs of such a container.

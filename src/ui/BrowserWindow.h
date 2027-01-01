@@ -698,11 +698,7 @@ private:
     bool Unanswered(const Tab& tab) const { return !ListedPage(tab); }
     // For the clean-up. With the question open, over an earlier page too, the
     // tab stays.
-    TabRecord MayRecord(const Tab& tab) const
-    {
-        const bool asking = !tab.offTheRecordPending.empty() || tab.safetyReason.starts_with("request-otr");
-        return Unrecorded(tab) ? TabRecord::Never : asking || Unanswered(tab) ? TabRecord::Undecided : TabRecord::Allowed;
-    }
+    TabRecord MayRecord(const Tab& tab) const;
 #else
     bool LeavesNoRecord(const Tab&) const { return false; }
     std::optional<PageRecord> ListedPage(const Tab& tab) const { return PageRecord { tab.url, tab.title }; }

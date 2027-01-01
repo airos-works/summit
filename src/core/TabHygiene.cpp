@@ -212,9 +212,15 @@ int CloseUnusedHours(int stored)
     return 0;
 }
 
+// Whether its time may close it.
+static bool Ages(const HygieneTab& tab)
+{
+    return tab.record == TabRecord::Allowed || tab.record == TabRecord::Never;
+}
+
 bool CleanUpCandidate(const HygieneTab& tab)
 {
-    return tab.record != TabRecord::Undecided && !tab.pinned && !tab.grouped && !tab.tiled && !tab.audible && !tab.capturing && !tab.shown;
+    return Ages(tab) && !tab.pinned && !tab.grouped && !tab.tiled && !tab.audible && !tab.capturing && !tab.shown;
 }
 
 std::vector<int64_t> TabsToCleanUp(const std::vector<HygieneTab>& tabs, int64_t now, int64_t maxAge)
@@ -270,7 +276,7 @@ int SmallWindowHours(int stored)
 
 static bool SmallWindowIdle(const HygieneTab& window)
 {
-    return window.record != TabRecord::Undecided && !window.audible && !window.capturing && !window.shown;
+    return Ages(window) && !window.audible && !window.capturing && !window.shown;
 }
 
 std::vector<int64_t> SmallWindowsToClose(const std::vector<HygieneTab>& windows, int64_t now, int hours)

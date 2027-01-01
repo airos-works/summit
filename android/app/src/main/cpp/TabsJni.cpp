@@ -95,7 +95,7 @@ TABS_JNI(jstring, cleanLabel)(JNIEnv* env, jclass, jstring name, jstring icon)
 static summit::TabRecord Record(const json& tab)
 {
     const auto name = tab.value("record", "");
-    return name == "allowed" ? summit::TabRecord::Allowed : name == "never" ? summit::TabRecord::Never : summit::TabRecord::Undecided;
+    return name == "allowed" ? summit::TabRecord::Allowed : name == "never" ? summit::TabRecord::Never : name == "own" ? summit::TabRecord::OwnHistory : summit::TabRecord::Undecided;
 }
 
 static std::vector<summit::HygieneTab> HygieneTabs(const std::string& list)
