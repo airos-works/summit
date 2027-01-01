@@ -5,6 +5,7 @@
 // (Window::usePin); until then the interfaces draw it from favorites() and
 // pinRows(). docs/spaces.md.
 #include "Browser.h"
+#include "core/SpaceLock.h"
 #include "core/TabOrganizer.h"
 
 #include <algorithm>
@@ -467,7 +468,7 @@ std::vector<Window::ListedTab> Window::listedTabs(bool here) const
     if (pinsOn())
         for (const auto& placed : fBrowser->fPlacedPins) {
             const auto& pin = placed.pin;
-            if (pin.folder || (here && placed.space != summit::kFavorites && placed.space != activeSpace().id))
+            if (pin.folder || !summit::spacelock::MayShow(fBrowser->fProfile, placed) || (here && placed.space != summit::kFavorites && placed.space != activeSpace().id))
                 continue;
             if (Tab* tab = tabOfPin(placed.id)) {
                 listed.insert(tab);
@@ -477,7 +478,7 @@ std::vector<Window::ListedTab> Window::listedTabs(bool here) const
                     fBrowser->containerNumber(pin.container), true, placed.space });
         }
     for (const auto& tab : fTabs)
-        if (!listed.contains(tab.get()) && (!here || inStrip(*tab)))
+        if (!listed.contains(tab.get()) && (!here || inStrip(*tab)) && fBrowser->mayShow(*tab))
             add(*tab);
     return list;
 }
@@ -485,9 +486,9 @@ std::vector<Window::ListedTab> Window::listedTabs(bool here) const
 Tab* Window::listedTab(uint64_t id)
 {
     if (Tab* tab = find(id))
-        return tab;
+        return fBrowser->mayShow(*tab) ? tab : nullptr;
     for (const auto& [pin, number] : fBrowser->fPinNumbers)
-        if (number == id)
+        if (const auto* place = number == id ? fBrowser->placeOfPin(pin) : nullptr; place && summit::spacelock::MayShow(fBrowser->fProfile, *place))
             return usePin(std::string(pin));
     return nullptr;
 }
@@ -680,6 +681,10 @@ bool Window::pinCommand(const PinCommand& command)
     using Do = PinCommand::Do;
     if (command.what == Do::Toggle) {
         togglePinFolder(command.pin);
+        return true;
+    }
+    if (command.what == Do::OpenAll || command.what == Do::Links) {
+        command.what == Do::Links ? copyFolderLinks(command.pin) : openPinFolder(command.pin);
         return true;
     }
     static const std::map<Do, const char*> kNames {

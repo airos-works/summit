@@ -12,6 +12,7 @@
 #include "core/BookmarkQueries.h"
 #include "core/LogText.h"
 #include "core/WebAppManifest.h"
+#include "common/PageWatches.h"
 #include "common/PageKeys.h"
 #include "common/Secrets.h"
 #include "common/UploadFolders.h"
@@ -664,7 +665,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         // any (#430).
         auto* input = gtk_event_controller_legacy_new();
         gtk_event_controller_set_propagation_phase(input, GTK_PHASE_CAPTURE);
-        g_signal_connect(input, "event", G_CALLBACK(+[](GtkEventControllerLegacy*, GdkEvent* event, gpointer) -> gboolean {
+        g_signal_connect(input, "event", G_CALLBACK(+[](GtkEventControllerLegacy*, GdkEvent* event, BrowserWindow* self) -> gboolean {
             switch (gdk_event_get_event_type(event)) {
             case GDK_KEY_PRESS:
             case GDK_BUTTON_PRESS:
@@ -676,8 +677,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             default:
                 break;
             }
-            return FALSE;
-        }), nullptr);
+            return gdk_event_get_event_type(event) == GDK_KEY_PRESS && self->plusKey(event);
+        }), this);
         gtk_widget_add_controller(fWindow, input);
     }
     if (isPrivate)
@@ -2366,6 +2367,9 @@ void BrowserWindow::installActions()
         { "group-ungroup", [](BrowserWindow* self, GVariant* parameter) {
             self->fModel->ungroupAll(std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
         }, "s" },
+        { "group-links", [](BrowserWindow* self, GVariant* parameter) {
+            self->fModel->copyGroupLinks(g_ascii_strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
+        }, "s" },
         { "group-unload", [](BrowserWindow* self, GVariant* parameter) {
             browser().unloadGroup(*self->fModel, std::strtoll(g_variant_get_string(parameter, nullptr), nullptr, 10));
         }, "s" },
@@ -2728,6 +2732,7 @@ void BrowserWindow::installActions()
         { "close-window", [](BrowserWindow* self, GVariant*) { gtk_window_close(GTK_WINDOW(self->fWindow)); } },
         { "import-browser", [](BrowserWindow* self, GVariant*) { self->showImport(); } },
         { "import-bookmarks", [](BrowserWindow* self, GVariant*) { browser().importBookmarksIn(*self->fModel); } },
+        { "export-spaces", [](BrowserWindow* self, GVariant*) { browser().exportSpacesIn(*self->fModel); } },
         { "export-bookmarks", [](BrowserWindow* self, GVariant*) { browser().exportBookmarksIn(*self->fModel); } },
         { "history", [](BrowserWindow* self, GVariant*) { browser().pages().show(*self->fModel, summit::kHistoryPage); } },
         { "show-bookmarks", [](BrowserWindow* self, GVariant*) { browser().pages().show(*self->fModel, summit::kBookmarksPage); } },
@@ -2757,7 +2762,7 @@ void BrowserWindow::installActions()
         } },
         { "reopen-tab", [](BrowserWindow* self, GVariant*) {
             // The newest closed tab or window (#: Ctrl+Shift+T).
-            if (auto closed = browser().takeClosed(0))
+            if (auto closed = browser().lastClosed())
                 browser().reopen(*closed, self->fModel->isPrivate() ? nullptr : self->fModel);
         } },
         { "reader", [](BrowserWindow* self, GVariant*) {
@@ -3093,6 +3098,25 @@ void BrowserWindow::notice(const std::string& text)
 {
     if (!text.empty())
         toast(text);
+}
+
+// Ctrl++ when a command has Ctrl+Shift+= (#1373; ApplyShortcuts takes it from
+// Zoom In then): that command where + is on the key of =, else Zoom In.
+bool BrowserWindow::plusKey(GdkEvent* event)
+{
+    const auto modifiers = gdk_event_get_modifier_state(event) & gtk_accelerator_get_default_mod_mask();
+    if (gdk_key_event_get_keyval(event) != GDK_KEY_plus || (modifiers & ~GDK_SHIFT_MASK) != GDK_CONTROL_MASK)
+        return false;
+    const auto command = summit::shortcuts::CommandWith(browser().profile().shortcuts, "Mod+Shift+=");
+    if (command.empty())
+        return false;
+    guint key = 0;
+    const bool onEqual = (modifiers & GDK_SHIFT_MASK)
+        && gdk_display_translate_key(gtk_widget_get_display(fWindow), gdk_key_event_get_keycode(event), GdkModifierType(0),
+            static_cast<int>(gdk_key_event_get_layout(event)), &key, nullptr, nullptr, nullptr)
+        && key == GDK_KEY_equal;
+    runCommand(onEqual ? command : "zoom-in", {});
+    return true;
 }
 
 bool BrowserWindow::offerKey(GtkWidget* focus, GdkEvent* event, guint keyval, GdkModifierType state)
@@ -4068,7 +4092,7 @@ void BrowserWindow::updateToolbar()
     enable("back", tab && tab->canGoBack());
     enable("forward", tab && tab->canGoForward());
     enable("add-reading-list", tab && !tab->isPrivate() && summit::IsReadingListURL(tab->url()));
-    enable("reopen-tab", !browser().closedSessions().empty());
+    enable("reopen-tab", browser().canReopenClosed());
     enable("open-in-browser", fAppTitle && tab && !tab->url().empty());
     // Reader view's button: pages with an article, and the article shown.
     bool reader = tab && (tab->readerAvailable() || tab->readerActive());
@@ -6483,6 +6507,8 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         if (browser().sinceLastVisit().canTrack(*info.tab))
             g_menu_append(page, browser().sinceLastVisit().tracked(*info.tab) ? "Stop Tracking Changes" : "Track Changes",
                 browser().sinceLastVisit().tracked(*info.tab) ? "win.untrack-changes" : "win.track-changes");
+        if (browser().pageWatches().canWatch(*info.tab) || browser().pageWatches().watched(*info.tab))
+            g_menu_append(page, "Notify Me When This Page Changes…", "win.command-watch-page");
         const auto copied = browser().copiedAddress(url, fModel->isPrivate());
         if (!url.empty())
             AppendItem(page, "Copy Page Address", "win.copy-text", copied);
@@ -6893,6 +6919,20 @@ void BrowserWindow::fillTabContainerMenus(const Tab& tab)
     g_menu_append_section(reopen, nullptr, G_MENU_MODEL(rule));
     g_object_unref(rule);
     g_object_unref(always);
+}
+
+void BrowserWindow::confirmChoice(const std::string& title, const std::string& text, const std::string& button, std::function<void()> yes)
+{
+    auto* dialog = adw_alert_dialog_new(title.c_str(), text.c_str());
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "yes", ("_" + button).c_str(), nullptr);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "yes", ADW_RESPONSE_SUGGESTED);
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "yes");
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    g_signal_connect_data(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, std::function<void()>* yes) {
+        if (!g_strcmp0(response, "yes"))
+            (*yes)();
+    }), new std::function<void()>(std::move(yes)), [](gpointer data, GClosure*) { delete static_cast<std::function<void()>*>(data); }, GConnectFlags(0));
+    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
 }
 
 void BrowserWindow::actionNotice(const std::string& text, std::vector<summit::desktop::WindowDelegate::NoticeAction> actions)

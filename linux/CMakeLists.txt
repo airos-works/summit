@@ -62,7 +62,7 @@ pkg_check_modules(SUMMIT_GST REQUIRED IMPORTED_TARGET gstreamer-1.0)
 add_library(summit_desktop STATIC common/Browser.cpp common/SharedWindows.cpp common/BuiltInResources.cpp common/Containers.cpp common/ContainerHistory.cpp common/Downloads.cpp common/PrivateDownload.cpp common/RecentFiles.cpp common/RecentFilesWatch.cpp common/ElementPicker.cpp common/Extensions.cpp common/ExtensionKeys.cpp
     common/AutoFill.cpp common/Feeds.cpp common/Keymap.cpp common/Mcp.cpp common/McpBrowserTools.cpp common/McpPageTools.cpp common/Pages.cpp common/Passkeys.cpp common/Fingerprint.cpp common/Passwords.cpp common/PictureInPicture.cpp common/Protections.cpp common/SafeBrowsing.cpp common/SinceLastVisit.cpp common/ScriptCache.cpp common/SiteIconStore.cpp common/Secrets.cpp common/SyncStores.cpp common/DefaultBrowser.cpp common/OffTheRecord.cpp common/PrivateLock.cpp common/Automation.cpp common/Share.cpp common/Responsive.cpp common/TorService.cpp common/Translation.cpp common/UpdateCheck.cpp common/VideoCodecs.cpp common/VideoDrivers.cpp common/Vpn.cpp
     common/FrameFence.cpp common/FrameStats.cpp common/Profiler.cpp common/Setup.cpp common/WebApps.cpp common/WindowChrome.cpp common/WindowSize.cpp common/Energy.cpp common/TaskManager.cpp common/Look.cpp
-    common/TabChanges.cpp common/Spaces.cpp common/Pins.cpp common/PinMenus.cpp common/WindowCommands.cpp common/ReaderAppearance.cpp common/TabCards.cpp common/MoveTabs.cpp common/Drops.cpp common/Startup.cpp common/StartGuard.cpp common/SessionEnd.cpp common/ShowInFolder.cpp common/FileWork.cpp common/Closing.cpp common/SiteSound.cpp common/MemorySaver.cpp common/SpellingLanguages.cpp common/SiteForgetting.cpp common/SiteStopping.cpp
+    common/TabChanges.cpp common/Spaces.cpp common/Pins.cpp common/PinMenus.cpp common/WindowCommands.cpp common/ReaderAppearance.cpp common/SpaceLinks.cpp common/SpaceLocks.cpp common/PageWatches.cpp common/SystemPassword.cpp common/TabCards.cpp common/MoveTabs.cpp common/Drops.cpp common/Startup.cpp common/StartGuard.cpp common/SessionEnd.cpp common/ShowInFolder.cpp common/FileWork.cpp common/Closing.cpp common/SiteSound.cpp common/MemorySaver.cpp common/SpellingLanguages.cpp common/SiteForgetting.cpp common/SiteStopping.cpp
     common/AddressField.cpp common/AppNetwork.cpp common/DesktopProxy.cpp common/DesktopScript.cpp common/SandboxCheck.cpp common/SiteRequest.cpp
     common/DeviceTabs.cpp
     common/ImportJob.cpp
@@ -124,6 +124,7 @@ if (SUMMIT_GNOME)
     gnome/BrowserWindowLinks.cpp gnome/LinkPreferences.cpp gnome/MousePreferences.cpp
     gnome/BrowserWindowReplace.cpp
     gnome/LiveFolders.cpp
+    gnome/PageWatches.cpp
     gnome/BrowserWindowPageTools.cpp gnome/PagePreferences.cpp gnome/SlidePane.cpp gnome/AddressEntry.cpp
     gnome/BrowserWindowGroups.cpp)
     target_compile_definitions(summit-gnome PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}")
@@ -172,6 +173,7 @@ if (SUMMIT_KDE)
     kde/BrowserWindowLinks.cpp kde/LinkPreferences.cpp kde/MousePreferences.cpp
     kde/BrowserWindowReplace.cpp
     kde/LiveFolders.cpp
+    kde/PageWatches.cpp
     kde/BrowserWindowPageTools.cpp kde/PagePreferences.cpp
     kde/BrowserWindowGroups.cpp kde/BrowserWindowPins.cpp)
     target_compile_definitions(summit-kde PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}" QT_NO_KEYWORDS)

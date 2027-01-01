@@ -80,7 +80,7 @@ public:
         connect(&m_rest, &QTimer::timeout, this, [this] { rested(); });
     }
     QColor color;
-    bool plus = false;
+    bool plus = false, locked = false;
     // A drag over it (#1360): whether it takes what is dragged, that dropped
     // on it, and resting there.
     std::function<bool(const QMimeData*)> takes;
@@ -126,6 +126,18 @@ protected:
             painter.setFont(font);
             painter.setPen(active || themed ? text : Mix(text, base, 0.3));
             painter.drawText(rect(), Qt::AlignCenter, painter.fontMetrics().elidedText(this->text(), Qt::ElideRight, 20));
+            // A small padlock on its edge.
+            if (locked) {
+                const QPointF at = centre + QPointF(8.5, 8);
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(base);
+                painter.drawEllipse(at, 6, 6);
+                painter.setBrush(text);
+                painter.drawRoundedRect(QRectF(at.x() - 3.5, at.y() - 0.8, 7, 4.8), 1, 1);
+                painter.setBrush(Qt::NoBrush);
+                painter.setPen(QPen(text, 1.2));
+                painter.drawArc(QRectF(at.x() - 2, at.y() - 4, 4, 5), 0, 180 * 16);
+            }
         }
         if (focused || m_lit) {
             painter.setBrush(Qt::NoBrush);
@@ -244,7 +256,7 @@ void BrowserWindow::fillSpaceFoot()
     std::string shape = collapsed ? std::string() : std::to_string(m_tabSidebar->minimumWidth());
     if (!collapsed)
         for (const auto& entry : browser().spaces())
-            shape += "\n" + entry.id + "\n" + summit::SpaceMark(entry.space) + "\n" + entry.space.name + "\n" + entry.space.color;
+            shape += "\n" + entry.id + "\n" + summit::SpaceMark(entry.space) + "\n" + entry.space.name + "\n" + entry.space.color + (browser().mayShowSpace(entry.id) ? "" : "\nlocked");
     if (std::exchange(m_spaceShape, shape) == shape && !shape.empty()) {
         for (auto* button : m_spaceMarks->findChildren<QAbstractButton*>(Qt::FindDirectChildrenOnly)) {
             button->setChecked(button->property("summitSpace").toString() == qt("s" + active));
@@ -281,8 +293,10 @@ void BrowserWindow::fillSpaceFoot()
         auto* button = new SpaceButton(m_spaceMarks, m_tabSidebar);
         button->setProperty("summitSpace", qt("s" + entry.id));
         button->setText(qt(summit::SpaceMark(entry.space)));
-        button->setToolTip(qt(entry.space.name));
-        button->setAccessibleName(qt(entry.space.name));
+        button->locked = !browser().mayShowSpace(entry.id);
+        const QString name = qt(entry.space.name) + (button->locked ? QStringLiteral(" (locked)") : QString());
+        button->setToolTip(name);
+        button->setAccessibleName(name);
         button->setCheckable(true);
         button->setChecked(entry.id == active);
         button->color = SpaceColor(entry.space);
@@ -303,7 +317,10 @@ void BrowserWindow::fillSpaceFoot()
         if (!collapsed) {
             button->setAcceptDrops(true);
             button->takes = [this, id = entry.id](const QMimeData* data) { return m_model->dropsOnSpace(draggedPin(data), draggedTab(data), id); };
-            button->rested = [this, id = entry.id] { m_model->selectSpace(id); };
+            button->rested = [this, id = entry.id] {
+                if (browser().mayShowSpace(id))
+                    m_model->selectSpace(id);
+            };
             button->dropped = [this, id = entry.id](const QMimeData* data) {
                 const auto* tab = draggedTab(data);
                 // After the drag: the rows are made again.
@@ -342,7 +359,7 @@ void BrowserWindow::addSpaceChoices(QMenu* menu)
     auto* group = new QActionGroup(menu);
     const std::string active = m_model->activeSpace().id;
     for (const auto& entry : browser().spaces()) {
-        auto* action = new QAction(qt(summit::SpaceMark(entry.space) + "  " + entry.space.name).replace(QLatin1Char('&'), QStringLiteral("&&")), menu);
+        auto* action = new QAction(qt(summit::SpaceMark(entry.space) + "  " + entry.space.name + (browser().mayShowSpace(entry.id) ? "" : " (locked)")).replace(QLatin1Char('&'), QStringLiteral("&&")), menu);
         action->setCheckable(true);
         action->setChecked(entry.id == active);
         group->addAction(action);
@@ -434,13 +451,25 @@ void BrowserWindow::fillSpaceMenu(QMenu* menu, const std::string& id)
     earlier->setEnabled(spaces.front().id != entry.id);
     later->setEnabled(spaces.back().id != entry.id);
     menu->addSeparator();
+    const bool locked = !browser().mayShowSpace(entry.id);
+    if (locked)
+        menu->addAction(QStringLiteral("Unlock…"), this, [this, id] { m_model->selectSpace(id); });
+    else
+        menu->addAction(browser().hasLock(entry.id) ? QStringLiteral("Lock") : QStringLiteral("Lock This Space…"), this, [this, id] { browser().lockSpace(*m_model, id); });
+    if (browser().hasLock(entry.id))
+        menu->addAction(QStringLiteral("Remove the Lock…"), this, [this, id] { browser().removeSpaceLock(*m_model, id); });
+    menu->addSeparator();
+    // (Of a locked one they would say what is in it.)
+    if (!locked) {
     menu->addAction(QStringLiteral("Close Unpinned Tabs"), this, [this, id] { m_model->clearSpace(id); })
         ->setEnabled(!m_model->clearableTabs(id).empty());
     if (m_model->pinsOn())
         menu->addAction(QStringLiteral("Return All Pinned Tabs to Their Pages"), this, [this, id] { m_model->returnPins(id); })
             ->setEnabled(m_model->leftPins(id));
+    menu->addAction(QStringLiteral("Copy Links"), this, [this, id] { m_model->copySpaceLinks(id); });
     menu->addSeparator();
-    menu->addAction(QStringLiteral("Delete Space"), this, [this, id] { browser().deleteSpace(*m_model, id); })->setEnabled(spaces.size() > 1);
+    }
+    menu->addAction(locked ? QStringLiteral("Delete Space…") : QStringLiteral("Delete Space"), this, [this, id] { browser().deleteSpace(*m_model, id); })->setEnabled(spaces.size() > 1);
 }
 
 // View › Spaces: the spaces, Next and Previous Space (whose actions stay,

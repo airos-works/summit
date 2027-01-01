@@ -1020,7 +1020,9 @@ void BrowserWindow::hoverSpace(const std::string& id)
         fSpaceHover = g_timeout_add(Window::kShowSpace, +[](gpointer data) -> gboolean {
             auto* self = static_cast<BrowserWindow*>(data);
             self->fSpaceHover = 0;
-            self->fModel->selectSpace(std::string(self->fHoveredSpace));
+            // (No question for a password in the middle of a drag.)
+            if (Browser::shared().mayShowSpace(self->fHoveredSpace))
+                self->fModel->selectSpace(std::string(self->fHoveredSpace));
             return G_SOURCE_REMOVE;
         }, this);
 }

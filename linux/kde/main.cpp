@@ -451,6 +451,7 @@ void showPreferences(QWidget* parent, const std::string& page)
     browsingLayout->addWidget(summit::kde::mouseGroup(dialog));
     browsingLayout->addWidget(summit::kde::translationGroup(dialog));
     browsingLayout->addWidget(summit::kde::sinceLastVisitGroup(dialog));
+    browsingLayout->addWidget(summit::kde::watchedPagesGroup(dialog));
     browsingLayout->addWidget(summit::kde::energyGroup(dialog));
     browsingLayout->addWidget(summit::kde::webAppsGroup(dialog));
     auto* appearance = new QGroupBox(QStringLiteral("Window"), dialog);

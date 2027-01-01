@@ -123,6 +123,8 @@ public:
         std::function<void(bool, bool)> answer) override;
     void notice(const std::string&) override;
     void searchSuggestionsArrived(const std::vector<summit::Suggestion>&) override;
+    void askPageWatch(summit::desktop::Tab&) override;
+    void confirmChoice(const std::string& title, const std::string& text, const std::string& button, std::function<void()> yes) override;
     void actionNotice(const std::string&, std::vector<summit::desktop::WindowDelegate::NoticeAction>) override;
     void offerUndo(const std::string&, std::function<void()> undo) override;
     void offerUndoClose(const std::string&) override;
@@ -433,6 +435,7 @@ private:
     bool hasCommand(std::string_view id) const;
     std::string commandShortcut(std::string_view id) const;
     void runCommand(const std::string& id, const std::string& typed);
+    bool plusKey(GdkEvent* event);
     void showFindBar(bool show);
     void useForFind(const std::string& text);
     // Find and Replace in the page's fields (#710, BrowserWindowReplace.cpp).

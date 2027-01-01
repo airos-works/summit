@@ -109,6 +109,7 @@ QGroupBox* webAppsGroup(QWidget* parent);
 QGroupBox* translationGroup(QWidget* parent);
 // Since Last Visit (docs/since-last-visit.md).
 QGroupBox* sinceLastVisitGroup(QWidget* parent);
+QGroupBox* watchedPagesGroup(QWidget* parent);
 // Preferences › General › Energy (#626, #640): Energy Saver's mode, unloading
 // unused tabs, sites kept awake and busy-tab warnings (Preferences.cpp).
 QGroupBox* energyGroup(QWidget* parent);
@@ -321,6 +322,8 @@ public:
         std::function<void(bool, bool)> answer) override;
     void notice(const std::string&) override;
     void searchSuggestionsArrived(const std::vector<summit::Suggestion>&) override;
+    void askPageWatch(summit::desktop::Tab&) override;
+    void confirmChoice(const std::string& title, const std::string& text, const std::string& button, std::function<void()> yes) override;
     void actionNotice(const std::string&, std::vector<summit::desktop::WindowDelegate::NoticeAction>) override;
     void offerUndo(const std::string&, std::function<void()> undo) override;
     void offerUndoClose(const std::string&) override;
@@ -395,6 +398,7 @@ public:
     // Shortcuts lists those).
     // Whether the page gets this press first; the caller lets it through.
     bool offerKey(const QKeyEvent&);
+    void runShiftedEqual(const std::string& command) { runCommandById(command); } // see ExtensionShortcutFilter
     bool hasShortcutCommand(std::string_view id) const { return shortcutAction(id); }
     // Website colours, Page Tweaks, media and call cards (BrowserWindowLook.cpp).
     void websiteColorChanged() override;

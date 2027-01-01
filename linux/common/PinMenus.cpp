@@ -3,6 +3,8 @@
 // Window::pinCommand (Pins.cpp) does them.
 #include "Browser.h"
 
+#include "core/PlaceLinks.h"
+
 namespace summit::desktop {
 
 using Command = Window::PinCommand;
@@ -101,6 +103,9 @@ std::vector<Window::PinMenuItem> Window::pinFolderMenu(const std::string& id) co
     const auto command = [&](Command::Do what) { return Command { .what = what, .pin = id }; };
     if (place->space != summit::kFavorites)
         menu.push_back({ .label = fClosedPins.contains(id) ? "Expand" : "Collapse", .command = command(Command::Do::Toggle) });
+    const bool pages = !summit::PinsIn(fBrowser->profile(), id).empty();
+    menu.push_back({ .label = "Open All", .command = command(Command::Do::OpenAll), .enabled = pages });
+    menu.push_back({ .label = "Copy Links", .command = command(Command::Do::Links), .enabled = pages });
     menu.push_back({ .label = "New Folder Inside…", .command = command(Command::Do::FolderInside), .enabled = place->depth + 1 < summit::kMaxPinDepth, .ask = Item::Ask::Name });
     menu.push_back({ .label = "Name Folder…", .command = command(Command::Do::Name), .ask = Item::Ask::Name, .value = pinFolderTitle(id) });
     menu.push_back({ .label = "Change Folder Icon…", .command = command(Command::Do::Icon), .ask = Item::Ask::Icon, .value = place->pin.icon });

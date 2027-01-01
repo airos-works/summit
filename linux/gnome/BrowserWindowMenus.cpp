@@ -259,6 +259,7 @@ GtkWidget* BrowserWindow::buildMainMenu()
         Add(part, "Open File…", "win.open-file");
         Add(part, "Import from Another Browser…", "win.import-browser");
         Add(part, "Export Bookmarks…", "win.export-bookmarks");
+        Add(part, "Export Spaces…", "win.export-spaces");
         part = Section(tools);
         Add(part, "Privacy Report", "win.privacy-report");
         Add(part, "Lock Private Windows", "win.lock-private-windows");

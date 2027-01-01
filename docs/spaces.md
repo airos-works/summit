@@ -225,6 +225,29 @@ the profile's files and its history like all others.
   carries the setting along, and the lock is back in the next version that
   knows it.
 
+On Linux (`linux/common/SpaceLocks.cpp`) a space's menu has **Lock This Space…**,
+and then **Lock** and **Remove the Lock…**; the address field has Lock This Space
+and Lock All Spaces. The time and the screen are in Preferences › Privacy.
+
+- A window never shows a locked space: when it locks, the window goes to another
+  one. Its pages are muted, their media paused and the camera and microphone
+  off, and the desktop's player has the title "Summit" for them until the space
+  is open. Next and Previous Space pass it over, and resting a drag on its mark doesn't open it. A
+  drop on the mark does go there. One space has to stay without a lock.
+- The password is asked with the desktop's own dialog, by polkit
+  (`linux/common/SystemPassword.cpp`, action `works.airos.Summit.unlock-space`);
+  Summit never sees it. The packages install that question. The AppImage can't,
+  and asks for a finger that the fingerprint reader knows. Where there is neither,
+  the lock can't be turned on; a try at the start of the lock shows that it works.
+- The undo of earlier tab changes is gone once a space locked, as an Undo could
+  bring its tabs back.
+- The MCP server says that a space is locked, answers for none of its tabs, and
+  doesn't ask the web processes that have one. The Task Manager calls them "A
+  page of a locked space".
+- Limits: a notification that a site sends itself still names the site. A player
+  in another site's frame is silent, but its title can stay in the desktop's
+  player. Your other devices list its open tabs when Sync has open tabs on.
+
 ## Tests
 
 - `tests/SpacesTests.cpp` (`summit_spaces`): the default space, adding (Home

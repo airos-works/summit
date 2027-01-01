@@ -68,6 +68,7 @@ void InstallStyle()
         "button.summit-space.active { font-weight: bold; color: @window_fg_color;"
         " background-color: alpha(@window_fg_color, 0.15); box-shadow: inset 0 0 0 2px alpha(@window_fg_color, 0.55); }"
         "button.summit-space.plus { box-shadow: none; }"
+        ".summit-lock-badge { margin: 0 1px 1px 0; }"
         ".themed button.summit-space.plus { color: @window_fg_color; }"
         "button.summit-space.plus image { -gtk-icon-size: 14px; }";
     for (const auto& color : summit::desktop::kTabGroupColors) {
@@ -169,6 +170,15 @@ void BrowserWindow::installSpaceActions()
     });
     add("space-earlier", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer) { browser().moveSpace(g_variant_get_string(id, nullptr), -1); });
     add("space-later", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer) { browser().moveSpace(g_variant_get_string(id, nullptr), 1); });
+    add("space-lock", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer self) {
+        browser().lockSpace(*static_cast<BrowserWindow*>(self)->fModel, g_variant_get_string(id, nullptr));
+    });
+    add("space-unlock", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer self) {
+        static_cast<BrowserWindow*>(self)->fModel->selectSpace(g_variant_get_string(id, nullptr));
+    });
+    add("space-remove-lock", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer self) {
+        browser().removeSpaceLock(*static_cast<BrowserWindow*>(self)->fModel, g_variant_get_string(id, nullptr));
+    });
     add("space-delete", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer self) {
         browser().deleteSpace(*static_cast<BrowserWindow*>(self)->fModel, g_variant_get_string(id, nullptr));
     });
@@ -189,6 +199,9 @@ void BrowserWindow::installSpaceActions()
         window->askText("New Folder", "", "Folder name", "Folder", false, [](BrowserWindow& window, const std::string& name) {
             window.fModel->pinCommand({ .what = PinCommand::Do::NewFolder, .text = name });
         });
+    });
+    add("space-links", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer self) {
+        static_cast<BrowserWindow*>(self)->fModel->copySpaceLinks(g_variant_get_string(id, nullptr));
     });
     add("space-clear", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer self) {
         static_cast<BrowserWindow*>(self)->fModel->clearSpace(g_variant_get_string(id, nullptr));
@@ -298,7 +311,7 @@ void BrowserWindow::fillSpaceFoot()
     std::string shape = on && !collapsed ? "marks\n" : std::string();
     if (!shape.empty())
         for (const auto& entry : browser().spaces())
-            shape += entry.id + "\n" + summit::SpaceMark(entry.space) + "\n" + entry.space.name + "\n" + entry.space.color + "\n";
+            shape += entry.id + "\n" + summit::SpaceMark(entry.space) + "\n" + entry.space.name + "\n" + entry.space.color + "\n" + (browser().mayShowSpace(entry.id) ? "" : "locked") + "\n";
     if (std::exchange(fSpaceShape, shape) == shape && !shape.empty()) {
         for (auto* cell = gtk_widget_get_first_child(fSpaceMarks); cell; cell = gtk_widget_get_next_sibling(cell)) {
             auto* button = gtk_flow_box_child_get_child(GTK_FLOW_BOX_CHILD(cell));
@@ -341,12 +354,24 @@ void BrowserWindow::fillSpaceFoot()
         gtk_label_set_max_width_chars(GTK_LABEL(label), 3);
         gtk_widget_set_halign(label, GTK_ALIGN_CENTER);
         auto* button = gtk_button_new();
-        gtk_button_set_child(GTK_BUTTON(button), label);
+        const bool locked = !browser().mayShowSpace(entry.id);
+        if (locked) {
+            auto* overlay = gtk_overlay_new();
+            gtk_overlay_set_child(GTK_OVERLAY(overlay), label);
+            auto* badge = gtk_image_new_from_icon_name("system-lock-screen-symbolic");
+            gtk_image_set_pixel_size(GTK_IMAGE(badge), 9);
+            gtk_widget_set_halign(badge, GTK_ALIGN_END);
+            gtk_widget_set_valign(badge, GTK_ALIGN_END);
+            gtk_widget_add_css_class(badge, "summit-lock-badge");
+            gtk_overlay_add_overlay(GTK_OVERLAY(overlay), badge);
+            gtk_button_set_child(GTK_BUTTON(button), overlay);
+        } else
+            gtk_button_set_child(GTK_BUTTON(button), label);
         if (entry.id == active)
             gtk_widget_add_css_class(button, "active");
         if (!entry.space.color.empty())
             gtk_widget_add_css_class(button, ("space-" + entry.space.color).c_str());
-        add(button, "s" + entry.id, entry.space.name.c_str());
+        add(button, "s" + entry.id, (entry.space.name + (locked ? " (locked)" : "")).c_str());
         gtk_accessible_update_state(GTK_ACCESSIBLE(button), GTK_ACCESSIBLE_STATE_PRESSED,
             entry.id == active ? GTK_ACCESSIBLE_TRISTATE_TRUE : GTK_ACCESSIBLE_TRISTATE_FALSE, -1);
         if (!collapsed)
@@ -469,7 +494,7 @@ void BrowserWindow::appendSpaceChoices(GMenu* menu)
 {
     auto* section = g_menu_new();
     for (const auto& entry : browser().spaces())
-        AppendItem(section, SpaceLabel(entry), "win.space-select", entry.id);
+        AppendItem(section, SpaceLabel(entry) + (browser().mayShowSpace(entry.id) ? "" : " (locked)"), "win.space-select", entry.id);
     AppendSection(menu, section);
 }
 
@@ -511,15 +536,28 @@ void BrowserWindow::fillSpaceMenu(GMenu* menu, const std::string& id)
     g_simple_action_set_enabled(action("space-later"), spaces.back().id != entry.id);
     AppendSection(menu, section);
     section = g_menu_new();
+    const bool locked = !browser().mayShowSpace(entry.id);
+    if (locked)
+        AppendItem(section, "Unlock…", "win.space-unlock", id);
+    else
+        AppendItem(section, browser().hasLock(entry.id) ? "Lock" : "Lock This Space…", "win.space-lock", id);
+    if (browser().hasLock(entry.id))
+        AppendItem(section, "Remove the Lock…", "win.space-remove-lock", id);
+    AppendSection(menu, section);
+    section = g_menu_new();
+    // (Of a locked one they would say what is in it.)
+    if (!locked) {
     AppendItem(section, "Close Unpinned Tabs", "win.space-clear", id);
     g_simple_action_set_enabled(action("space-clear"), !fModel->clearableTabs(id).empty());
     if (fModel->pinsOn()) {
         AppendItem(section, "Return All Pinned Tabs to Their Pages", "win.space-return-pins", id);
         g_simple_action_set_enabled(action("space-return-pins"), fModel->leftPins(id));
     }
+    AppendItem(section, "Copy Links", "win.space-links", id);
+    }
     AppendSection(menu, section);
     section = g_menu_new();
-    AppendItem(section, "Delete Space", "win.space-delete", id);
+    AppendItem(section, locked ? "Delete Space…" : "Delete Space", "win.space-delete", id);
     AppendSection(menu, section);
 }
 

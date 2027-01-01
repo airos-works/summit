@@ -9,6 +9,7 @@
 #include "core/CrashReport.h"
 #include "core/LogText.h"
 #include "core/WebAppManifest.h"
+#include "common/PageWatches.h"
 #include "common/PageKeys.h"
 #include "common/Secrets.h"
 #include "common/UploadFolders.h"
@@ -1019,6 +1020,19 @@ public:
             && (key->modifiers() & ~Qt::ShiftModifier) == Qt::ControlModifier) {
             if (event->type() == QEvent::ShortcutOverride) { event->accept(); return true; }
             if (event->type() == QEvent::KeyPress) return window->window().cycleTab(key->modifiers() & Qt::ShiftModifier);
+        }
+        // Where + is on the key of = (the one before Backspace), Ctrl+Shift+= is
+        // Zoom In's Ctrl++ too. A command that has Ctrl+Shift+= as its keys gets
+        // it (#1373).
+        constexpr quint32 kEqualKey = 21;
+        if (event->type() != QEvent::KeyRelease && key->key() == Qt::Key_Plus && key->nativeScanCode() == kEqualKey
+            && key->modifiers() == (Qt::ControlModifier | Qt::ShiftModifier)) {
+            if (const auto command = summit::shortcuts::CommandWith(browser().profile().shortcuts, "Mod+Shift+="); !command.empty()) {
+                if (event->type() == QEvent::KeyPress)
+                    window->runShiftedEqual(command);
+                event->accept();
+                return true;
+            }
         }
         // Find, Save, Print and the like: the page first (#1224), but not for
         // the keys of an extension.
@@ -2386,7 +2400,7 @@ void BrowserWindow::buildMenus()
         [this] { focusAddressField(); }, "go-jump-locationbar");
     m_reopenTab = add(file, QStringLiteral("&Reopen Closed Tab"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T) }, [this] {
         // The newest closed tab or window.
-        if (auto closed = browser().takeClosed(0))
+        if (auto closed = browser().lastClosed())
             browser().reopen(*closed, m_model->isPrivate() ? nullptr : m_model);
     }, "edit-undo");
     file->addSeparator();
@@ -2431,6 +2445,7 @@ void BrowserWindow::buildMenus()
     file->addSeparator();
     add(file, QStringLiteral("Import from Another Browser…"), {}, [this] { showImport(); }, "document-import");
     add(file, QStringLiteral("E&xport Bookmarks…"), {}, [this] { browser().exportBookmarksIn(*m_model); }, "document-export");
+    add(file, QStringLiteral("Export Spaces…"), {}, [this] { browser().exportSpacesIn(*m_model); }, "document-export");
     file->addSeparator();
     // Profiles (#157): each opens a window of its own Summit.
     auto* profiles = file->addMenu(QIcon::fromTheme(QStringLiteral("system-users")), QStringLiteral("Pro&files"));
@@ -3582,7 +3597,7 @@ void BrowserWindow::updateToolbar()
     if (m_addReadingList)
         m_addReadingList->setEnabled(tab && !tab->isPrivate() && summit::IsReadingListURL(tab->url()));
     if (m_reopenTab)
-        m_reopenTab->setEnabled(!browser().closedSessions().empty());
+        m_reopenTab->setEnabled(browser().canReopenClosed());
     // Reader view's button: pages with an article, and the article shown.
     bool reader = tab && (tab->readerAvailable() || tab->readerActive());
     m_reader->setVisible(reader);
@@ -5092,6 +5107,21 @@ void BrowserWindow::showNewTabMenu(const QPoint& global)
         });
     }
     menu->popup(global);
+}
+
+void BrowserWindow::confirmChoice(const std::string& title, const std::string& text, const std::string& button, std::function<void()> yes)
+{
+    auto* box = new QMessageBox(QMessageBox::Question, qt(title), qt(title), QMessageBox::Cancel, this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setInformativeText(qt(text));
+    box->setTextFormat(Qt::PlainText);
+    auto* accept = box->addButton(qt(button), QMessageBox::AcceptRole);
+    box->setDefaultButton(accept);
+    connect(box, &QMessageBox::finished, this, [box, accept, yes = std::move(yes)] {
+        if (box->clickedButton() == accept)
+            yes();
+    });
+    box->open();
 }
 
 void BrowserWindow::actionNotice(const std::string& text, std::vector<summit::desktop::WindowDelegate::NoticeAction> actions)
@@ -6816,6 +6846,8 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
                 }
             });
         }
+        if (browser().pageWatches().canWatch(*info.tab) || browser().pageWatches().watched(*info.tab))
+            menu->addAction(QStringLiteral("Notify Me When This Page Changes…"), this, [this] { m_model->runWindowCommand("watch-page"); });
         const std::string copied = browser().copiedAddress(url, m_model->isPrivate());
         if (!url.empty())
             menu->addAction(QStringLiteral("Copy Page Address"), this, [address = qt(copied)] { QGuiApplication::clipboard()->setText(address); });

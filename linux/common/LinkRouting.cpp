@@ -122,6 +122,9 @@ bool Browser::openRouted(const std::string& url, const routing::Decision& decisi
                 space = &entry;
         if (!space)
             return false;
+        // Into a locked one the link would open unseen (#1377).
+        if (!mayShowSpace(space->id))
+            space = nullptr;
     }
 
     Window* window = nullptr;

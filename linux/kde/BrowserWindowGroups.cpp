@@ -548,6 +548,7 @@ void BrowserWindow::fillGroupMenu(QMenu* menu, int64_t id)
         if (auto message = m_model->tileGroup(id); !message.empty())
             showNotice(qt(message));
     });
+    menu->addAction(QStringLiteral("Copy Links"), this, [this, id] { m_model->copyGroupLinks(id); });
     menu->addSeparator();
     menu->addAction(QStringLiteral("Unload Tabs"), this, [this, id] { browser().unloadGroup(*m_model, id); });
     menu->addAction(QStringLiteral("Ungroup"), this, [this, id] { m_model->ungroupAll(id); });

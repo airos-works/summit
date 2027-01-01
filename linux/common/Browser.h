@@ -99,6 +99,7 @@ namespace summit::desktop {
 class Browser;
 class LiveFolders;
 class SiteForgetting;
+class PageWatches;
 class Window;
 
 // What changed in a tab (WindowDelegate::tabChanged), as bits.
@@ -771,6 +772,11 @@ public:
         std::function<void()> run;
     };
     virtual void actionNotice(const std::string& text, std::vector<NoticeAction> actions) { notice(text); }
+    // How often, and for what, this tab's page is to be looked at (#1376):
+    // PageWatches::start() or stop() with the answer.
+    virtual void askPageWatch(Tab&) { }
+    // A question with that button and Cancel; yes only for the button.
+    virtual void confirmChoice(const std::string& title, const std::string& text, const std::string& button, std::function<void()> yes) { }
     // Something was deleted at once: a message for a while with an Undo.
     virtual void offerUndo(const std::string& text, std::function<void()> undo) { actionNotice(text, { { "Undo", std::move(undo) } }); }
     // Tabs closed together (Close Other Tabs, Close Duplicate Tabs, the
@@ -932,6 +938,7 @@ public:
     Tab& newTab(const std::string& url = {}, bool select = true, Tab* after = nullptr, uint64_t openerCommand = 0,
         uint32_t container = 0, const std::string& savedTitle = {}, const std::string& sessionState = {});
     void selectAfterRemoval(Tab& fallback);
+    void leaveLocked();
     void select(Tab&, const std::set<Tab*>& highlighted = {});
     void close(Tab&, bool clearHighlightsOnActiveClose = false);
     void closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnActiveClose = false);
@@ -1287,6 +1294,12 @@ public:
     std::vector<Tab*> tabsForSpace(const Tab* dragged, const std::string& space) const;
     // Close Unpinned Tabs (#1356): those of the space but the ones on show or
     // with sound, the camera or the microphone. False: there is none.
+    // Links (#1363, SpaceLinks.cpp): a space, a folder of pins or a tab group
+    // as a Markdown list on the clipboard; the pins of a folder opened.
+    void copySpaceLinks(const std::string& space);
+    void copyFolderLinks(const std::string& folder);
+    void copyGroupLinks(int64_t group);
+    void openPinFolder(const std::string& folder);
     bool clearSpace(const std::string& space);
     std::vector<uint64_t> clearableTabs(const std::string& space) const;
     // The pins of the space and the favorites back at their pages (#1357).
@@ -1309,6 +1322,7 @@ public:
     // The container the space's new tabs open in, 0 for none.
     uint32_t spaceContainer() const;
     // Shows a space: its tab selected last, or a new one in its container.
+    // (Asks for the password first when it is locked.)
     void selectSpace(const std::string& id);
     void switchSpace(int direction);
     // A scroll over the tab sidebar, in pixels (fingers) or wheel notches:
@@ -1365,6 +1379,8 @@ public:
         enum class Do {
             Favorite, Unfavorite, Into, Out, NewFolder, FolderAround, FolderInside, Up, Down, Space, Name, Icon, Color, Ungroup, Delete,
             Toggle,  // a folder open or closed in this window
+            OpenAll, // its pins
+            Links,   // on the clipboard
             Place,   // dropped: in space (kFavorites, empty: here), into, before
             PlaceTab // dropped below the pins, before the tab beforeTab (0: last)
         } what = Do::Toggle;
@@ -1482,6 +1498,8 @@ private:
     bool fStripChanged = false;
     summit::SpaceSwipe fSwipe;
     bool inSpace(const Tab&, const std::string& space) const;
+    summit::PageRecord linkOf(const Tab&) const;
+    std::vector<summit::BookmarkNode> groupLinks(int64_t group) const;
     void followTabToSpace(const Tab&);
     void stripChanged();
     // What to select when the tab that was at index is gone.
@@ -1834,6 +1852,22 @@ public:
     bool privateUnlockNeedsFinger() const;
     void verifyPrivateUnlock(std::function<void(const std::string& status)>);
     void noteInput();
+    // Locked spaces (#1377, SpaceLocks.cpp). Whether the tab, or what is in
+    // that space, may be listed, named or shown now.
+    bool mayShow(const Tab&) const;
+    bool mayShowSpace(const std::string& space) const;
+    bool hasLock(const std::string& space) const;
+    // Does it at once, or after the password; not when that isn't given.
+    void withSpaceOpen(Window&, const std::string& space, std::function<void(Window&)> then);
+    // Locks it now, or asks to give it a lock.
+    void lockSpace(Window&, const std::string& space);
+    void removeSpaceLock(Window&, const std::string& space);
+    void lockAllSpaces();
+    // The times were changed in Preferences.
+    void scheduleSpaceLock();
+    // Reopen Closed Tab: the newest that may show.
+    std::optional<ClosedSession> lastClosed();
+    bool canReopenClosed() const;
     std::function<void(bool shown)> privateLockShown;
 
     // Private windows with Tor (#556, docs/tor-windows.md, as air/OS's
@@ -2667,6 +2701,8 @@ public:
     void savePageIn(Window&);
     void importBookmarksIn(Window&);
     void exportBookmarksIn(Window&);
+    // Export Spaces… (#1363): a file of bookmarks with a folder for each.
+    void exportSpacesIn(Window&);
     // The profile's bookmarks were changed (by an interface, or by an
     // extension): windows update, extensions hear of the browser's changes.
     void bookmarksEdited(bool byExtension = false);
@@ -2702,6 +2738,10 @@ public:
     Translation& translation() { return *fTranslation; }
     // Since Last Visit (docs/since-last-visit.md).
     SinceLastVisit& sinceLastVisit() { return *fSinceLastVisit; }
+    PageWatches& pageWatches() { return *fPageWatches; }
+    // A page of no tab, for a watched one (#1376): in the container's session,
+    // with the site's settings. The caller's to close.
+    WebKitWebView* makeHiddenView(uint32_t container, const std::string& url);
     // Website colours, Page Tweaks, media and call cards (Look.h).
     Look& look() { return *fLook; }
     // Block Element… (#320, ElementPicker.h).
@@ -2864,6 +2904,7 @@ private:
     friend class Pages;
     friend class Feeds;
     friend class SinceLastVisit;
+    friend class PageWatches;
     friend class LiveFolders;
     friend class SiteForgetting;
     friend class Translation;
@@ -2961,6 +3002,13 @@ private:
     // visited normally since Summit started, and the visits there are.
     void loadOffTheRecordSites();
     void watchPrivateLock();
+    void confirmForSpaces(Window&, std::function<void(const std::string& problem)>);
+    void spacesShut();
+    void locksChanged();
+    void spacesUsed();
+    bool fAskingForSpace = false;
+    std::vector<uint64_t> fHushed; // tabs of locked spaces that were made silent
+    unsigned fSpaceLockTimer = 0;
     void startAutomation();
     bool fAutomation = false;
     void privateLockPulse();
@@ -3326,6 +3374,7 @@ private:
     std::unique_ptr<SiteForgetting> fSiteForgetting;
     std::unique_ptr<Translation> fTranslation;
     std::unique_ptr<SinceLastVisit> fSinceLastVisit;
+    std::unique_ptr<PageWatches> fPageWatches;
     std::unique_ptr<Look> fLook;
     std::unique_ptr<ElementPicker> fElementPicker;
     std::unique_ptr<PictureInPicture> fPictureInPicture;

@@ -4,6 +4,7 @@
 #include "Browser.h"
 
 #include "Look.h"
+#include "PageWatches.h"
 #include "Pages.h"
 #include "WorldScripts.h"
 #include "core/Commands.h"
@@ -51,7 +52,7 @@ const std::vector<std::string_view>& WindowCommands()
 {
     static const std::vector<std::string_view> ids { "space-1", "space-2", "space-3", "space-4", "space-5", "space-6", "space-7", "space-8", "space-9",
         "clear-space", "pin-tab", "favorite-tab", "back-to-pin", "return-pins", "close-other-tabs", "close-duplicate-tabs", "sort-tabs-site",
-        "sort-tabs-title", "unload-tab", "pane-left", "pane-right", "pane-up", "pane-down", "mute-all-tabs", "pause-all-media", "sidebar-side", "show-archive" };
+        "sort-tabs-title", "unload-tab", "pane-left", "pane-right", "pane-up", "pane-down", "mute-all-tabs", "pause-all-media", "sidebar-side", "show-archive", "copy-space-links", "export-spaces", "lock-space", "lock-spaces", "watch-page" };
     return ids;
 }
 
@@ -68,6 +69,14 @@ bool Window::commandUseful(std::string_view id) const
         return spacesOn();
     if (id == "move-to-space")
         return spacesOn() && spaces.size() > 1 && fSelected;
+    if (id == "copy-space-links" || id == "export-spaces")
+        return spacesOn();
+    if (id == "watch-page")
+        return fSelected && (fBrowser->fPageWatches->canWatch(*fSelected) || fBrowser->fPageWatches->watched(*fSelected));
+    if (id == "lock-space")
+        return spacesOn() && (spaces.size() > 1);
+    if (id == "lock-spaces")
+        return spacesOn() && std::any_of(spaces.begin(), spaces.end(), [&](const auto& entry) { return fBrowser->hasLock(entry.id) && fBrowser->mayShowSpace(entry.id); });
     if (id == "clear-space")
         return spacesOn() && !clearableTabs(activeSpace().id).empty();
     if (id == "pin-tab")
@@ -99,6 +108,8 @@ std::string Window::commandLabel(std::string_view id) const
         if (place && place->space == summit::kFavorites)
             return "Remove Tab from Favorites";
     }
+    if (id == "lock-space" && !fBrowser->hasLock(activeSpace().id))
+        return "Lock This Space…";
     if (id == "mute-all-tabs" && fBrowser->allMuted())
         return "Unmute All Tabs";
     if (id == "sidebar-side")
@@ -126,6 +137,28 @@ void Window::runWindowCommand(std::string_view id)
     }
     if (id == "show-archive") {
         fBrowser->fPages->show(*this, summit::kArchivePage);
+        return;
+    }
+    if (id == "copy-space-links") {
+        copySpaceLinks(activeSpace().id);
+        return;
+    }
+    if (id == "lock-space") {
+        if (spacesOn())
+            fBrowser->lockSpace(*this, std::string(activeSpace().id));
+        return;
+    }
+    if (id == "watch-page") {
+        if (fSelected && fDelegate && commandUseful(id))
+            fDelegate->askPageWatch(*fSelected);
+        return;
+    }
+    if (id == "lock-spaces") {
+        fBrowser->lockAllSpaces();
+        return;
+    }
+    if (id == "export-spaces") {
+        fBrowser->exportSpacesIn(*this);
         return;
     }
     if (id == "clear-space") {

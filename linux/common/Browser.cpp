@@ -11,6 +11,7 @@
 #include "PageDrops.h"
 #include "StartGuard.h"
 #include "PagePinch.h"
+#include "PageWatches.h"
 #include "PlayerPicture.h"
 #include "DesktopProxy.h"
 #include "core/ContainerHistory.h"
@@ -490,6 +491,12 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
     // Not a link preview's page (#645): it is in no tab until kept.
     if (&tab.window() != this || &tab == fPreview.get())
         return;
+    // One of a locked space (#1377) isn't shown, whoever asks for it.
+    if (!fBrowser->mayShow(tab)) {
+        if (!fSelected && !fRestoring)
+            leaveLocked();
+        return;
+    }
     bool changed = false;
     for (auto& candidate : fTabs) {
         bool selected = candidate.get() != &tab && highlighted.contains(candidate.get());
@@ -1980,7 +1987,7 @@ std::vector<OpenTab> Window::suggestibleTabs() const
     size_t position = 0;
     for (const auto& tab : fTabs) {
         ++position;
-        if (!fSelected || tab.get() == fSelected || tab->offTheRecord() != fSelected->offTheRecord()) continue;
+        if (!fSelected || tab.get() == fSelected || tab->offTheRecord() != fSelected->offTheRecord() || !fBrowser->mayShow(*tab)) continue;
         std::string label = "Tab " + std::to_string(position);
         if (auto* container = fBrowser->findContainer(tab->container())) label += " · " + container->name;
         if (auto* parent = group(tab->group()); parent && !parent->title.empty()) label += " · " + parent->title;
@@ -2101,7 +2108,7 @@ std::vector<uint64_t> Window::recentIDs() const
 {
     std::vector<Tab*> ordered;
     for (const auto& tab : fTabs)
-        if (fSelected && tab->offTheRecord() == fSelected->offTheRecord()) ordered.push_back(tab.get());
+        if (fSelected && tab->offTheRecord() == fSelected->offTheRecord() && fBrowser->mayShow(*tab)) ordered.push_back(tab.get());
     std::stable_sort(ordered.begin(), ordered.end(), [](auto* a, auto* b) { return a->fSelectionOrder > b->fSelectionOrder; });
     std::vector<uint64_t> ids;
     for (auto* tab : ordered) ids.push_back(tab->id());
@@ -2519,6 +2526,7 @@ std::string Browser::open(WPEDisplay* display)
     vpnSettingsChanged();
     fAutoFill = std::make_unique<AutoFill>(*this);
     fSinceLastVisit = std::make_unique<SinceLastVisit>(*this);
+    fPageWatches = std::make_unique<PageWatches>(*this);
     fLook = std::make_unique<Look>(*this);
     if (fProfileWritable && !fAutomation && load.error.empty()) {
         std::error_code error;
@@ -2808,6 +2816,11 @@ Browser::~Browser()
 void Browser::watchSessionDownloads(WebKitNetworkSession* session)
 {
     g_signal_connect(session, "download-started", G_CALLBACK((+[](WebKitNetworkSession* session, WebKitDownload* download, Browser* browser) {
+        // A page that is only looked at downloads nothing (#1376).
+        if (browser->fPageWatches && browser->fPageWatches->isHidden(webkit_download_get_web_view(download))) {
+            CancelDownload(download);
+            return;
+        }
         if (auto* file = Browser::fileOf(download); !(file && file->again) && browser->holdDownload(download)) {
             CancelDownload(download);
             return;
@@ -4104,6 +4117,8 @@ void Browser::quit()
 {
     // A temporary container's closed tabs are not reopened in a later run,
     // outside it (#634).
+    if (fPageWatches)
+        fPageWatches->interrupted();
     if (!fQuitting)
         dropClosedTabs([this](uint32_t container, int64_t) { return isTemporaryContainer(container); });
     for (guint* source : { &fTemporaryCheck, &fClosedTemporaryExpiry })
@@ -4876,6 +4891,16 @@ WebKitWebView* Browser::makeView(bool isPrivate, bool tor, uint32_t container, W
     // session (a private or Tor window's too) lived until quitting (#515).
     if (g_object_is_floating(view))
         g_object_ref_sink(view);
+    return view;
+}
+
+WebKitWebView* Browser::makeHiddenView(uint32_t container, const std::string& url)
+{
+    if (fExtensions)
+        fExtensions->preparePage(std::string());
+    auto* view = makeView(false, false, container, nullptr, false);
+    if (siteScriptsOff(url))
+        webkit_web_view_set_settings(view, settings(true, false));
     return view;
 }
 
@@ -6026,7 +6051,7 @@ bool Browser::transferTab(Tab& tab, Window& target, size_t index)
         }
         return false;
     }
-    if (source.fPrivate != target.fPrivate || source.fTor != target.fTor || target.fClosing || source.fClosing)
+    if ((!mayShow(tab) && !target.fGroupsBusy) || source.fPrivate != target.fPrivate || source.fTor != target.fTor || target.fClosing || source.fClosing)
         return false;
     auto position = source.indexOf(tab);
     if (!position)
@@ -6125,7 +6150,14 @@ void Browser::recordClosed(std::vector<summit::PageRecord> tabs, bool window, si
 
 std::optional<ClosedSession> Browser::takeClosed(uint64_t id)
 {
-    auto taken = fProfile.TakeClosedSession(id ? std::to_string(id) : std::string());
+    // (A tab of a closed window has a number of its own.)
+    if (!id)
+        return lastClosed();
+    for (const auto& session : fProfile.closedSessions)
+        if (!summit::spacelock::MayShow(fProfile, session)
+            && (session.id == id || std::any_of(session.tabs.begin(), session.tabs.end(), [&](const auto& tab) { return tab.closedWindowTabID == id; })))
+            return std::nullopt;
+    auto taken = fProfile.TakeClosedSession(std::to_string(id));
     if (!taken) return std::nullopt;
     saveSoon();
     if (fExtensions)

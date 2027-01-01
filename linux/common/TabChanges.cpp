@@ -487,7 +487,7 @@ bool Browser::switchToOpenTab(const std::string& url, uint32_t container, Tab* s
         if (window->isPrivate() || !window->webApp().empty())
             continue;
         for (const auto& tab : window->tabs())
-            if (tab.get() != source && !tab->unrecorded())
+            if (tab.get() != source && !tab->unrecorded() && mayShow(*tab))
                 tabs.push_back(entry(*tab, window.get() == here));
     }
     const int64_t id = summit::FindOpenTab(tabs, url, container, mode);

@@ -415,6 +415,7 @@ GMenu* BrowserWindow::groupMenu(int64_t id)
         g_object_unref(into);
     Append(menu, "New Tab in Group", "win.group-new-tab", target);
     Append(menu, "Tile Group", "win.group-tile", target);
+    Append(menu, "Copy Links", "win.group-links", target);
     Append(menu, "Unload Tabs", "win.group-unload", target);
     Append(menu, "Ungroup", "win.group-ungroup", target);
     Append(menu, "Close Group", "win.group-close", target);

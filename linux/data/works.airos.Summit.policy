@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Summit</vendor>
+  <!-- Asked before a locked space shows (#1377). The user's own password, each
+       time; it allows nothing but that. -->
+  <action id="works.airos.Summit.unlock-space">
+    <description>Unlock a space in Summit</description>
+    <message>Summit asks for your password to show a locked space</message>
+    <icon_name>works.airos.Summit</icon_name>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

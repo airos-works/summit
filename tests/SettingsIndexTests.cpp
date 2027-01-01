@@ -109,7 +109,7 @@ int main(int argc, char** argv)
     // The sync categories' names are in CloudSync.h (sync::kCategories).
     auto panel = Sources(root / "src/core", {"SyncPanel"});
     for (const auto& category : sync::kCategories) panel += std::string("\"") + category.label + '"';
-    const std::vector<std::string> kLinux{"ExtensionKeys", "main", "Preferences", "Shortcuts", "SearchEngines", "FilterLists"};
+    const std::vector<std::string> kLinux{"ExtensionKeys", "main", "Preferences", "Shortcuts", "SearchEngines", "FilterLists", "PageWatches"};
     std::string airos = Sources(root / "src/ui", {"Preferences", "Profiles", "SafeBrowsing"});
     const std::string written = airos;
     // Its rows for Summit's own connections are made from their table.
@@ -211,7 +211,7 @@ int main(int argc, char** argv)
                 std::regex(R"re((?:addRow|Toggle)\(QStringLiteral\("([^"]+)")re"), std::regex(R"re(flagBox\(\w+, "([^"]+)")re")}, {
                 "Save", "Clear Website Data", "Delete…", "Remove", "Name:", "Color:", "Icon:", "History:", "Own history",
                 "Also links from one site to another", "Test a link:", "Links to:", "Address:", "Open in:", "Container:",
-                "Space:", "Profile:", "Install…", "Help", "Edit My Filters…", "Copy Client Configuration", "Stop Tracking",
+                "Space:", "Profile:", "Install…", "Help", "Edit My Filters…", "Copy Client Configuration", "Stop Tracking", "Stop", "Look:", "Tell me of:",
                 "Open", "Remove Card", "Remove All", "Check with Proton", "Status:", "tor:", "Name on card:", "Card number:",
                 "Expiry month:", "Expiry year:", "In use:", "Clear:", "Add Search Engine…", "Edit…", "Keyword:", "Set", "No Keys",
                 "Reset", "Unmute", "Make Summit the Default Browser", "Add", "Remove…", "Close", "Choose…", "Use Downloads",

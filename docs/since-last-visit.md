@@ -180,6 +180,12 @@ disappears, or a price below an amount. Which platforms have it is in the issue.
 - **Locked spaces** (#1377). A notification for a page of a locked space names
   neither the page nor its address, and the list leaves it out.
 
+On Linux (`linux/common/PageWatches.cpp`) the page loads in a view that no window
+has, 1280 points wide, in the container's session; what it asks for is refused.
+It is read three seconds after it finished loading, or not at all after a minute.
+The first look after a start comes after half a minute. Preferences › Browsing
+lists the watched pages.
+
 `src/core/PageWatch.{h,cpp}` has all rules; a front end loads the page, runs
 `WatchScript()` and shows the notice. The words and the price are looked for in
 the page, so that its text never reaches the browser's process.
