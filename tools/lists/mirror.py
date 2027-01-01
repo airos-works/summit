@@ -203,6 +203,21 @@ def previous_release(previous):
     return assets
 
 
+def upload_manifest_file(path):
+    # A GitHub error can interrupt --clobber between deletion and upload.
+    # Retry the same verified bytes, including during rollback.
+    for attempt in range(3):
+        try:
+            run('gh', 'release', 'upload', 'lists', '--clobber', path)
+            return
+        except subprocess.CalledProcessError:
+            if attempt == 2:
+                raise
+            delay = 2 ** attempt
+            print(f'Retrying {path.name} upload in {delay}s', flush=True)
+            time.sleep(delay)
+
+
 def publish(check, output, assets, keep):
     manifest = output / 'lists.json'
     signature = output / 'lists.json.minisig'
@@ -232,7 +247,7 @@ def publish(check, output, assets, keep):
     run('gh', 'release', 'edit', 'lists', '--notes-file', output / 'notes.md')
     try:
         for path in (signature, manifest):
-            run('gh', 'release', 'upload', 'lists', '--clobber', path)
+            upload_manifest_file(path)
     except subprocess.CalledProcessError:
         # --clobber may have removed a live file before the upload failed.
         # The previous generation's assets are still available.
@@ -240,7 +255,7 @@ def publish(check, output, assets, keep):
         if (previous / manifest.name).is_file():
             run(check, '--verify-previous', previous / manifest.name, previous / signature.name)
             for path in (signature, manifest):
-                run('gh', 'release', 'upload', 'lists', '--clobber', previous / path.name)
+                upload_manifest_file(previous / path.name)
         raise
     # Keep the preceding generation for clients midway through an update.
     for name in sorted(assets.keys() - files - keep):

@@ -22,6 +22,7 @@ class MirrorTests(unittest.TestCase):
                              licence='CC BY-SA 3.0', homepage='https://example.org/')]
         self.body = b'valid filter list'
         self.commands = []
+        self.upload_failures = {}
         self.release = dict(apiUrl='https://api.github.com/fixture', isDraft=False, isPrerelease=True)
         self.assets = b''
         for mock in (patch.object(mirror, 'run', self.run_command), patch.object(mirror.time, 'time', return_value=200)):
@@ -47,6 +48,9 @@ class MirrorTests(unittest.TestCase):
                 raise subprocess.CalledProcessError(1, command)
         elif command[:2] == ('minisign', '-S'):
             command[command.index('-x') + 1].write_text('test')
+        elif command[:3] == ('gh', 'release', 'upload') and self.upload_failures.get(command[-1]):
+            self.upload_failures[command[-1]] -= 1
+            raise subprocess.CalledProcessError(1, command)
         elif command[:3] == ('gh', 'release', 'view'):
             output = json.dumps(self.release).encode()
         elif command[:2] == ('gh', 'api'):
@@ -187,21 +191,32 @@ class MirrorTests(unittest.TestCase):
             mirror.publish('checker', self.root, {}, self.keep)
         self.assertFalse(any(cmd[0] == 'gh' for cmd in self.commands))
 
-    def test_restore_previous_manifest_on_interrupted_upload(self):
+    @patch.object(mirror.time, 'sleep')
+    def test_retry_only_interrupted_manifest_upload(self, sleep):
+        self.prepare()
+        manifest = self.root / 'lists.json'
+
+        self.upload_failures[manifest] = 1
+        mirror.publish('checker', self.root, {}, self.keep)
+        uploads = [cmd[-1] for cmd in self.commands if cmd[:3] == ('gh', 'release', 'upload')]
+        self.assertEqual(uploads[-3:], [self.root / 'lists.json.minisig', manifest, manifest])
+        sleep.assert_called_once()
+
+    @patch.object(mirror.time, 'sleep')
+    def test_restore_previous_manifest_on_interrupted_upload(self, sleep):
         self.prepare()
         old = self.previous / 'lists.json'
         signature = self.previous / 'lists.json.minisig'
         old.write_text('previous')
         signature.write_text('test')
-
-        def fail_once(*cmd, **options):
-            if cmd[:3] == ('gh', 'release', 'upload') and cmd[-1] == self.root / 'lists.json':
-                raise subprocess.CalledProcessError(1, cmd)
-            return self.run_command(*cmd, **options)
-
-        with patch.object(mirror, 'run', fail_once), self.assertRaises(subprocess.CalledProcessError):
+        # Exhaust retries on the new manifest, then interrupt rollback once.
+        manifest = self.root / 'lists.json'
+        self.upload_failures = {manifest: 3, signature: 1}
+        with self.assertRaises(subprocess.CalledProcessError) as error:
             mirror.publish('checker', self.root, {}, self.keep)
-        self.assertEqual([cmd[-1] for cmd in self.commands[-2:]], [signature, old])
+        self.assertEqual(error.exception.cmd[-1], manifest)
+        uploads = [cmd[-1] for cmd in self.commands if cmd[:3] == ('gh', 'release', 'upload')]
+        self.assertEqual(uploads[-6:], [manifest, manifest, manifest, signature, signature, old])
 
     def test_keep_live_and_previous_assets_only(self):
         entry = self.prepare()
