@@ -142,7 +142,7 @@ tools/apple/archive.sh --signed "$TEAM_ID" "$BUILD_NUMBER"
 ```
 
 Keep the printed archive with its debug symbols. The command checks the
-version, signature, team, application identifier, profile presence, app
+version, signature, team, application identifier, profile team and expiry, app
 resources, architecture, system WebKit dependency and matching dSYM.
 To repeat the local checks use
 `tools/apple/verify-signed.sh "$ARCHIVE" "$TEAM_ID"`. A successful local

@@ -16,9 +16,11 @@ if [[ $(plutil -extract ApplicationProperties.Team raw "$archive/Info.plist") !=
     exit 1
 fi
 codesign --verify --deep --strict "$app"
-codesign --display --entitlements - "$app" | python3 -c '
+codesign --display --entitlements - --xml "$app" | python3 -c '
 import plistlib
+import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 app = Path(sys.argv[1])
@@ -26,11 +28,19 @@ team = sys.argv[2]
 with (app / "Info.plist").open("rb") as file:
     info = plistlib.load(file)
 entitlements = plistlib.loads(sys.stdin.buffer.read())
+profile = plistlib.loads(subprocess.check_output(
+    ["security", "cms", "-D", "-i", str(app / "embedded.mobileprovision")]))
+identifier = entitlements.get("application-identifier", "")
 if (info.get("DTPlatformName") != "iphoneos"
         or info.get("CFBundleIdentifier") != "works.airos.summit"
         or entitlements.get("com.apple.developer.team-identifier") != team
-        or entitlements.get("application-identifier", "").partition(".")[2] != "works.airos.summit"):
+        or identifier.partition(".")[2] != "works.airos.summit"):
     raise SystemExit("Expected a Summit device signature from the selected team")
+if ("iOS" not in profile.get("Platform", [])
+        or team not in profile.get("TeamIdentifier", [])
+        or profile["Entitlements"].get("application-identifier") != identifier
+        or profile["ExpirationDate"].replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc)):
+    raise SystemExit("Expected a current iOS profile for the signed Summit app")
 print("Verified Summit", info["CFBundleShortVersionString"], "build", info["CFBundleVersion"])
 ' "$app" "$team"
 "$(dirname "$0")/package.sh" iphoneos "$archive" --verify-only
