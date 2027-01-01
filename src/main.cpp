@@ -4274,6 +4274,13 @@ private:
             uint32 made = 0;
             report(fWebKitContext->CreateContainer(message.GetString("name", ""), message.GetString("color", "blue"),
                 message.GetString("icon", "circle"), &made));
+            // The import (#1364) waits for it, to open tabs in it.
+            if (message.IsSourceWaiting()) {
+                summit::Containers::Shared().Sync(fWebKitContext);
+                BMessage reply(B_REPLY);
+                reply.AddUInt32("container", made);
+                const_cast<BMessage&>(message).SendReply(&reply);
+            }
         } else if (action == "update") {
             if (!report(fWebKitContext->UpdateContainer(container, message.GetString("name", nullptr), message.GetString("color", nullptr),
                 message.GetString("icon", nullptr)))) return;
