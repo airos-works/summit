@@ -1232,6 +1232,11 @@ void Window::stripMenu(POINT screen)
     }
     menu.add(L"&Vertical tabs", [this] { command(VerticalTabs); }, true, app.profile.verticalTabs);
     if (vertical()) menu.add(L"&Icons only", [this] { command(SidebarCollapse); }, true, app.profile.verticalTabsCollapsed);
+    if (vertical()) {
+        auto side = menu.sub(L"S&ide of the vertical tabs");
+        side.add(L"&Left", [this] { setSideOnRight(false); }, true, !sideOnRight());
+        side.add(L"&Right", [this] { setSideOnRight(true); }, true, sideOnRight());
+    }
     if (!privateMode) menu.add(L"New &live folder…", [this] { command(NewLiveFolder); });
     menu.show(hwnd, screen);
 }

@@ -255,6 +255,8 @@ the strip is `src/core/TabStrip`.
   via UI Automation in a restored window.
 * **Vertical tabs** keeps a separate title bar and puts the tabs in a sidebar. Drag its edge
   to change the width, or below the smallest width for icons only.
+  **Side of the vertical tabs** in Settings → Tabs and in the strip's menu puts it at the right (#1378), with all it
+  has; an extension's panel stays at the left.
 * **The address field in the sidebar** (#1036, `windows/AddressInside.cpp`; Settings → Tabs, **Show the address field in
   the sidebar**, off at first, `addressInSidebar` in the profile): with vertical tabs that show their titles, the sidebar
   begins with Back, Forward, Reload and the Summit menu, and the address field below them. The page has the window's

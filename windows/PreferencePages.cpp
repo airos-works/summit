@@ -455,8 +455,10 @@ PreferencePage tabs(Application& app)
     PreferencePage page { "tabs", L"Tabs", L"\uE7C4" };
     auto& rows = page.rows;
     rows.push_back(heading(L"Layout"));
-    rows.push_back(toggle(app, "vertical-tabs", L"Show vertical tabs on the left", profile.verticalTabs));
+    rows.push_back(toggle(app, "vertical-tabs", L"Show vertical tabs", profile.verticalTabs));
     rows.back().toggle = [&app](bool on) { ordinary(app)->setVertical(on); };
+    rows.push_back(choice("sidebar-side", L"Side of the vertical tabs", { L"Left", L"Right" }, profile.sidebarSide == "right", [&app](int index) { ordinary(app)->setSideOnRight(index); }));
+    rows.back().enabled = profile.verticalTabs;
     rows.push_back(toggle(app, "tab-icons-only", L"Show only icons in the vertical tabs", profile.verticalTabsCollapsed));
     rows.back().enabled = profile.verticalTabs;
     rows.back().words = L"collapse sidebar, narrow sidebar";

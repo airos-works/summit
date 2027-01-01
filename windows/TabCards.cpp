@@ -91,8 +91,9 @@ void placeCard(Window& window, HWND card, int64_t key, int width, int height)
     const int gap = window.px(4);
     POINT corner;
     if (window.vertical()) {
-        corner.x = strip.right + gap;
-        if (corner.x + width > work.right) corner.x = std::max(work.left, strip.left - gap - width);
+        const LONG before = strip.left - gap - width, after = strip.right + gap;
+        if (window.sideOnRight()) corner.x = before >= work.left ? before : std::min(after, work.right - width);
+        else corner.x = after + width <= work.right ? after : std::max(work.left, before);
         corner.y = std::clamp(from.top, work.top, std::max(work.top, work.bottom - height));
     } else {
         corner.x = std::clamp(from.left, work.left, std::max(work.left, work.right - width));

@@ -43,7 +43,8 @@ void Window::modesPointer()
     if (!here || point.y < 0) reveal.pointerLeft(now());
     else {
         const double scale = px(100) / 100.;
-        reveal.pointerMoved(point.x / scale, point.y / scale, client.right / scale, client.bottom / scale, now());
+        // The rules know a sidebar at the left.
+        reveal.pointerMoved((sideOnRight() ? client.right - 1 - point.x : point.x) / scale, point.y / scale, client.right / scale, client.bottom / scale, now());
     }
     timeModes();
 }
@@ -54,7 +55,7 @@ void Window::modesTick()
     modesPointer();
     const double scale = px(100) / 100.;
     const auto shown = reveal.shown();
-    if (reveal.tick(now(), shown.top ? pageRect.top / scale : 0, shown.side ? sideRect.right / scale : 0, barsHeld())) {
+    if (reveal.tick(now(), shown.top ? pageRect.top / scale : 0, shown.side ? (sideRect.right - sideRect.left) / scale : 0, barsHeld())) {
         layout();
         invalidate();
     }

@@ -694,7 +694,7 @@ void Window::command(unsigned id)
     if (compact)
         switch (id) {
         // For the tabs of the browser window.
-        case UndoClose: case TabList: case VerticalTabs: case SidebarCollapse: case TidyTabs:
+        case UndoClose: case TabList: case VerticalTabs: case SidebarCollapse: case SidebarSide: case TidyTabs:
         case SortBySite: case SortByTitle: case MergeWindows: case UndoTabs: case RedoTabs: case NewLiveFolder:
             if (auto& home = tabHome(); &home != this) {
                 SetForegroundWindow(home.hwnd);
@@ -808,6 +808,7 @@ void Window::command(unsigned id)
     case UnloadOtherTabs: unloadOthers(*tab()); break;
     case MediaMenu: toggleMedia(); break;
     case VerticalTabs: setVertical(!profile.verticalTabs); break;
+    case SidebarSide: setSideOnRight(profile.sidebarSide != "right"); break;
     case SidebarCollapse:
         profile.verticalTabsCollapsed = !profile.verticalTabsCollapsed;
         for (auto& window : app.windows) {

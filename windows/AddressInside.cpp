@@ -24,7 +24,7 @@ void Window::invalidateBars()
 {
     InvalidateRect(hwnd, &tabRow, FALSE);
     if (addressInside()) {
-        const RECT head { 0, 0, sideRect.right, stripRect.top };
+        const RECT head { sideRect.left, 0, sideRect.right, stripRect.top };
         InvalidateRect(hwnd, &head, FALSE);
     }
 }
@@ -39,20 +39,20 @@ int Window::layoutInside(const PlaceButton& button)
     if (hasMedia()) rest.push_back({ MediaMenu, L"\uE8D6", L"Media controls" });
     for (const auto& each : pageButtons()) rest.push_back(each);
 
-    const int step = px(34), size = px(32), top = px(6), end = sideRect.right - px(9);
-    button(Back, px(9), top, L"\uE72B", L"Back (Alt+Left)");
-    button(Forward, px(9) + step, top, L"\uE72A", L"Forward (Alt+Right)");
-    button(Reload, px(9) + 2 * step, top, L"\uE72C", tipFor(L"Reload or stop", "reload"));
+    const int step = px(34), size = px(32), top = px(6), begin = sideRect.left + px(9), end = sideRect.right - px(9);
+    button(Back, begin, top, L"\uE72B", L"Back (Alt+Left)");
+    button(Forward, begin + step, top, L"\uE72A", L"Forward (Alt+Right)");
+    button(Reload, begin + 2 * step, top, L"\uE72C", tipFor(L"Reload or stop", "reload"));
     size_t shown = 0;
-    for (int x = px(9) + 3 * step; shown < rest.size() && x + step + size <= end; x += step, ++shown)
+    for (int x = begin + 3 * step; shown < rest.size() && x + step + size <= end; x += step, ++shown)
         button(rest[shown].id, x, top, rest[shown].glyph, rest[shown].help);
     button(Menu, end - size, top, L"\uE712", L"Summit menu (Alt+F)");
 
-    addressRect = { px(8), top + px(36), end, top + px(72) };
+    addressRect = { begin - px(1), top + px(36), end, top + px(72) };
     addressEnd = addressRect.right - px(12);
     fieldMarks(button);
 
-    int x = px(9), y = addressRect.bottom + px(6);
+    int x = begin, y = addressRect.bottom + px(6);
     if (tor) {
         button(TorMenu, x, y, L"", L"Tor connection");
         auto& badge = buttons.back().rect;
@@ -65,9 +65,9 @@ int Window::layoutInside(const PlaceButton& button)
         x = badge.right + px(6);
     }
     for (; shown < rest.size(); ++shown, x += step) {
-        if (x + size > end) x = px(9), y += step;
+        if (x + size > end) x = begin, y += step;
         button(rest[shown].id, x, y, rest[shown].glyph, rest[shown].help);
     }
-    return x == px(9) ? y : y + size;
+    return x == begin ? y : y + size;
 }
 }

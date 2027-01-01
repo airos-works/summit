@@ -33,6 +33,18 @@ std::wstring Window::groupText(const TabStrip::Group& group) const
 
 bool Window::vertical() const { return app.profile.verticalTabs && !fullscreen && !compact; }
 
+bool Window::sideOnRight() const { return vertical() && app.profile.sidebarSide == "right"; }
+
+void Window::setSideOnRight(bool on)
+{
+    app.profile.sidebarSide = on ? "right" : "left";
+    for (auto& window : app.windows) {
+        window->layout();
+        window->invalidate();
+    }
+    app.schedule();
+}
+
 int Window::sideWidth() const
 {
     if (!vertical() || (reveal.hides() && !reveal.shown().side)) return 0;
@@ -425,7 +437,8 @@ void Window::paintStrip(const Painter& paint, const Colors& color)
 {
     if (!IsRectEmpty(&sideRect)) {
         paintSide(paint, sideRect);
-        paint.fill({ sideRect.right - 1, sideRect.top, sideRect.right, sideRect.bottom }, mix(color.strip, color.ink, 14));
+        const int line = sideOnRight() ? sideRect.left : sideRect.right - 1;
+        paint.fill({ line, sideRect.top, line + 1, sideRect.bottom }, mix(color.strip, color.ink, 14));
         if (!IsRectEmpty(&liveLine)) paint.fill(liveLine, mix(color.strip, color.ink, 14));
     }
     const int saved = SaveDC(paint.dc);
@@ -639,10 +652,13 @@ void Window::releaseTabs()
 // for them.
 bool Window::stripMouse(UINT msg, POINT point)
 {
-    const bool onEdge = vertical() && point.x >= sideRect.right - px(5) && point.x < sideRect.right + px(2) && PtInRect(&sideRect, { sideRect.left, point.y });
+    const int inward = sideOnRight() ? sideRect.left - 1 - point.x : point.x - sideRect.right; // from the edge to the page
+    const bool onEdge = vertical() && inward >= -px(5) && inward < px(2) && PtInRect(&sideRect, { sideRect.left, point.y });
     if (msg == WM_MOUSEMOVE) {
         if (drag.resizing) {
-            const int width = MulDiv(point.x, 96, dpi);
+            RECT client {};
+            GetClientRect(hwnd, &client);
+            const int width = MulDiv(sideOnRight() ? client.right - point.x : point.x, 96, dpi);
             auto& profile = app.profile;
             const bool collapse = width < kSideCollapseBelow;
             const int wanted = std::clamp(width, kSideMinimum, kSideMaximum);

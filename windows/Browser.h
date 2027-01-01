@@ -151,7 +151,7 @@ enum Command : unsigned {
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ShowBookmarks = 321, EditBookmark = 322, BookmarkTabs = 323, NewBookmarkFolder = 324, // Bookmarks.cpp
     BookmarksBar = 325, BarMore = 326, BarEntry = 400, BarEntryEnd = 800, // BookmarkBar.cpp
-    GoToSpace = 810, MoveToSpace = 819, ClearSpace, FavoriteTab, NewPinFolderHere, BackToPin, ReturnPins, UnloadTab, PaneLeft, PaneRight, PaneUp, PaneDown, MuteAllTabs, PauseAllMedia, // TabCommands.cpp
+    GoToSpace = 810, MoveToSpace = 819, ClearSpace, FavoriteTab, NewPinFolderHere, BackToPin, ReturnPins, UnloadTab, PaneLeft, PaneRight, PaneUp, PaneDown, MuteAllTabs, PauseAllMedia, SidebarSide, // TabCommands.cpp
     SpaceItem = 1520, // and the numbers after it: the menu Spaces (SpaceMenus.cpp)
     SpaceButton = 1660, MoreSpaces = 1692, AddSpaceButton = 1693, // the marks at the sidebar's foot (SpaceFoot.cpp)
     MediaCard = 1650, MediaCardPrevious, MediaCardPlay, MediaCardNext, MediaCardMute, MediaCardPicture, MediaCardClose, // SideMedia.cpp
@@ -1275,6 +1275,8 @@ struct Window {
     bool captionPressed = false;
     std::wstring groupText(const TabStrip::Group&) const;
     int sideWidth() const;
+    bool sideOnRight() const; // the vertical tabs (#1378)
+    void setSideOnRight(bool);
     void layoutStrip();
     void holdTabs(const StripItem&);
     void releaseTabs();
