@@ -532,6 +532,25 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
     AddSwitch(ADW_PREFERENCES_GROUP(data), "Also lock them when the screen saver starts",
         "Locked windows are hidden and their media paused until unlocked; the menu’s Lock Private Windows locks them at once.",
         &Profile::lockPrivateWindowsOnScreenSaver);
+    // Shift+Delete's neighbour in the address field's list (#1365).
+    auto* never = adw_entry_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(never), "Sites never suggested (between commas)");
+    gtk_editable_set_text(GTK_EDITABLE(never), summit::desktop::SiteListText({ profile.neverSuggest.begin(), profile.neverSuggest.end() }).c_str());
+    adw_entry_row_set_show_apply_button(ADW_ENTRY_ROW(never), TRUE);
+    gtk_widget_set_tooltip_text(never, "The address field doesn't offer or complete their pages. Their history and bookmarks stay. A site covers its subdomains.");
+    g_signal_connect(never, "apply", G_CALLBACK(+[](AdwEntryRow* row, gpointer) {
+        std::string wrong;
+        const auto list = summit::desktop::ParseSiteList(gtk_editable_get_text(GTK_EDITABLE(row)), &wrong);
+        if (Refuse(row, summit::desktop::SiteListProblem(wrong)))
+            return;
+        gtk_editable_set_text(GTK_EDITABLE(row), summit::desktop::SiteListText(list).c_str());
+        auto& sites = Browser::shared().profile().neverSuggest;
+        sites.clear();
+        for (const auto& site : list)
+            Browser::shared().profile().NeverSuggest(site);
+        Browser::shared().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(data), never);
     adw_preferences_page_add(privacy, ADW_PREFERENCES_GROUP(data));
 }
 

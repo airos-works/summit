@@ -395,7 +395,7 @@ void BrowserWindow::fillSpaceMenu(QMenu* menu, const std::string& id)
 {
     const auto& spaces = browser().spaces();
     const auto& entry = summit::ResolveSpace(spaces, id);
-    connect(menu->addAction(QStringLiteral("Rename…")), &QAction::triggered, this, [this, id] { editSpace(id, false); });
+    connect(menu->addAction(QStringLiteral("Edit…")), &QAction::triggered, this, [this, id] { editSpace(id, false); });
     auto* colors = menu->addMenu(QStringLiteral("Color"));
     auto* colorGroup = new QActionGroup(colors);
     auto color = [&](const QString& label, const std::string& name) {
@@ -500,7 +500,7 @@ void BrowserWindow::editSpace(const std::string& id, bool fresh, uint64_t moving
 {
     const summit::Space space = fresh ? summit::Space {} : summit::ResolveSpace(browser().spaces(), id).space;
     QDialog dialog(this);
-    dialog.setWindowTitle(fresh ? QStringLiteral("New Space") : QStringLiteral("Rename Space"));
+    dialog.setWindowTitle(fresh ? QStringLiteral("New Space") : QStringLiteral("Edit Space"));
     auto* form = new QFormLayout(&dialog);
     auto* name = new QLineEdit(qt(space.name), &dialog);
     name->setMinimumWidth(name->fontMetrics().averageCharWidth() * 32);
@@ -512,6 +512,17 @@ void BrowserWindow::editSpace(const std::string& id, bool fresh, uint64_t moving
     icon->setMaxLength(summit::kMaxSpaceIcon);
     form->addRow(QStringLiteral("&Name:"), name);
     form->addRow(QStringLiteral("&Icon:"), icon);
+    QComboBox* hours = nullptr;
+    if (!fresh) {
+        hours = new QComboBox(&dialog);
+        hours->addItem(QStringLiteral("As in Preferences"), -1);
+        static constexpr const char* times[] = { "Never", "8 hours", "12 hours", "1 day", "7 days", "30 days" };
+        static_assert(std::size(times) == std::size(summit::kCloseUnusedChoices));
+        for (size_t i = 0; i < std::size(times); ++i)
+            hours->addItem(QLatin1String(times[i]), summit::kCloseUnusedChoices[i]);
+        hours->setCurrentIndex(std::max(0, hours->findData(space.hours)));
+        form->addRow(QStringLiteral("Close &tabs not used for:"), hours);
+    }
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
     auto* done = buttons->addButton(fresh ? QStringLiteral("C&reate") : QStringLiteral("&Done"), QDialogButtonBox::AcceptRole);
     done->setDefault(true);
@@ -523,9 +534,10 @@ void BrowserWindow::editSpace(const std::string& id, bool fresh, uint64_t moving
     connect(name, &QLineEdit::textChanged, &dialog, check);
     if (dialog.exec() != QDialog::Accepted || !m_model)
         return;
-    if (!fresh)
+    if (!fresh) {
         browser().renameSpace(id, name->text().toStdString(), icon->text().toStdString());
-    else if (Tab* tab = moving ? m_model->find(moving) : nullptr; !moving || tab)
+        browser().setSpaceHours(id, hours->currentData().toInt());
+    } else if (Tab* tab = moving ? m_model->find(moving) : nullptr; !moving || tab)
         if (!m_model->newSpace(name->text().toStdString(), icon->text().toStdString(), tab))
             showNotice(QStringLiteral("There can be at most %1 spaces.").arg(summit::kMaxSpaces));
 }

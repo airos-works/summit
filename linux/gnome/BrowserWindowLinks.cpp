@@ -117,7 +117,7 @@ void BrowserWindow::updateSmallWindow()
         // Room for the address: what the menus have too.
         gtk_widget_set_visible(fBookmark, FALSE);
         gtk_widget_set_visible(fForward, FALSE);
-        gtk_editable_set_width_chars(GTK_EDITABLE(fAddress), 16);
+        gtk_editable_set_width_chars(GTK_EDITABLE(fAddress), listed ? 10 : 16);
         gtk_widget_add_css_class(fWindow, "summit-small-window");
     }
     g_simple_action_set_enabled(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(fWindow), "main-window")), small);

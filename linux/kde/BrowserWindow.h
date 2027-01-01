@@ -613,6 +613,9 @@ private:
     QDeadlineTimer m_revealing; // the rows may still get their places
     void updateTab(summit::desktop::Tab&);
     std::string updateSuggestions(const QString& text, bool complete);
+    void fillReaderMenu(QMenu*); // how its articles look (#1366)
+    void removeSuggestionRow(const QListWidgetItem&);
+    void showSuggestionMenu(const QListWidgetItem&, const QPoint& place);
     void acceptSuggestion();
     void hideSuggestions();
     void placeSuggestions();

@@ -218,6 +218,9 @@ GtkWidget* BrowserWindow::buildMainMenu()
         Add(part, "Compact Mode", "win.compact-mode");
         Add(part, "Focus Mode", "win.focus-mode");
         Add(part, "Dark Pages", "win.dark-pages");
+        auto* reader = readerMenu();
+        g_menu_append_submenu(part, "Reader Appearance", G_MENU_MODEL(reader));
+        g_object_unref(reader);
         part = Section(view);
         // Spaces ▸ (#685), filled as the menu opens.
         fSpacesMenu = Section(part);

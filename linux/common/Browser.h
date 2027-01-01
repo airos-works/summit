@@ -953,6 +953,10 @@ public:
     // The address field's pages, tabs and sites for typed text (#722), or
     // while one site is searched that site's pages (AddressField.cpp).
     summit::AddressMatches addressMatches(const std::string& typed, bool complete) const;
+    // A row of the address field's list (#1365): its page out of the history,
+    // or its site never in the list again. What to say, "": nothing changed.
+    std::string removeSuggestion(const std::string& url);
+    std::string neverSuggest(const std::string& url);
     // What the search engine suggests for it (#825, core/SearchSuggest.h):
     // adds what is known to the matches and asks for the rest, which comes
     // with WindowDelegate::searchSuggestionsArrived(). Nothing unless it is
@@ -1915,6 +1919,9 @@ public:
     // one's tabs go to the first.
     const std::vector<summit::SpaceEntry>& spaces() const;
     bool renameSpace(const std::string& id, const std::string& name, const std::string& icon);
+    // "Close tabs not used for" in it (#1361): one of kCloseUnusedChoices, or
+    // -1 as in Settings.
+    bool setSpaceHours(const std::string& id, int hours);
     bool setSpaceColor(const std::string& id, const std::string& color);
     bool setSpaceTheme(const std::string& id, const summit::SpaceTheme&); // without colours: none
     bool setSpaceContainer(const std::string& id, uint32_t container);
@@ -2372,9 +2379,11 @@ public:
     // Preferences › Tabs changed (profile.tabPreferences): the lists of tabs
     // and the clean-up timers follow.
     void tabPreferencesChanged();
-    // Recently Cleaned (#633, profile.recentlyCleaned, newest last): opens
-    // one (its index) or all of them again in window and takes them out.
-    void reopenCleaned(Window&, std::optional<size_t> index);
+    // Recently Cleaned (#633, profile.recentlyCleaned): the latest for a menu
+    // (ArchiveID and name), and one opened again in its space, which takes it
+    // out. The page with all of them is summit:archive (#1355).
+    std::vector<std::pair<std::string, std::string>> cleanedMenu() const;
+    void reopenCleaned(Window&, const std::string& id);
     // Moves the tab, with its page, into another window of the same kind (at
     // index, clamped); false when it cannot go there.
     bool transferTab(Tab&, Window& target, size_t index);
@@ -2563,6 +2572,9 @@ public:
     // Ctrl+Shift+B). Changing it tells every window (bookmarksChanged).
     void setVerticalTabs(bool);
     void setVerticalTabsCollapsed(bool);
+    std::string readerChoice(std::string_view part) const;
+    void setReaderChoice(std::string_view part, const std::string& id);
+    void applyReaderLook();
     // The side of the vertical tabs' sidebar, as seen, in right-to-left
     // languages too (#1378).
     bool sidebarOnRight() const { return fProfile.sidebarSide == "right"; }
@@ -3393,6 +3405,14 @@ std::string SiteListText(const std::vector<std::string>& sites);
 // settings (#631): "general", "privacy", "sites", "network", "sync",
 // "containers" or "shortcuts" (#642).
 std::string_view preferencesPage(std::string_view section);
+// What can be chosen for Reader's articles (#1366), as menus and Preferences
+// list it: Browser::readerChoice and setReaderChoice take a part's id.
+struct ReaderPart {
+    const char* id;
+    const char* label;
+    std::vector<std::pair<std::string, std::string>> choices; // id, label
+};
+const std::vector<ReaderPart>& ReaderParts();
 // The commands that Window::runWindowCommand does, in both shells.
 const std::vector<std::string_view>& WindowCommands();
 

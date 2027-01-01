@@ -89,8 +89,8 @@ working like Firefox's address bar:
   out a site's pages, with its subdomains and bookmarks, and doesn't complete
   its address. Its open tabs still show. Forgetting the site takes it off this
   list, except in a version of Summit that doesn't have it. Clearing the history
-  doesn't. On air/OS both are in a row's menu, and Settings › Privacy has the
-  list of sites.
+  doesn't. On air/OS and Linux both are in a row's menu (on Linux right click or
+  the Menu key), and Settings › Privacy has the list of sites.
 - **The list under the field** shows what Enter will do (visit the completed
   site or the address typed, or search with the chosen engine), then matching
   pages from history and bookmarks — every typed word must appear in the page's

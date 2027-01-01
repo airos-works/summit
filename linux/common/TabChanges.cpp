@@ -3,6 +3,7 @@
 // GNOME and KDE share. The rules are core/TabOrganizer.h's and
 // core/ChangeStack.h's (docs/tabs-and-links.md).
 #include "common/Browser.h"
+#include "common/Pages.h"
 #include "common/TabCards.h"
 
 #include "core/TabOrganizer.h"
@@ -238,6 +239,7 @@ Tab* Window::reopenGone(uint64_t key)
                 cleaned.erase(std::next(it).base());
                 break;
             }
+        fBrowser->fPages->refresh(summit::kArchivePage);
     } else if (place.closedSession)
         fBrowser->takeClosed(place.closedSession);
     return &tab;

@@ -370,6 +370,7 @@ void Browser::refreshSpaces()
                 tab->fSpace = summit::SpaceAfterChange(fSpaces, tab->fSpace);
         window->fSpace = summit::SpaceAfterChange(fSpaces, window->fSpace);
         window->stripChanged();
+        window->scheduleCleanUp(); // the space's own time (#1361)
     }
     pinsChanged(); // they are in the spaces
     tabsChanged();
@@ -397,6 +398,11 @@ bool Browser::renameSpace(const std::string& id, const std::string& name, const 
         const bool renamed = summit::RenameSpace(fProfile.spaces, key, name);
         return summit::SetSpaceIcon(fProfile.spaces, key, icon) || renamed;
     });
+}
+
+bool Browser::setSpaceHours(const std::string& id, int hours)
+{
+    return editSpace(id, [&](const std::string& key) { return summit::SetSpaceHours(fProfile.spaces, key, hours); });
 }
 
 bool Browser::setSpaceColor(const std::string& id, const std::string& color)

@@ -423,6 +423,21 @@ QWidget* protectionPreferences(QWidget* parent)
         "File › Lock Private Windows locks them at once."), group);
     lockHint->setWordWrap(true);
     form->addRow(QString(), lockHint);
+    auto* never = new QLineEdit(qt(summit::desktop::SiteListText({ profile.neverSuggest.begin(), profile.neverSuggest.end() })), group);
+    never->setPlaceholderText(QStringLiteral("example.com, music.example.org"));
+    never->setToolTip(QStringLiteral("The address field doesn't offer or complete their pages. Their history and bookmarks stay. A site covers its subdomains."));
+    QObject::connect(never, &QLineEdit::editingFinished, group, [never] {
+        std::string wrong;
+        const auto list = summit::desktop::ParseSiteList(never->text().toStdString(), &wrong);
+        if (refuse(never, summit::desktop::SiteListProblem(wrong)))
+            return;
+        never->setText(qt(summit::desktop::SiteListText(list)));
+        Browser::shared().profile().neverSuggest.clear();
+        for (const auto& site : list)
+            Browser::shared().profile().NeverSuggest(site);
+        Browser::shared().saveSoon();
+    });
+    form->addRow(QStringLiteral("Sites never suggested:"), never);
     return group;
 }
 

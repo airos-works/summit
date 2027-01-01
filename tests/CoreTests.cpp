@@ -2272,6 +2272,7 @@ int main()
         CHECK(page.find("summit-reading-list:open?token=ab12&amp;id=" + first) != std::string::npos);
         CHECK(page.find("Saved Copy") != std::string::npos && page.find("2 unread") != std::string::npos);
         CHECK(ResolveAddress("summit:reading-list").url == "summit:reading-list");
+        CHECK(ResolveAddress("summit:archive").url == "summit:archive");
         }
         {
         // Form history (#149): what is kept, ranking, limits, removal, the file.

@@ -1,6 +1,7 @@
 // Where links open (#715, core's LinkRouting.h) and small windows (#716), for
 // GNOME and KDE. docs/linux.md.
 #include "Browser.h"
+#include "Pages.h"
 #include "Protections.h"
 #include "WorldScripts.h"
 
@@ -338,6 +339,7 @@ void Browser::closeUnusedSmallWindows()
         }
         g_message("Summit: closed a small window not used for %d hours", hours);
         fProfile.RecordCleanedTabs(std::move(records), now);
+        fPages->refresh(summit::kArchivePage);
         window.closeTogether(ids, {}, true); // with its last tab it goes
         saveSoon();
     }

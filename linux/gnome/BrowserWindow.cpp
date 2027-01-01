@@ -987,6 +987,21 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fReader), "win.reader");
     gtk_widget_set_visible(fReader, FALSE);
     gtk_box_prepend(GTK_BOX(fToolbarEnd), headerSlot(fReader, 2));
+    // How its articles look (#1366), also in the View menu.
+    auto* readerMenu = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(readerMenu), GDK_BUTTON_SECONDARY);
+    g_signal_connect(readerMenu, "pressed", G_CALLBACK(+[](GtkGestureClick*, int, double, double, BrowserWindow* self) {
+        self->updateReaderActions();
+        auto* menu = self->readerMenu();
+        auto* popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(menu));
+        g_object_unref(menu);
+        gtk_widget_set_parent(popover, self->fReader);
+        g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkWidget* popover, gpointer) {
+            g_idle_add_once([](gpointer data) { gtk_widget_unparent(GTK_WIDGET(data)); }, popover);
+        }), nullptr);
+        gtk_popover_popup(GTK_POPOVER(popover));
+    }), this);
+    gtk_widget_add_controller(fReader, GTK_EVENT_CONTROLLER(readerMenu));
     // The capture button (#439): shown while the page uses the camera,
     // microphone or screen; its menu pauses or stops each.
     // The page's feeds (#335): one opens its preview, more a menu of them.
@@ -1665,6 +1680,13 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         gtk_list_box_select_row(GTK_LIST_BOX(self->fSuggestionList), row);
         self->activateAddress();
     }), this);
+    auto* suggestionMenu = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(suggestionMenu), GDK_BUTTON_SECONDARY);
+    g_signal_connect(suggestionMenu, "pressed", G_CALLBACK(+[](GtkGestureClick*, int, double, double y, BrowserWindow* self) {
+        if (auto* row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(self->fSuggestionList), int(y)))
+            self->showSuggestionMenu(row);
+    }), this);
+    gtk_widget_add_controller(fSuggestionList, GTK_EVENT_CONTROLLER(suggestionMenu));
 
     // The address field.
     g_signal_connect(fAddress, "activate", G_CALLBACK(+[](GtkEntry*, BrowserWindow* self) { self->activateAddress(); }), this);
@@ -1732,6 +1754,13 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             self->fModel->setGoInNewTab(false);
             return TRUE;
         }
+        if (gtk_widget_get_visible(self->fSuggestions))
+            if (auto* row = gtk_list_box_get_selected_row(GTK_LIST_BOX(self->fSuggestionList))) {
+                if (keyval == GDK_KEY_Delete && (state & GDK_SHIFT_MASK) && !(state & (GDK_CONTROL_MASK | GDK_ALT_MASK)))
+                    return self->removeSuggestionRow(row);
+                if (keyval == GDK_KEY_Menu || (keyval == GDK_KEY_F10 && (state & GDK_SHIFT_MASK)))
+                    return self->showSuggestionMenu(row);
+            }
         if ((keyval == GDK_KEY_Down || keyval == GDK_KEY_Up) && gtk_widget_get_visible(self->fSuggestions)) {
             auto* list = GTK_LIST_BOX(self->fSuggestionList);
             auto* row = gtk_list_box_get_selected_row(list);
@@ -2822,9 +2851,17 @@ void BrowserWindow::installActions()
         } },
         { "undo-close", [](BrowserWindow* self, GVariant*) { self->fModel->undoClose(); } },
         { "reopen-cleaned", [](BrowserWindow* self, GVariant* parameter) {
-            browser().reopenCleaned(*self->fModel, static_cast<size_t>(g_ascii_strtoull(g_variant_get_string(parameter, nullptr), nullptr, 10)));
+            browser().reopenCleaned(*self->fModel, g_variant_get_string(parameter, nullptr));
         }, "s" },
-        { "reopen-all-cleaned", [](BrowserWindow* self, GVariant*) { browser().reopenCleaned(*self->fModel, std::nullopt); } },
+        { "suggestion-remove", [](BrowserWindow* self, GVariant* url) {
+            if (const auto said = self->fModel->removeSuggestion(g_variant_get_string(url, nullptr)); !said.empty())
+                self->suggestionGone(said);
+        }, "s" },
+        { "suggestion-never", [](BrowserWindow* self, GVariant* host) {
+            if (const auto said = self->fModel->neverSuggest(g_variant_get_string(host, nullptr)); !said.empty())
+                self->suggestionGone(said);
+        }, "s" },
+        { "show-archive", [](BrowserWindow* self, GVariant*) { browser().pages().show(*self->fModel, summit::kArchivePage); } },
         { "preview-link", [](BrowserWindow* self, GVariant* parameter) {
             if (auto* tab = self->selectedTab(); tab && !self->fModel->previewLink(*tab, g_variant_get_string(parameter, nullptr)))
                 self->toast("This link cannot be previewed here");
@@ -2947,6 +2984,16 @@ void BrowserWindow::installActions()
         }), nullptr);
         g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(toggle));
         g_object_unref(toggle);
+    }
+    for (const auto& part : desktop::ReaderParts()) {
+        auto* look = g_simple_action_new_stateful(("reader-" + std::string(part.id)).c_str(), G_VARIANT_TYPE_STRING,
+            g_variant_new_string(browser().readerChoice(part.id).c_str()));
+        g_signal_connect(look, "activate", G_CALLBACK(+[](GSimpleAction* action, GVariant* choice, gpointer id) {
+            browser().setReaderChoice(static_cast<const char*>(id), g_variant_get_string(choice, nullptr));
+            g_simple_action_set_state(action, choice);
+        }), const_cast<char*>(part.id));
+        g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(look));
+        g_object_unref(look);
     }
     {
         auto* side = g_simple_action_new_stateful("sidebar-place", G_VARIANT_TYPE_STRING, g_variant_new_string(browser().sidebarOnRight() ? "right" : "left"));
@@ -4390,6 +4437,64 @@ static GtkWidget* AddSuggestionRow(GtkListBox* list, const std::string& title, c
     return row;
 }
 
+// Shift+Delete on a row (#1365): its page goes from the history, and the next
+// row is chosen.
+bool BrowserWindow::removeSuggestionRow(GtkListBoxRow* row)
+{
+    const char* url = static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-recorded"));
+    const std::string said = url ? fModel->removeSuggestion(url) : std::string();
+    if (said.empty()) {
+        notice("Only pages of the history can be removed here");
+        return true;
+    }
+    const int index = gtk_list_box_row_get_index(row);
+    fSettingAddress = true;
+    gtk_editable_set_text(GTK_EDITABLE(fAddress), fTypedAddress.c_str());
+    gtk_editable_set_position(GTK_EDITABLE(fAddress), -1);
+    fSettingAddress = false;
+    updateSuggestions(false);
+    if (auto* next = gtk_list_box_get_row_at_index(GTK_LIST_BOX(fSuggestionList), index))
+        gtk_list_box_select_row(GTK_LIST_BOX(fSuggestionList), next);
+    notice(said);
+    return true;
+}
+
+// After the menu of a row: the list, where it still shows, goes without it.
+void BrowserWindow::suggestionGone(const std::string& said)
+{
+    if (gtk_widget_get_visible(fSuggestions))
+        updateSuggestions(false);
+    notice(said);
+}
+
+bool BrowserWindow::showSuggestionMenu(GtkListBoxRow* row)
+{
+    const char* host = static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-host"));
+    const char* url = static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-recorded"));
+    if (!host)
+        return false;
+    auto* menu = g_menu_new();
+    if (url)
+        AppendItem(menu, "Remove from History", "win.suggestion-remove", url);
+    AppendItem(menu, ("Never Suggest " + std::string(host)).c_str(), "win.suggestion-never", host);
+    auto* popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(menu));
+    g_object_unref(menu);
+    // (The list closes when the menu takes the keyboard.)
+    gtk_widget_set_parent(popover, fAddress);
+    gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
+    graphene_rect_t bounds;
+    GdkRectangle place { 0, 0, 1, gtk_widget_get_height(fAddress) };
+    if (gtk_widget_compute_bounds(GTK_WIDGET(row), fSuggestionList, &bounds))
+        place.y += int(bounds.origin.y + bounds.size.height);
+    gtk_popover_set_pointing_to(GTK_POPOVER(popover), &place);
+    gtk_widget_set_halign(popover, GTK_ALIGN_START);
+    g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkWidget* popover, gpointer) {
+        g_idle_add_once([](gpointer data) { gtk_widget_unparent(GTK_WIDGET(data)); }, popover);
+    }), nullptr);
+    gtk_popover_popup(GTK_POPOVER(popover));
+    return true;
+}
+
 std::string BrowserWindow::updateSuggestions(bool complete)
 {
     auto* list = GTK_LIST_BOX(fSuggestionList);
@@ -4417,6 +4522,9 @@ std::string BrowserWindow::updateSuggestions(bool complete)
         set("summit-engine", choice.engine);
         set("summit-result", choice.calculation);
         set("summit-command", choice.command);
+        set("summit-host", choice.host);
+        if (choice.recorded)
+            set("summit-recorded", choice.target);
         if (choice.tabID)
             g_object_set_data(row, "summit-tab", GSIZE_TO_POINTER(choice.tabID));
         if (choice.enter)
@@ -5126,6 +5234,27 @@ void BrowserWindow::syncTabSelection()
     fSyncingTabSelection = false;
 }
 
+GMenu* BrowserWindow::readerMenu()
+{
+    auto* menu = g_menu_new();
+    for (const auto& part : desktop::ReaderParts()) {
+        auto* choices = g_menu_new();
+        for (const auto& [id, label] : part.choices)
+            AppendItem(choices, label.c_str(), ("win.reader-" + std::string(part.id)).c_str(), id);
+        g_menu_append_submenu(menu, part.label, G_MENU_MODEL(choices));
+        g_object_unref(choices);
+    }
+    return menu;
+}
+
+// Another window or Preferences may have changed them.
+void BrowserWindow::updateReaderActions()
+{
+    for (const auto& part : desktop::ReaderParts())
+        if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), ("reader-" + std::string(part.id)).c_str()))
+            g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_string(browser().readerChoice(part.id).c_str()));
+}
+
 void BrowserWindow::showSidebarMenu(double x, double y)
 {
     // A tab, a button or a field there has its own.
@@ -5246,7 +5375,8 @@ void BrowserWindow::updateTabLayout()
     }
     if (fAddressAside)
         gtk_widget_set_halign(fSuggestions, right == (gtk_widget_get_default_direction() == GTK_TEXT_DIR_RTL) ? GTK_ALIGN_START : GTK_ALIGN_END);
-    gtk_button_set_icon_name(GTK_BUTTON(fCollapseTabs), right ? "sidebar-show-right-symbolic" : "sidebar-show-symbolic");
+    gtk_button_set_icon_name(GTK_BUTTON(fCollapseTabs), right == (gtk_widget_get_default_direction() == GTK_TEXT_DIR_RTL)
+            ? "sidebar-show-symbolic" : "sidebar-show-right-symbolic"); // (right-to-left turns them around)
     if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), "sidebar-place")) {
         g_simple_action_set_enabled(G_SIMPLE_ACTION(action), vertical);
         g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_string(right ? "right" : "left"));
@@ -6833,26 +6963,24 @@ void BrowserWindow::fillMainMenus()
         if (auto* tab = selectedTab(); tab && !tab->unrecorded())
             appendSendToDevice(fSendPageMenu, tab->url(), tab->title());
     }
+    updateReaderActions();
     if (fCleanedMenu) {
         // Newest first; choosing one opens it in a new tab (#633).
         g_menu_remove_all(fCleanedMenu);
-        const auto& cleaned = browser().profile().recentlyCleaned;
+        const auto cleaned = browser().cleanedMenu();
         auto* pages = g_menu_new();
-        for (size_t i = cleaned.size(); i-- > 0 && cleaned.size() - i <= 30;) {
-            const auto& page = cleaned[i];
-            g_autofree char* label = g_utf8_substring((page.title.empty() ? page.url : page.title).c_str(), 0, 60);
-            AppendItem(pages, label, "win.reopen-cleaned", std::to_string(i));
+        for (const auto& [id, name] : cleaned) {
+            g_autofree char* label = g_utf8_substring(name.c_str(), 0, 60);
+            AppendItem(pages, label, "win.reopen-cleaned", id);
         }
         if (cleaned.empty())
             g_menu_append(pages, "No Tabs Cleaned Up", nullptr);
         g_menu_append_section(fCleanedMenu, nullptr, G_MENU_MODEL(pages));
         g_object_unref(pages);
-        if (!cleaned.empty()) {
-            auto* all = g_menu_new();
-            g_menu_append(all, "Reopen All", "win.reopen-all-cleaned");
-            g_menu_append_section(fCleanedMenu, nullptr, G_MENU_MODEL(all));
-            g_object_unref(all);
-        }
+        auto* all = g_menu_new();
+        g_menu_append(all, "Show All…", "win.show-archive");
+        g_menu_append_section(fCleanedMenu, nullptr, G_MENU_MODEL(all));
+        g_object_unref(all);
     }
     if (fBookmarksMenu) {
         g_menu_remove_all(fBookmarksMenu);

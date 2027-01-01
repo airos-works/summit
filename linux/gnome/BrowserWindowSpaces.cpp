@@ -479,7 +479,7 @@ void BrowserWindow::fillSpaceMenu(GMenu* menu, const std::string& id)
     const auto& entry = summit::ResolveSpace(spaces, id);
     auto action = [this](const char* name) { return G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(fWindow), name)); };
     auto* section = g_menu_new();
-    AppendItem(section, "Rename…", "win.space-rename", id);
+    AppendItem(section, "Edit…", "win.space-rename", id);
     auto* colors = g_menu_new();
     auto* named = g_menu_new();
     for (const auto& color : summit::desktop::kTabGroupColors)
@@ -570,7 +570,7 @@ void BrowserWindow::fillTabSpaceMenu(const Tab& tab)
 void BrowserWindow::editSpace(const std::string& id, bool fresh, uint64_t moving)
 {
     const summit::Space space = fresh ? summit::Space {} : summit::ResolveSpace(browser().spaces(), id).space;
-    auto* dialog = adw_alert_dialog_new(fresh ? "New Space" : "Rename Space", nullptr);
+    auto* dialog = adw_alert_dialog_new(fresh ? "New Space" : "Edit Space", nullptr);
     auto* rows = gtk_list_box_new();
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(rows), GTK_SELECTION_NONE);
     gtk_widget_add_css_class(rows, "boxed-list");
@@ -587,7 +587,20 @@ void BrowserWindow::editSpace(const std::string& id, bool fresh, uint64_t moving
     auto* name = field("Name", space.name, summit::kMaxSpaceName);
     auto* icon = field("Icon (an emoji or a letter or two)", space.icon, summit::kMaxSpaceIcon);
     gtk_widget_set_tooltip_text(icon, "Empty: the name's first letter");
+    GtkWidget* hours = nullptr;
+    if (!fresh) {
+        static constexpr const char* times[] = { "As in Preferences", "Never", "8 hours", "12 hours", "1 day", "7 days", "30 days", nullptr };
+        static_assert(std::size(times) == std::size(summit::kCloseUnusedChoices) + 2);
+        hours = adw_combo_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(hours), "Close tabs not used for");
+        adw_combo_row_set_model(ADW_COMBO_ROW(hours), G_LIST_MODEL(gtk_string_list_new(times)));
+        for (guint i = 0; i < std::size(summit::kCloseUnusedChoices); ++i)
+            if (summit::kCloseUnusedChoices[i] == space.hours)
+                adw_combo_row_set_selected(ADW_COMBO_ROW(hours), i + 1);
+        gtk_list_box_append(GTK_LIST_BOX(rows), hours);
+    }
     auto* alert = ADW_ALERT_DIALOG(dialog);
+    gtk_widget_set_size_request(rows, 400, -1);
     adw_alert_dialog_set_extra_child(alert, rows);
     adw_alert_dialog_add_responses(alert, "cancel", "_Cancel", "done", fresh ? "C_reate" : "_Done", nullptr);
     adw_alert_dialog_set_response_appearance(alert, "done", ADW_RESPONSE_SUGGESTED);
@@ -604,8 +617,9 @@ void BrowserWindow::editSpace(const std::string& id, bool fresh, uint64_t moving
         bool fresh;
         uint64_t moving;
         GtkEditable *name, *icon;
+        GtkWidget* hours;
     };
-    auto* edit = new Edit { fModel->id(), id, fresh, moving, GTK_EDITABLE(name), GTK_EDITABLE(icon) };
+    auto* edit = new Edit { fModel->id(), id, fresh, moving, GTK_EDITABLE(name), GTK_EDITABLE(icon), hours };
     g_signal_connect_data(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, Edit* edit) {
         auto* self = BrowserWindow::fromWindowId(edit->window);
         if (!self || g_strcmp0(response, "done"))
@@ -614,6 +628,8 @@ void BrowserWindow::editSpace(const std::string& id, bool fresh, uint64_t moving
         const std::string icon = gtk_editable_get_text(edit->icon);
         if (!edit->fresh) {
             browser().renameSpace(edit->space, name, icon);
+            const guint chosen = adw_combo_row_get_selected(ADW_COMBO_ROW(edit->hours));
+            browser().setSpaceHours(edit->space, chosen && chosen <= std::size(summit::kCloseUnusedChoices) ? summit::kCloseUnusedChoices[chosen - 1] : -1);
             return;
         }
         Tab* tab = edit->moving ? self->fModel->find(edit->moving) : nullptr;

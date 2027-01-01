@@ -4,6 +4,7 @@
 #include "Browser.h"
 
 #include "Look.h"
+#include "Pages.h"
 #include "WorldScripts.h"
 #include "core/Commands.h"
 #include "core/Pins.h"
@@ -50,7 +51,7 @@ const std::vector<std::string_view>& WindowCommands()
 {
     static const std::vector<std::string_view> ids { "space-1", "space-2", "space-3", "space-4", "space-5", "space-6", "space-7", "space-8", "space-9",
         "clear-space", "pin-tab", "favorite-tab", "back-to-pin", "return-pins", "close-other-tabs", "close-duplicate-tabs", "sort-tabs-site",
-        "sort-tabs-title", "unload-tab", "pane-left", "pane-right", "pane-up", "pane-down", "mute-all-tabs", "pause-all-media", "sidebar-side" };
+        "sort-tabs-title", "unload-tab", "pane-left", "pane-right", "pane-up", "pane-down", "mute-all-tabs", "pause-all-media", "sidebar-side", "show-archive" };
     return ids;
 }
 
@@ -123,6 +124,10 @@ void Window::runWindowCommand(std::string_view id)
             select(*next);
         return;
     }
+    if (id == "show-archive") {
+        fBrowser->fPages->show(*this, summit::kArchivePage);
+        return;
+    }
     if (id == "clear-space") {
         if (spacesOn() && !clearSpace(activeSpace().id))
             say("No tab of this space can be closed");
@@ -157,8 +162,22 @@ void Window::runWindowCommand(std::string_view id)
         backToPin(*fSelected);
     else if (id == "close-other-tabs")
         closeOtherTabs(*fSelected);
-    else if (id == "unload-tab")
-        fBrowser->unloadByUser({ fSelected->fId });
+    else if (id == "unload-tab") {
+        // One on screen stays loaded: the one used before it shows instead.
+        const uint64_t gone = fSelected->fId;
+        Tab* other = nullptr;
+        const auto* tiling = tilingOf(*fSelected);
+        for (const auto& tab : fTabs)
+            if (tab.get() != fSelected && inSpace(*tab, activeSpace().id) && (!tiling || tilingOf(*tab) != tiling)
+                && (!other || tab->fSelectionOrder > other->fSelectionOrder))
+                other = tab.get();
+        if (!other) {
+            say("There is no other tab to show");
+            return;
+        }
+        select(*other);
+        fBrowser->unloadByUser({ gone });
+    }
 }
 
 // ---------------------------------------------------------------- spaces and folders in the address field
@@ -213,6 +232,7 @@ bool Window::clearSpace(const std::string& space)
                 if (const Tab* tab = open->find(id); tab && !tab->fUrl.empty())
                     records.emplace_back(tab->closedURL(), tab->fTitle, tab->fSpace, tab->mayRecord());
             browser->fProfile.RecordCleanedTabs(std::move(records), summit::TabUseNow());
+            browser->fPages->refresh(summit::kArchivePage);
             open->closeTogether(ids, {}, true);
             browser->saveSoon();
             return;

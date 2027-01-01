@@ -386,6 +386,9 @@ private:
     void showPasswordMenu();
     void updateTabPage(summit::desktop::Tab&);
     std::string updateSuggestions(bool complete);
+    bool removeSuggestionRow(GtkListBoxRow*);
+    void suggestionGone(const std::string& said);
+    bool showSuggestionMenu(GtkListBoxRow*);
     void hideSuggestions();
     bool addressHasFocus() const;
     bool escapeAddress();
@@ -624,6 +627,8 @@ private:
     bool fSyncingTabSelection = false;
     void tabPanePositionChanged();
     void showSidebarMenu(double x, double y); // on an empty place
+    GMenu* readerMenu(); // how Reader's articles look (#1366)
+    void updateReaderActions();
     void tabPaneDragEnded();
     void syncTabSelection();
     GtkWidget* sidebarBookmark(const summit::BookmarkNode&, bool collapsed);

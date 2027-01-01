@@ -491,6 +491,19 @@ void showPreferences(QWidget* parent, const std::string& page)
     appearanceForm->addRow(websiteColors);
     summit::kde::addLookRows(appearance, appearanceForm);
     lookLayout->addWidget(appearance);
+    auto* reader = new QGroupBox(QStringLiteral("Reader appearance"), dialog);
+    auto* readerForm = new QFormLayout(reader);
+    for (const auto& part : summit::desktop::ReaderParts()) {
+        auto* box = new QComboBox(reader);
+        for (const auto& [id, label] : part.choices)
+            box->addItem(QString::fromStdString(label), QString::fromStdString(id));
+        box->setCurrentIndex(box->findData(QString::fromStdString(Browser::shared().readerChoice(part.id))));
+        QObject::connect(box, &QComboBox::currentIndexChanged, dialog, [box, id = part.id](int) {
+            Browser::shared().setReaderChoice(id, box->currentData().toString().toStdString());
+        });
+        readerForm->addRow(QLatin1String(part.label) + QLatin1Char(':'), box);
+    }
+    lookLayout->addWidget(reader);
     // Accessibility (as air/OS's Preferences › Browsing; also View › Accessibility).
     auto* accessibility = new QGroupBox(QStringLiteral("Accessibility"), dialog);
     auto* accessibilityForm = new QFormLayout(accessibility);

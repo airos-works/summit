@@ -658,12 +658,20 @@ private:
 
 // The sidebar header's toggle: the theme's sidebar icon, else one drawn in
 // the text colour (a rounded rectangle with a line near its left side).
-QIcon SidebarIcon(const QColor& color)
+QIcon SidebarIcon(const QColor& color, bool right)
 {
+    const auto facing = [right](const QIcon& icon) {
+        if (!right)
+            return icon;
+        QIcon turned;
+        for (const int size : { 16, 22, 32, 44, 64 })
+            turned.addPixmap(icon.pixmap(size).transformed(QTransform::fromScale(-1, 1)));
+        return turned;
+    };
     for (const char* name : { "sidebar-show", "sidebar-show-symbolic", "view-split-left-right" }) {
         QIcon icon = QIcon::fromTheme(QString::fromLatin1(name));
         if (!icon.isNull())
-            return icon;
+            return facing(icon);
     }
     QPixmap pixmap(32, 32);
     pixmap.fill(Qt::transparent);
@@ -672,7 +680,8 @@ QIcon SidebarIcon(const QColor& color)
     painter.setPen(QPen(color, 2.5));
     painter.drawRoundedRect(QRectF(4, 6, 24, 20), 4, 4);
     painter.drawLine(QPointF(12, 6), QPointF(12, 26));
-    return QIcon(pixmap);
+    painter.end();
+    return facing(QIcon(pixmap));
 }
 
 // A tab's drag from the strip: "window:tab".
@@ -1867,6 +1876,11 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         m_suggestions->setCurrentItem(item);
         acceptSuggestion();
     });
+    m_suggestions->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_suggestions, &QWidget::customContextMenuRequested, this, [this](const QPoint& at) {
+        if (const auto* item = m_suggestions->itemAt(at))
+            showSuggestionMenu(*item, m_suggestions->viewport()->mapToGlobal(at));
+    });
 
     connect(m_address, &QLineEdit::returnPressed, this, &BrowserWindow::activateAddress);
     connect(m_address, &QLineEdit::textEdited, this, [this](const QString& text) {
@@ -2712,6 +2726,18 @@ void BrowserWindow::buildMenus()
         add(view, QStringLiteral("New &Live Folder…"), {}, [this] { editLiveFolder({}); });
     view->addSeparator();
     view->addAction(m_reader);
+    // How its articles look (#1366), also on its button.
+    auto* look = view->addMenu(QStringLiteral("Reader Appeara&nce"));
+    connect(look, &QMenu::aboutToShow, this, [this, look] { fillReaderMenu(look); });
+    if (auto* button = m_toolbar->widgetForAction(m_reader)) {
+        button->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(button, &QWidget::customContextMenuRequested, this, [this, button](const QPoint& at) {
+            auto* menu = new QMenu(this);
+            menu->setAttribute(Qt::WA_DeleteOnClose);
+            fillReaderMenu(menu);
+            menu->popup(button->mapToGlobal(at));
+        });
+    }
     // The page's largest video (as air/OS's View menu).
     add(view, QStringLiteral("&Picture in Picture"), {}, [this] {
         if (auto* tab = selectedTab())
@@ -2751,21 +2777,19 @@ void BrowserWindow::buildMenus()
         auto* cleaned = go->addMenu(QStringLiteral("Recently &Cleaned"));
         connect(cleaned, &QMenu::aboutToShow, this, [this, cleaned] {
             cleaned->clear();
-            const auto& pages = browser().profile().recentlyCleaned;
-            for (size_t i = pages.size(); i-- > 0 && pages.size() - i <= 30;) {
-                QString label = qt(pages[i].title.empty() ? pages[i].url : pages[i].title);
+            const auto pages = browser().cleanedMenu();
+            for (const auto& [id, name] : pages) {
+                QString label = qt(name);
                 if (label.size() > 60)
                     label = label.left(57) + QStringLiteral("…");
-                cleaned->addAction(label.replace(QLatin1Char('&'), QStringLiteral("&&")), this, [this, i] {
-                    browser().reopenCleaned(*m_model, i);
+                cleaned->addAction(label.replace(QLatin1Char('&'), QStringLiteral("&&")), this, [this, id] {
+                    browser().reopenCleaned(*m_model, id);
                 });
             }
-            if (pages.empty()) {
+            if (pages.empty())
                 cleaned->addAction(QStringLiteral("No Tabs Cleaned Up"))->setEnabled(false);
-                return;
-            }
             cleaned->addSeparator();
-            cleaned->addAction(QStringLiteral("Reopen All"), this, [this] { browser().reopenCleaned(*m_model, std::nullopt); });
+            cleaned->addAction(QStringLiteral("Show All…"), this, [this] { browser().pages().show(*m_model, summit::kArchivePage); });
         });
     }
     add(go, QStringLiteral("C&lear History and Website Data…"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Delete) },
@@ -4207,6 +4231,16 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
                     pageWidget(*tab)->setFocus();
                 return true;
             }
+            if (auto* item = shown ? m_suggestions->currentItem() : nullptr) {
+                if (key->key() == Qt::Key_Delete && key->modifiers() == Qt::ShiftModifier) {
+                    removeSuggestionRow(*item);
+                    return true;
+                }
+                if (key->key() == Qt::Key_F10 && key->modifiers() == Qt::ShiftModifier) {
+                    showSuggestionMenu(*item, m_suggestions->viewport()->mapToGlobal(m_suggestions->visualItemRect(item).bottomLeft()));
+                    return true;
+                }
+            }
             if (shown && (key->key() == Qt::Key_Down || key->key() == Qt::Key_Up)) {
                 int row = m_suggestions->currentRow() + (key->key() == Qt::Key_Down ? 1 : -1);
                 if (row >= m_suggestions->count())
@@ -4221,6 +4255,11 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
                 announce(m_address, row >= 0 ? m_suggestions->item(row)->text() : m_typed, true);
                 return true;
             }
+        } else if (event->type() == QEvent::ContextMenu && static_cast<QContextMenuEvent*>(event)->reason() == QContextMenuEvent::Keyboard
+            && m_suggestions->isVisible() && m_suggestions->currentItem()) {
+            auto* item = m_suggestions->currentItem();
+            showSuggestionMenu(*item, m_suggestions->viewport()->mapToGlobal(m_suggestions->visualItemRect(item).bottomLeft()));
+            return true;
         } else if (event->type() == QEvent::FocusOut) {
             // A click in the list takes no focus from the field.
             QTimer::singleShot(150, this, [this] {
@@ -4250,6 +4289,62 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
         }
     }
     return QMainWindow::eventFilter(object, event);
+}
+
+void BrowserWindow::fillReaderMenu(QMenu* menu)
+{
+    menu->clear();
+    for (const auto& part : desktop::ReaderParts()) {
+        auto* choices = menu->addMenu(QLatin1String(part.label));
+        auto* group = new QActionGroup(choices);
+        const auto now = browser().readerChoice(part.id);
+        for (const auto& [id, label] : part.choices) {
+            auto* choice = choices->addAction(qt(label), this, [part = part.id, id] { browser().setReaderChoice(part, id); });
+            choice->setCheckable(true);
+            choice->setChecked(id == now);
+            group->addAction(choice);
+        }
+    }
+}
+
+// Shift+Delete on a row (#1365): its page goes from the history, and the next
+// row is chosen.
+void BrowserWindow::removeSuggestionRow(const QListWidgetItem& item)
+{
+    const auto url = item.data(Qt::UserRole + 8).toString().toStdString();
+    const std::string said = url.empty() ? std::string() : m_model->removeSuggestion(url);
+    if (said.empty()) {
+        notice("Only pages of the history can be removed here");
+        return;
+    }
+    const int row = m_suggestions->row(&item);
+    m_settingAddress = true;
+    m_address->setText(m_typed);
+    m_settingAddress = false;
+    updateSuggestions(m_typed, false);
+    m_suggestions->setCurrentRow(row < m_suggestions->count() ? row : -1);
+    notice(said);
+}
+
+void BrowserWindow::showSuggestionMenu(const QListWidgetItem& item, const QPoint& place)
+{
+    const QString host = item.data(Qt::UserRole + 9).toString();
+    const auto url = item.data(Qt::UserRole + 8).toString().toStdString();
+    if (host.isEmpty())
+        return;
+    auto* menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    auto say = [this](const std::string& said) {
+        if (said.empty())
+            return;
+        if (m_suggestions->isVisible())
+            updateSuggestions(m_typed, false);
+        notice(said);
+    };
+    if (!url.empty())
+        menu->addAction(QStringLiteral("Remove from History"), this, [this, say, url] { say(m_model->removeSuggestion(url)); });
+    menu->addAction(QStringLiteral("Never Suggest %1").arg(host), this, [this, say, host] { say(m_model->neverSuggest(host.toStdString())); });
+    menu->popup(place);
 }
 
 std::string BrowserWindow::updateSuggestions(const QString& text, bool complete)
@@ -4298,6 +4393,10 @@ std::string BrowserWindow::updateSuggestions(const QString& text, bool complete)
             item->setData(Qt::UserRole + 7, qt(options.completion));
         if (!choice.site.empty())
             item->setData(Qt::UserRole + 6, qt(choice.site));
+        if (choice.recorded)
+            item->setData(Qt::UserRole + 8, qt(choice.target));
+        if (!choice.host.empty())
+            item->setData(Qt::UserRole + 9, qt(choice.host));
     }
     m_suggestions->setCurrentRow(-1);
     placeSuggestions();
@@ -5291,7 +5390,7 @@ void BrowserWindow::updateTabLayout(bool reveal)
     m_verticalTabs->setChecked(vertical);
     m_collapseTabs->setEnabled(vertical);
     m_collapseTabs->setText(compact ? QStringLiteral("&Expand Sidebar") : QStringLiteral("Collaps&e Sidebar"));
-    m_collapseTabs->setIcon(SidebarIcon(palette().color(QPalette::WindowText)));
+    m_collapseTabs->setIcon(SidebarIcon(palette().color(QPalette::WindowText), browser().sidebarOnRight()));
     m_collapseButton->setToolTip(m_collapseTabs->text());
     m_collapseButton->setAccessibleName(m_collapseTabs->text());
     static_cast<QBoxLayout*>(m_tabActions->layout())->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);

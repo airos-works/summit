@@ -892,6 +892,29 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
     summit::gnome::AddLookRows(ADW_PREFERENCES_GROUP(appearance));
     adw_preferences_page_add(look, ADW_PREFERENCES_GROUP(appearance));
 
+    auto* reader = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(reader), "Reader appearance");
+    for (const auto& part : summit::desktop::ReaderParts()) {
+        auto* row = adw_combo_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), part.label);
+        auto* names = gtk_string_list_new(nullptr);
+        for (const auto& [id, label] : part.choices)
+            gtk_string_list_append(names, label.c_str());
+        adw_combo_row_set_model(ADW_COMBO_ROW(row), G_LIST_MODEL(names));
+        g_object_unref(names);
+        const auto now = Browser::shared().readerChoice(part.id);
+        for (guint i = 0; i < part.choices.size(); ++i)
+            if (part.choices[i].first == now)
+                adw_combo_row_set_selected(ADW_COMBO_ROW(row), i);
+        g_signal_connect(row, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer data) {
+            const auto& part = *static_cast<const summit::desktop::ReaderPart*>(data);
+            if (const guint index = adw_combo_row_get_selected(row); index < part.choices.size())
+                Browser::shared().setReaderChoice(part.id, part.choices[index].first);
+        }), const_cast<summit::desktop::ReaderPart*>(&part));
+        adw_preferences_group_add(ADW_PREFERENCES_GROUP(reader), row);
+    }
+    adw_preferences_page_add(look, ADW_PREFERENCES_GROUP(reader));
+
     // Accessibility (as air/OS's Preferences › Browsing; also the menu's
     // Accessibility submenu).
     auto* accessibility = adw_preferences_group_new();

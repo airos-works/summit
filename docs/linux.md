@@ -1087,7 +1087,10 @@ they carry the run's random token and come from the page itself.
   (a local scheme). Opening a page marks it read.
 - **Reader View**: a toolbar button (and View › Reader View in KDE, menu ›
   Page Tools › Reader View in GNOME, Ctrl+Alt+R) appears on pages with an article and
-  toggles it, as `tabs.toggleReaderMode` does.
+  toggles it, as `tabs.toggleReaderMode` does. **Reader Appearance** (#1366; the button's
+  context menu, View › Reader Appearance, Preferences › Appearance) chooses its colors, font, text
+  size and width for all sites; an open article changes at once and keeps its place
+  (`linux/common/ReaderAppearance.cpp`).
 - **Reopen Closed Tab** (Ctrl+Shift+T) brings back the last closed tab or
   window. The last 25 closes are kept, across restarts; tabs closed in one
   action (Close Other Tabs, a group) count as one of them, and each comes back
@@ -1939,6 +1942,11 @@ shared part is `linux/common/Spaces.cpp`.
 
 - A space's menu has **Close Unpinned Tabs** (#1356): all of its tabs but those on show and those with sound, the camera
   or the microphone. One Undo brings them back, and they are in Recently Cleaned (`Window::clearSpace`).
+- A space's **Edit…** has its name, its icon and **Close tabs not used for** (#1361): as in Preferences, never, or a time
+  of its own (`Browser::setSpaceHours`).
+- **Recently Cleaned › Show All…** (#1355; History in GNOME, Go in KDE, or the command Recently Cleaned) opens
+  `summit:archive`: a tab opened there goes to its space, and Remove and Clear take it from the list. There is no such
+  page in private windows (`linux/common/Pages.cpp`).
 - **Commands** (#1354, #1367; `linux/common/WindowCommands.cpp`, for the address field, keys, mouse buttons and gestures):
   a space by its number, New Space, Move Tab to Space (a list), New Pin Folder, pinning and favourites, closing,
   sorting and unloading tabs, Mute All Tabs (used again it unmutes those it muted) and Pause All Media (every window; a page that plays
