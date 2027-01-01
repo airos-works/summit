@@ -1721,6 +1721,34 @@ extension Browser {
         #if os(macOS)
         try await checkMeter(pages[0], panes: pages)
         try await checkChrome(pages: pages, original: frames)
+        #else
+        // A sidebar must take space from the existing grid without
+        // replacing its pages. Exercise the smallest and largest widths.
+        let documents = pages.map(\.document)
+        let originalWidth = frames[0].width
+        func waitForWidth(_ step: String, _ matches: (CGFloat) -> Bool) async throws -> CGFloat {
+            for _ in 0..<120 {
+                let width = pages[0].view.bounds.width
+                if matches(width), pages.map(\.document) == documents,
+                   pages.allSatisfy({ $0.view.window != nil && abs($0.view.bounds.width - width) < 2 }) {
+                    return width
+                }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            print("iPad sidebar failed at", step, originalWidth, pages.map { $0.view.bounds.width })
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        changeSidebar(collapsed: false, width: 150)
+        verticalTabs = true
+        let narrow = try await waitForWidth("show") { $0 < originalWidth - 65 }
+        changeSidebar(collapsed: false, width: 480)
+        let wide = try await waitForWidth("resize") { $0 < narrow - 30 && $0 > originalWidth * 0.46 }
+        changeSidebar(collapsed: true)
+        let folded = try await waitForWidth("collapse") { $0 > narrow + 30 && $0 < originalWidth - 15 }
+        verticalTabs = false
+        changeSidebar(collapsed: false, width: 0)
+        _ = try await waitForWidth("restore") { abs($0 - originalWidth) < 2 }
+        print("iPad vertical tabs kept four pages live through sidebar changes", originalWidth, narrow, wide, folded)
         #endif
         selectPane(previous: false)
         guard active === pages.first else { throw CocoaError(.fileReadUnknown) }

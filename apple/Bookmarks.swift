@@ -587,7 +587,6 @@ struct BookmarkMenu: View {
     }
 }
 
-#if os(macOS)
 private struct BarItem: View {
     @ObservedObject var browser: Browser
     let item: SummitBookmark
@@ -605,7 +604,11 @@ private struct BarItem: View {
                 }.menuStyle(.borderlessButton).menuIndicator(.hidden)
             } else {
                 Button {
+                    #if os(macOS)
                     browser.openBookmark(item, inNewTab: !Browser.actionModifiers.intersection([.option, .command]).isEmpty)
+                    #else
+                    browser.openBookmark(item)
+                    #endif
                 } label: {
                     Label(item.caption, systemImage: item.symbol)
                 }.disabled(!item.web)
@@ -623,6 +626,11 @@ private struct BarItem: View {
 struct SidebarBookmarks: View {
     @ObservedObject var browser: Browser
     var collapsed: Bool
+    #if os(macOS)
+    private let rowHeight: CGFloat = 22
+    #else
+    private let rowHeight: CGFloat = 41
+    #endif
     var body: some View {
         let root = browser.bar
         if collapsed {
@@ -637,14 +645,15 @@ struct SidebarBookmarks: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 3) {
                     ForEach(root.children, id: \.number) { item in
-                        BarItem(browser: browser, item: item, vertical: true).frame(height: 22)
+                        BarItem(browser: browser, item: item, vertical: true).frame(height: rowHeight)
                     }
                 }
-            }.frame(height: CGFloat(min(5, root.children.count)) * 25)
+            }.frame(height: CGFloat(min(5, root.children.count)) * (rowHeight + 3))
         }
     }
 }
 
+#if os(macOS)
 struct BookmarkBar: View {
     @ObservedObject var browser: Browser
 

@@ -528,16 +528,34 @@ struct StripEntries: View {
     }
 }
 
-#if os(macOS)
 struct VerticalTabs<Header: View>: View {
     @ObservedObject var browser: Browser
+    var maximum: CGFloat = 380
     @ViewBuilder let header: () -> Header
     @State private var dragging: CGFloat?
+    @Environment(\.layoutDirection) private var direction
+    #if os(macOS)
+    private let minimum: CGFloat = 160
+    private let collapseAt: CGFloat = 130
+    #else
+    private let minimum: CGFloat = 150
+    private let collapseAt: CGFloat = 120
+    #endif
     private var folded: Bool { browser.core.verticalTabsCollapsed }
-    private var initial: CGFloat { folded ? 46 : CGFloat(browser.core.verticalTabsWidth > 0 ? browser.core.verticalTabsWidth : 218) }
+    private var initial: CGFloat {
+        let saved = browser.core.verticalTabsWidth
+        return folded ? 46 : limited(CGFloat(saved > 0 ? saved : 218))
+    }
+    private func limited(_ width: CGFloat) -> CGFloat { min(maximum, max(minimum, width)) }
+    private func resize(_ width: CGFloat) {
+        browser.changeSidebar(collapsed: width < collapseAt, width: width < collapseAt ? nil : limited(width))
+    }
+    private func proposed(_ drag: DragGesture.Value) -> CGFloat {
+        initial + (direction == .rightToLeft ? -drag.translation.width : drag.translation.width)
+    }
     var body: some View {
         let actual = dragging ?? initial
-        let collapsed = actual < 130
+        let collapsed = actual < collapseAt
         HStack(spacing: 0) {
             VStack(spacing: 8) {
                 HStack {
@@ -574,21 +592,33 @@ struct VerticalTabs<Header: View>: View {
                     else { Label("Manage Tabs", systemImage: "square.on.square") }
                 }.padding(.vertical, 5).accessibilityLabel("Manage Tabs")
             }.padding(6)
-            .frame(width: collapsed ? 46 : min(380, max(160, actual)))
+            .frame(width: collapsed ? 46 : limited(actual))
             .background(.quaternary.opacity(0.45))
-            Rectangle().fill(Color.secondary.opacity(0.18)).frame(width: 4)
+            Rectangle().fill(Color.secondary.opacity(0.18))
+                #if os(macOS)
+                .frame(width: 4)
                 .onHover { over in if over { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+                #else
+                .frame(width: 1)
+                .overlay { Capsule().fill(.secondary).frame(width: 5, height: 38) }
+                .frame(width: 18).contentShape(Rectangle())
+                .accessibilityElement()
+                .accessibilityLabel("Sidebar width")
+                .accessibilityValue(collapsed ? "Collapsed" : "\(Int(limited(actual))) points")
+                .accessibilityAdjustableAction { step in
+                    switch step {
+                    case .increment: resize(folded ? minimum : initial + 24)
+                    case .decrement: resize(initial <= minimum ? 0 : initial - 24)
+                    @unknown default: break
+                    }
+                }
+                #endif
                 .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                    .onChanged { dragging = initial + $0.translation.width }
-                    .onEnded { value in
-                        let width = initial + value.translation.width
-                        dragging = nil
-                        browser.changeSidebar(collapsed: width < 130, width: width < 130 ? nil : min(380, max(160, width)))
-                    })
+                    .onChanged { dragging = proposed($0) }
+                    .onEnded { dragging = nil; resize(proposed($0)) })
         }
     }
 }
-#endif
 
 struct PaneDivider: View {
     @ObservedObject var browser: Browser

@@ -1,0 +1,40 @@
+# Comparing Summit on iPhone and iPad with Android
+
+Use [the Apple build instructions](apple.md#iphone-and-ipad) and
+[Android's interface description](android.md#the-app). This checklist
+describes the source branch. TestFlight builds contain only the changes
+present when they were archived.
+
+## Browser controls
+
+| Area | What to try on Apple devices | Remaining differences or checks |
+| --- | --- | --- |
+| New tab | Compare the three shortcut icons and labels in portrait and landscape with several text sizes. | Check large accessibility sizes and VoiceOver reading order on hardware. |
+| Phone toolbar | Open a page and use Back, Forward, Share, Bookmarks, Tabs and More. Hold Back or Forward to pick a history entry. | The More menu is a system menu. Compare Android's grouped actions, cancellation and link previews. |
+| Tablet tabs | Choose vertical tabs in a wide window. Drag the sidebar divider. Collapse to icons, expand and return to a horizontal strip. Narrow the window with a draft open. | Compare pinned tabs, long presses, dragging near an edge and the collapsed state across launches. The Mac option to move the address field into the sidebar is separate. |
+| Groups and panes | Name a tab, add it to a group, collapse the group and switch tabs. In a wide window split two pages and tile four. Try the same group in the sidebar. | Compare the tab list with Android's grid, thumbnail previews, moving and reordering. Check keyboard and pointer input. |
+| Bookmarks | Create a folder on the bookmarks bar. Open the folder in the sidebar, then long press an item to open it in a new tab. Hide sidebar bookmarks in Settings. | Verify tall lists, saved searches, large text and drag targets. |
+| Forms and navigation | Submit a form, reload, cancel and confirm. Try pulling to reload with unsaved edits. Follow an external link with a draft open. | Test physical gestures and keyboard dismissal. Check Find on Page when switching tabs or navigating, and compare hardware shortcuts with Android. |
+| Page actions | Check Reader, the offline reading list, Find, zoom, desktop requests and clean links. | Compare Android's print and PDF actions, translation, capture, source viewer, custom searches, address commands and per-site controls. |
+| Private tabs | Open two private tabs and check a local cookie is shared only until both close. Confirm private history stays out of regular history and Sync. | Check app-switcher snapshots, backgrounding and private downloads on device. |
+
+## Device and engine tests
+
+The Apple app uses system WebKit. Repeat the relevant
+[Android manual tests](android-manual-tests.md) on a small and a large
+phone, an iPad mini and a full-size iPad. Record the app build, OS, device
+and window size with each result.
+
+- Test pinch zoom, rotation, a hardware keyboard, input types, focus
+  after cold launch and VoiceOver navigation through a live page.
+- Exercise a camera file input, camera and microphone grants and refusals,
+  location, downloaded files and returning from another app.
+- Try fullscreen playback, seeking, Bluetooth output and Picture in
+  Picture. Verify protected playback on the device. A Mac playback result
+  and a simulator's local encrypted HLS check do not cover that path.
+- Compare a long session on battery and an hour in the background.
+  Check memory pressure with an edited form and several idle tabs.
+- Test extension permissions, popups, actions and restart on iOS 18.4
+  or later. On earlier systems verify that unavailable actions stay hidden.
+- Compare sign-in prompts and password-manager integration. Summit passkeys,
+  Tor and VPN remain open work on Apple platforms.

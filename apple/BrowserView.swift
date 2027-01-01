@@ -175,6 +175,11 @@ private struct Chrome: View {
     @State private var dismissedSuggestions = false
     #if os(macOS)
     @State private var pageOrigin = CGPoint.zero
+    #else
+    @State private var availableWidth: CGFloat = 0
+    private var showTabletSidebar: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad && !compact && browser.verticalTabs && availableWidth >= 600
+    }
     #endif
     @FocusState private var finding: Bool
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -213,6 +218,11 @@ private struct Chrome: View {
                     }
                 }.buttonStyle(.borderless)
             }
+            #else
+            if showTabletSidebar {
+                VerticalTabs(browser: browser, maximum: min(480, availableWidth / 2 - 18)) { EmptyView() }
+                    .buttonStyle(.borderless)
+            }
             #endif
             toolbarAndPages
         }
@@ -221,6 +231,8 @@ private struct Chrome: View {
         .background {
             if browser.autoHide { ChromePointer(browser: browser, pageOrigin: pageOrigin) }
         }
+        #else
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
         #endif
     }
 
@@ -282,7 +294,7 @@ private struct Chrome: View {
                 #endif
             }
             #if os(iOS)
-            if !compact { strip }
+            if !compact && !showTabletSidebar { strip }
             #else
             if let editor = browser.pageEditor { ReplaceBar(editor: editor) }
             else if browser.finding { findBar }
@@ -1173,9 +1185,7 @@ private struct LibraryPanel: View {
                 Button("By Website") { browser.sortTabs(byTitle: false) }
                 Button("By Title") { browser.sortTabs(byTitle: true) }
             }
-            #if os(macOS)
-            Toggle("Vertical Tabs", isOn: Binding(get: { browser.verticalTabs }, set: { browser.verticalTabs = $0 }))
-            #endif
+            verticalToggle
             if !tab.hidden { PinList(browser: browser) }
             ForEach(browser.visibleTabs) { item in
                 HStack {
@@ -1199,6 +1209,16 @@ private struct LibraryPanel: View {
                 }.buttonStyle(.borderless)
             }
         }
+    }
+
+    @ViewBuilder private var verticalToggle: some View {
+        #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            Toggle("Vertical Tabs in Wide Windows", isOn: Binding(get: { browser.verticalTabs }, set: { browser.verticalTabs = $0 }))
+        }
+        #else
+        Toggle("Vertical Tabs", isOn: Binding(get: { browser.verticalTabs }, set: { browser.verticalTabs = $0 }))
+        #endif
     }
 
     private var saved: some View {
@@ -1338,8 +1358,8 @@ private struct LibraryPanel: View {
                     Text("Same as regular tabs").tag("")
                     ForEach(core.engines.keys.sorted(), id: \.self) { id in Text(core.engines[id]!).tag(id) }
                 }
+                verticalToggle
                 #if os(macOS)
-                Toggle("Vertical Tabs", isOn: Binding(get: { browser.verticalTabs }, set: { browser.verticalTabs = $0 }))
                 Toggle("Bookmarks Bar", isOn: browser.barBinding)
                 Toggle("Show the address field in the sidebar", isOn: preference(\.addressInSidebar))
                     .disabled(!browser.verticalTabs)
@@ -1355,6 +1375,9 @@ private struct LibraryPanel: View {
                     Text("In Any Window").tag("all")
                 }
                 #else
+                if UIDevice.current.userInterfaceIdiom == .pad && browser.verticalTabs {
+                    Toggle("Bookmarks in Sidebar", isOn: browser.barBinding)
+                }
                 Toggle("Switch to an open page", isOn: Binding(
                     get: { core.switchToOpen != "off" },
                     set: { preference(\.switchToOpen).wrappedValue = $0 ? "window" : "off" }))

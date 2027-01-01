@@ -114,6 +114,13 @@ for a private tab, Command-F to find and Command-W to close. Check
 portrait, landscape, iPad split view, keyboard and touch input, camera,
 microphone and media fullscreen on hardware before release.
 
+On iPad, choose **Tabs → Vertical Tabs in Wide Windows**. This preference
+also appears in Settings. A regular-width window of at least 600 points
+shows the sidebar. Drag the handle to resize it up to half the window,
+or drag below 120 points to collapse it. The button above the tabs also
+collapses and expands the sidebar. The preference survives switching to a
+compact window. Compare the [mobile checks](apple-mobile.md) with Android.
+
 Try **Settings → Pull down to reload** on both sizes. At the top of a
 page pull down with one finger and release after the arrow turns into a
 reload symbol. Pull back before releasing to cancel. The distance and
