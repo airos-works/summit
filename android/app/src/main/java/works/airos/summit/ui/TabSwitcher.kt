@@ -79,11 +79,11 @@ import works.airos.summit.core.SummitCore
 fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone: () -> Unit) {
   val private = browser.showingPrivate
   val reduceMotion = remember { SummitCore.flag("reduceMotion") }
-  val tabs = browser.windowTabs.filter { it.private == private }
+  val tabs = browser.shownTabs.filter { it.private == private }
   var confirmCloseAll by remember { mutableStateOf(false) }
   // The group whose tabs are shown (#741); a group stands as one card among the others else.
   var opened by remember(private) { mutableStateOf<TabGroup?>(null) }
-  val group = opened?.takeIf { group -> tabs.any { it.group === group } && !(private && browser.privateLocked) }
+  val group = opened?.takeIf { group -> tabs.any { it.group === group } && !(private && browser.privateLocked) && tabs.none(browser::hides) }
   fun shown(all: List<Tab>) = if (group != null) all.filter { it.group === group }
     else all.filterIndexed { index, tab -> tab.group == null || all.getOrNull(index - 1)?.group !== tab.group }
   Column(Modifier.fillMaxSize().panelBack(enabled = group != null) { opened = null }, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -101,6 +101,8 @@ fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone
     if (!private && group == null) SpaceBar(browser, onDone)
     if (private && browser.privateLocked && tabs.isNotEmpty()) {
       Box(Modifier.weight(1f).fillMaxWidth()) { PrivateLock(browser) }
+    } else if (!private && browser.spaces.current.shut) {
+      Box(Modifier.weight(1f).fillMaxWidth()) { SpaceLock(browser, null) }
     } else if (tabs.isEmpty() && private) {
       Box(Modifier.weight(1f).fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
         Text(
@@ -118,7 +120,7 @@ fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone
         val grid = rememberLazyGridState(initialFirstVisibleItemIndex = first)
         val reorder = rememberTabReorder(browser)
         fun cell(tab: Tab) = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == tab.id }
-        reorder.tabs = { shown(browser.windowTabs.filter { it.private == private }) }
+        reorder.tabs = { shown(browser.shownTabs.filter { it.private == private }) }
         if (group == null) reorder.move = { tab, other -> browser.groups.moveEntry(tab, other) }
         reorder.columns = columns
         reorder.onMoved = { from, to ->

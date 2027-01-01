@@ -10,21 +10,30 @@ import works.airos.summit.core.SummitCore
 /** A view of the shared profile. Only tabs that have been opened have a Tab. */
 class Spaces(private val browser: Browser) {
   /** hours: after how long its unused tabs are archived (#1361); -1 as in Settings. */
-  data class Space(val id: String, val name: String, val icon: String, val color: String, val hours: Int = -1)
+  data class Space(val id: String, val name: String, val icon: String, val color: String, val hours: Int = -1,
+    /** Whether it has a lock (#1377), and is locked now. */
+    val lock: Boolean = false, val shut: Boolean = false)
   data class Pin(val id: String, val space: String, val parent: String, val folder: Boolean,
-    val title: String, val name: String, val url: String, val container: String)
+    val title: String, val name: String, val url: String, val container: String,
+    /** Of a locked space: shown nowhere. */
+    val hidden: Boolean = false)
   var list by mutableStateOf(listOf(Space("", "Home", "", "")))
     private set
   var pins by mutableStateOf<Map<String, Pin>>(emptyMap())
     private set
   var active by mutableStateOf("")
     private set
+  /** The locked spaces, deleted ones too, whose tabs keep their place. */
+  var shut by mutableStateOf<Set<String>>(emptySet())
+    private set
+  var gone by mutableStateOf<List<String>>(emptyList())
+    private set
   val current get() = list.firstOrNull { it.id == active } ?: list.first()
   private var imported = emptySet<Long>()
   var canUndo by mutableStateOf(false)
     private set
 
-  private fun resolve(id: String) = list.firstOrNull { it.id == id.ifEmpty { "home" } }?.id ?: list.first().id
+  private fun resolve(id: String) = if (id in gone) id else list.firstOrNull { it.id == id.ifEmpty { "home" } }?.id ?: list.first().id
 
   internal fun spaceOf(tab: Tab) = resolve(tab.space)
 
@@ -34,19 +43,27 @@ class Spaces(private val browser: Browser) {
     browser.archive.run()
   }
 
+  /** One that is in the list. */
+  private fun place(id: String) = resolve(id).takeUnless { it in gone } ?: list.first().id
+
+  /** Where a tab that nobody put anywhere goes: not into a locked space, out of sight, while there is another. */
+  fun forNewTab() = if (active in shut) list.firstOrNull { !it.shut }?.id ?: active else active
+
   fun refresh(shown: String = active) {
     val data = JSONObject(SummitCore.sidebar())
     val spaces = data.getJSONArray("spaces")
     list = List(spaces.length()) {
       val s = spaces.getJSONObject(it)
-      Space(s.getString("id"), s.getString("name"), s.getString("icon"), s.getString("color"), s.getInt("hours"))
+      Space(s.getString("id"), s.getString("name"), s.getString("icon"), s.getString("color"), s.getInt("hours"), s.getBoolean("lock"), s.getBoolean("shut"))
     }
-    active = resolve(shown)
+    gone = data.getJSONArray("gone").let { ids -> List(ids.length()) { ids.getString(it) } }
+    shut = list.filter { it.shut }.map { it.id }.toSet() + gone
+    active = place(shown)
     val rows = data.getJSONArray("pins")
     pins = List(rows.length()) {
       val p = rows.getJSONObject(it)
       Pin(p.getString("id"), p.getString("space"), p.getString("parent"), p.getBoolean("folder"),
-        p.getString("title"), p.getString("name"), p.getString("url"), p.getString("container"))
+        p.getString("title"), p.getString("name"), p.getString("url"), p.getString("container"), p.getBoolean("hidden"))
     }.associateBy { it.id }
     // Deleting a pin on another device must never discard a live page.
     for (tab in browser.tabs.toList()) {
@@ -74,13 +91,13 @@ class Spaces(private val browser: Browser) {
   fun follow(tab: Tab) {
     if (!tab.recorded || tab.app != null) return
     val id = pins[tab.pinId]?.space ?: tab.space
-    if (id != "*") active = resolve(id)
+    if (id != "*") active = place(id)
   }
 
   fun switchTo(id: String) {
-    active = resolve(id)
+    active = place(id)
     val next = browser.windowTabs.filter { !it.private && pins[it.pinId]?.space != "*" }.maxByOrNull { it.selectionOrder }
-    if (next == null) browser.newTab(browser.homeUrl()) else browser.select(next)
+    if (next != null) browser.select(next) else if (!current.shut) browser.newTab(browser.homeUrl())
     browser.saveSession()
   }
 

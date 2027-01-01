@@ -774,6 +774,14 @@ back. Until then they are in **Archived tabs**, except those of a container,
 which are in **Recently closed** only. All three are commands of the address
 field too.
 
+**Lock this space…** in **Space options** (#1377) hides its tabs and pins until the
+device's fingerprint, face or screen lock was given, as for private tabs. It is
+locked at every start, when the screen turns off and after a time without input
+(there, and in Settings › Security). Its pages are not loaded while it is
+locked, and the recent apps show no picture of a space with a lock. Without a
+screen lock on the device it can't be turned on. It hides and encrypts nothing:
+see [Spaces](spaces.md).
+
 **Copy links** (#1363) puts a nested Markdown list on the clipboard: in **Space
 options** the space's pins and open tabs, in a folder's menu its pins, in a
 group's menu its tabs. **Open all** in a folder's menu opens its pins, and asks

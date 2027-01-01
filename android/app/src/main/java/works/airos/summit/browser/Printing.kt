@@ -77,7 +77,7 @@ class Printing(private val browser: Browser, private val context: Context) {
   /** Opens the dialog for the shown [tab]; [frame] 0 is the whole page. */
   fun print(tab: Tab, frame: Long = 0): Boolean {
     val activity = browser.host ?: return false
-    if (open || tab !== browser.visibleTab || !offered(tab) || (tab.private && browser.privateLocked)) return false
+    if (open || tab !== browser.visibleTab || !offered(tab) || browser.hides(tab)) return false
     val manager = activity.getSystemService(PrintManager::class.java) ?: return false
     // Android shows the name in its list of jobs, also after a private tab is closed.
     val name = if (tab.private || tab.tor) "Private page" else tab.title.ifBlank { "Page" }.take(100)
@@ -89,7 +89,7 @@ class Printing(private val browser: Browser, private val context: Context) {
       if (!pending) return false
       pending = false
       if (tab !== browser.visibleTab || tab.page !== page || page.isDestroyed || document != tab.mediaDocument ||
-        browser.host !== activity || (tab.private && browser.privateLocked)) {
+        browser.host !== activity || browser.hides(tab)) {
         open = false
         return false
       }

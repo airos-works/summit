@@ -15,7 +15,7 @@ object PageHistory {
 
   /** The nearest first. */
   fun pages(browser: Browser, tab: Tab, forward: Boolean): List<Entry> =
-    if (tab.private && browser.privateLocked) emptyList() else list(tab, forward)
+    if (browser.hides(tab)) emptyList() else list(tab, forward)
 
   private fun list(tab: Tab, forward: Boolean): List<Entry> {
     val pages = JSONArray(PageHistoryNative.pages(tab.page?.engineHandle ?: return emptyList(), forward))

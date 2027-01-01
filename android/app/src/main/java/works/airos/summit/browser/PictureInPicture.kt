@@ -88,7 +88,7 @@ class PictureInPicture(private val browser: Browser) {
     if (tab === left) return true
     val leftPage = left.page ?: return false
     // A video in full screen goes on in the window when Summit is left; between tabs there is no such way.
-    if (browser.fullscreen && !app || left.private && browser.privateLocked) return false
+    if (browser.fullscreen && !app || browser.hides(left)) return false
     val token = PagesNative.pictureTabLeft(left.id, left.url, left.playingAudio, browser.siteSound.muted(left),
       EnergyNative.capturing(leftPage.engineHandle))
     if (token.isEmpty()) return false

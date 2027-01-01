@@ -61,7 +61,7 @@ import works.airos.summit.core.SummitCore
 
 /** Whether the toolbar's Share can send the tab's address: a web page that is on screen (not behind the private lock). */
 internal fun canShare(browser: Browser, tab: Tab?) =
-  tab != null && (tab.url.startsWith("https://") || tab.url.startsWith("http://")) && !(tab.private && browser.privateLocked)
+  tab != null && (tab.url.startsWith("https://") || tab.url.startsWith("http://")) && !browser.hides(tab)
 
 /** The toolbar's Share: the tab's address, as every command gives it (#822), straight to Android's share sheet. */
 internal fun sharePage(context: Context, browser: Browser, tab: Tab) {
@@ -141,7 +141,7 @@ internal fun MainMenu(
       MenuTile(SummitIcons.Key, Accent.Teal, "Sign-ins", Modifier.weight(1f), onClick = onSignIns)
     }
     MenuCard { MenuRow(SummitIcons.Audio, "Media controls") { page = MenuPage.Media } }
-    if (tab != null && !(tab.private && browser.privateLocked)) PageItems(browser, tab, context, onDismiss) { sending = true }
+    if (tab != null && !browser.hides(tab)) PageItems(browser, tab, context, onDismiss) { sending = true }
     MenuCard {
       MenuRow(SummitIcons.Add, "New Tab", onClick = run { browser.newTab() })
       MenuRow(SummitIcons.Private, "New Private Tab", onClick = run { browser.newTab(private = true) })
@@ -161,8 +161,10 @@ internal fun MainMenu(
     val privacy = browser.privacy
     // Settings › When Summit quits, clear (#529): offered while something is to be cleared, as Firefox for Android's.
     val quit = privacy.quitChoices().isNotEmpty()
-    if (tab != null || quit) MenuCard {
-      if (tab != null) MenuRow(SummitIcons.Close, "Close Tab", onClick = run { browser.close(tab) })
+    // A tab of a locked space is out of sight.
+    val close = tab != null && (tab.private || !browser.hides(tab))
+    if (close || quit) MenuCard {
+      if (close && tab != null) MenuRow(SummitIcons.Close, "Close Tab", onClick = run { browser.close(tab) })
       if (quit) MenuRow(SummitIcons.Quit, "Quit", destructive = true, onClick = run {
         (context as? android.app.Activity)?.let { privacy.quit(it) }
       })

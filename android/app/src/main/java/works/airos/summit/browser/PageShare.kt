@@ -65,7 +65,7 @@ class PageShare(private val browser: Browser, private val context: Context) {
     val tab = browser.visibleTab
     val sheet = sheet
     // One at a time, and only for the page the person looks at.
-    if (sheet == null || waiting != 0L || tab?.page?.engineHandle != view || (tab.private && browser.privateLocked)) {
+    if (sheet == null || waiting != 0L || tab?.page?.engineHandle != view || browser.hides(tab)) {
       files.forEach { it.close() }
       return ShareNative.answer(request, false)
     }

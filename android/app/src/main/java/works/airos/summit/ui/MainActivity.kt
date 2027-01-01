@@ -196,7 +196,7 @@ open class MainActivity : ComponentActivity() {
 
   private fun cycleTabs(event: KeyEvent): Boolean {
     val current = browser.selected
-    if (current == null || (current.private && browser.privateLocked)) {
+    if (current == null || browser.hides(current)) {
       cycleOrder = longArrayOf()
       return false
     }
@@ -241,7 +241,10 @@ open class MainActivity : ComponentActivity() {
 
   override fun onUserInteraction() {
     super.onUserInteraction()
-    if (::browser.isInitialized) browser.lastInput = android.os.SystemClock.uptimeMillis()
+    if (::browser.isInitialized) {
+      browser.lastInput = android.os.SystemClock.uptimeMillis()
+      browser.spaceLocks.used()
+    }
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -457,13 +460,14 @@ open class MainActivity : ComponentActivity() {
 
   /**
    * Private tabs on screen (#479): the window is secure (no screenshots or screen recording, a blank picture in Recents),
-   * as Chrome, Firefox and Brave do, unless Settings allows screenshots of private tabs.
+   * as Chrome, Firefox and Brave do, unless Settings allows screenshots of private tabs. Of a space with a lock (#1377)
+   * Recents has no picture.
    */
-  private fun setPrivateShown(shown: Boolean) {
+  private fun setPrivateShown(shown: Boolean, guarded: Boolean) {
     val secure = shown && !works.airos.summit.browser.AndroidSettings.flag(this, works.airos.summit.browser.AndroidSettings.PRIVATE_SCREENSHOTS)
     if (secure) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-    setRecentsScreenshotEnabled(!secure)
+    setRecentsScreenshotEnabled(!secure && !guarded)
   }
 
   /** Pages in fullscreen (video, games) get the whole screen, system bars included. */

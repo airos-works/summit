@@ -36,6 +36,7 @@
 #include "core/MemorySaver.h"
 #include "core/SidebarImport.h"
 #include "core/ReaderLook.h"
+#include "core/SpaceLock.h"
 #include "core/ReaderScripts.h"
 #include "core/LinkPrivacy.h"
 #include "core/ExtensionPrivacy.h"
@@ -476,9 +477,12 @@ SUMMIT_JNI(jstring, closedSessions)(JNIEnv* env, jclass)
     json result = json::array();
     for (auto it = gProfile.closedSessions.rbegin(); it != gProfile.closedSessions.rend(); ++it) {
         json tabs = json::array();
-        for (const auto& tab : it->tabs)
+        for (const auto& tab : it->tabs) {
+            if (!summit::spacelock::MayShow(gProfile, tab)) continue;
             tabs.push_back({{"id", std::to_string(it->window ? tab.closedWindowTabID : it->id)}, {"url", tab.url}, {"title", tab.title},
                 {"name", tab.tabName}, {"container", tab.closedPlace ? tab.closedPlace->container : 0}});
+        }
+        if (tabs.empty()) continue;
         result.push_back({{"id", std::to_string(it->id)}, {"time", it->time}, {"tabs", std::move(tabs)}});
     }
     return ToJava(env, result.dump());
@@ -488,7 +492,21 @@ SUMMIT_JNI(jstring, closedSessions)(JNIEnv* env, jclass)
 SUMMIT_JNI(jstring, takeClosedSession)(JNIEnv* env, jclass, jstring id)
 {
     std::lock_guard lock(gLock);
-    auto session = gProfile.TakeClosedSession(ToString(env, id));
+    // Not what belongs to a locked space (#1377): the last one that may show, or a tab or an entry that may.
+    auto wanted = ToString(env, id);
+    bool may = false;
+    for (auto it = gProfile.closedSessions.rbegin(); it != gProfile.closedSessions.rend() && !may; ++it) {
+        const auto entry = std::to_string(it->id);
+        if (wanted.empty() || wanted == entry) {
+            may = summit::spacelock::MayShow(gProfile, *it);
+            if (may) wanted = entry;
+            else if (!wanted.empty()) break;
+        } else if (it->window)
+            for (const auto& tab : it->tabs)
+                if (wanted == std::to_string(tab.closedWindowTabID)) may = summit::spacelock::MayShow(gProfile, tab);
+    }
+    if (!may) return ToJava(env, "");
+    auto session = gProfile.TakeClosedSession(wanted);
     if (!session)
         return ToJava(env, "");
     auto result = summit::ClosedSessionJSON(*session);
@@ -947,19 +965,22 @@ SUMMIT_JNI(void, addToReadingList)(JNIEnv* env, jclass, jstring url, jstring tit
 // gets a tab only when opened, and keeps its original container by name.
 SUMMIT_JNI(jstring, sidebar)(JNIEnv* env, jclass)
 {
-    json spaces = json::array(), pins = json::array();
+    // Locked spaces and their pins are marked (#1377): the app lists none of their contents.
+    json spaces = json::array(), pins = json::array(), gone;
     {
         std::lock_guard lock(gLock);
         const auto ordered = summit::OrderedSpaces(gProfile.spaces, gProfile.spaceContainers);
         for (const auto& entry : ordered)
-            spaces.push_back({{"id", entry.id}, {"name", entry.space.name}, {"icon", entry.space.icon}, {"color", entry.space.color}, {"hours", entry.space.hours}});
+            spaces.push_back({{"id", entry.id}, {"name", entry.space.name}, {"icon", entry.space.icon}, {"color", entry.space.color}, {"hours", entry.space.hours},
+                {"lock", summit::spacelock::HasLock(gProfile, entry.id)}, {"shut", !summit::spacelock::MayShow(gProfile, entry.id)}});
         for (const auto& row : summit::PlacePins(gProfile.pins, ordered)) {
             const auto& pin = row.pin;
             pins.push_back({{"id", row.id}, {"space", row.space}, {"folder", pin.folder}, {"parent", row.parent},
-                {"title", summit::PinLabel(pin)}, {"name", pin.title}, {"url", pin.url}, {"container", pin.container}});
+                {"title", summit::PinLabel(pin)}, {"name", pin.title}, {"url", pin.url}, {"container", pin.container}, {"hidden", !summit::spacelock::MayShow(gProfile, row)}});
         }
+        gone = summit::spacelock::GoneSpaces(gProfile);
     }
-    return ToJava(env, json{{"spaces", spaces}, {"pins", pins}}.dump(-1, ' ', true, json::error_handler_t::replace));
+    return ToJava(env, json{{"spaces", spaces}, {"pins", pins}, {"gone", gone}}.dump(-1, ' ', true, json::error_handler_t::replace));
 }
 
 // The return value is the affected id, empty if the change was refused.
@@ -990,8 +1011,13 @@ SUMMIT_JNI(jstring, editSidebar)(JNIEnv* env, jclass, jbyteArray request)
             : summit::SetSpaceHours(spaces, id, std::atoi(name.c_str()));
         return ToJava(env, done ? id : "");
     }
-    if (action == "deleteSpace")
-        return ToJava(env, summit::RemoveSpace(spaces, gProfile.spaceContainers, id) ? id : "");
+    if (action == "deleteSpace") {
+        // Locked: unlock it first. Its lock goes with it.
+        if (!summit::spacelock::MayShow(gProfile, id)) return ToJava(env, "");
+        if (!summit::RemoveSpace(spaces, gProfile.spaceContainers, id)) return ToJava(env, "");
+        summit::spacelock::RemoveLock(gProfile, id);
+        return ToJava(env, id);
+    }
     if (action == "pin" || action == "folder") {
         summit::Pin pin;
         pin.space = space;
@@ -1005,6 +1031,8 @@ SUMMIT_JNI(jstring, editSidebar)(JNIEnv* env, jclass, jbyteArray request)
     }
     const auto found = pins.find(id);
     if (found == pins.end()) return ToJava(env, "");
+    for (const auto& row : summit::PlacePins(pins, ordered))
+        if (row.id == id && !summit::spacelock::MayShow(gProfile, row)) return ToJava(env, "");
     if (action == "renamePin")
         found->second.title = summit::CleanTabName(name);
     else if (action == "deletePin") {

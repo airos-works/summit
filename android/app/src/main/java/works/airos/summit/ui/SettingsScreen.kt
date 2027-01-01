@@ -212,6 +212,11 @@ private fun SettingsContent(browser: Browser, page: SettingsPage, onFilterLists:
       HttpsOnlySetting(browser)
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       SecuritySettings(browser)
+      HorizontalDivider(Modifier.padding(vertical = 8.dp))
+      Heading("Locked spaces")
+      Text("A space gets its lock in the tab screen: Space options › Lock this space.", style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
+      SpaceLockChoices(browser, Modifier.padding(horizontal = 16.dp))
     }
     SettingsPage.Downloads -> {
       DownloadPlaceSettings(browser)

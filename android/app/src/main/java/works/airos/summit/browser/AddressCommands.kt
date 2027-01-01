@@ -59,6 +59,8 @@ class AddressCommands(private val browser: Browser, private val context: Context
     "rename-tab" to { tab -> browser.labelEdit = Browser.LabelEdit(tab, icon = false) },
     "tab-icon" to { tab -> browser.labelEdit = Browser.LabelEdit(tab, icon = true) },
     "clear-space" to { _ -> browser.archive.clear(browser.spaces.current.id) },
+    "lock-space" to { _ -> browser.spaceLocks.lock(browser.spaces.current) },
+    "lock-spaces" to { _ -> browser.spaceLocks.lockAll() },
     "copy-space-links" to { _ -> browser.spaces.copySpace(browser.spaces.current.id) },
     "back-to-pin" to { tab -> if (tab.leftPin) browser.spaces.backToPin(tab)
       else browser.showBarMessage(Browser.BarMessage(if (tab.pinned) "This tab is on its pinned page" else "This tab is not pinned")) },

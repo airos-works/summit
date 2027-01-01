@@ -82,7 +82,7 @@ private val suggestions = listOf("⭐", "❤️", "🔥", "✅", "📌", "📝",
 internal fun TabLabelDialog(browser: Browser, edit: Browser.LabelEdit) {
   val tab = edit.tab
   val dismiss = { browser.labelEdit = null }
-  if (tab !in browser.tabs || (tab.private && browser.privateLocked)) {
+  if (tab !in browser.tabs || browser.hides(tab)) {
     LaunchedEffect(edit) { dismiss() }
     return
   }

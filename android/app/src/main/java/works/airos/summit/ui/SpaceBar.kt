@@ -33,9 +33,9 @@ internal fun SpaceBar(browser: Browser, onDone: () -> Unit) {
   val spaces = browser.spaces
   val current = spaces.current
   var parent by remember(current.id) { mutableStateOf("") }
-  val folder = spaces.pins[parent]?.takeIf { it.folder && (it.space == "*" || it.space == current.id) }
+  val folder = spaces.pins[parent]?.takeIf { it.folder && !it.hidden && (it.space == "*" || it.space == current.id) }
   val rows = spaces.pins.values.filter {
-    it.parent == (folder?.id ?: "") && (it.space == "*" || it.space == current.id)
+    !it.hidden && !current.shut && it.parent == (folder?.id ?: "") && (it.space == "*" || it.space == current.id)
   }
   var menu by remember { mutableStateOf(false) }
   var action by remember { mutableStateOf("") }
@@ -59,6 +59,10 @@ internal fun SpaceBar(browser: Browser, onDone: () -> Unit) {
           leadingIcon = if (space.color.isEmpty()) null else ({
             Box(Modifier.size(10.dp).background(groupColor(space.color), CircleShape))
           }),
+          trailingIcon = if (!space.lock) null else ({
+            Icon(SummitIcons.Lock, if (space.shut) "Locked" else "Unlocked", Modifier.size(16.dp),
+              tint = LocalContentColor.current.copy(alpha = if (space.shut) 1f else 0.5f))
+          }),
           label = { Text((space.icon + " " + space.name).trim(), Modifier.widthIn(max = 180.dp),
             maxLines = 1, overflow = TextOverflow.Ellipsis) })
       }
@@ -69,6 +73,10 @@ internal fun SpaceBar(browser: Browser, onDone: () -> Unit) {
     Box {
       IconButton(onClick = { menu = true }) { Icon(SummitIcons.More, "Space options") }
       DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+        if (current.shut) DropdownMenuItem(text = { Text("Unlock space") }, onClick = {
+          menu = false
+          browser.spaceLocks.unlock(current)
+        }) else {
         DropdownMenuItem(text = { Text("Rename space") }, onClick = { choose("Rename space", current.id) })
         DropdownMenuItem(text = { Text("Close unpinned tabs") }, onClick = {
           menu = false
@@ -79,11 +87,25 @@ internal fun SpaceBar(browser: Browser, onDone: () -> Unit) {
           spaces.returnPins()
         })
         DropdownMenuItem(text = { Text("Archive unused tabs") }, onClick = { choose("Hours", current.id) })
+        DropdownMenuItem(text = { Text(if (current.lock) "Lock space now" else "Lock this space…") }, onClick = {
+          menu = false
+          browser.spaceLocks.lock(current)
+        })
+        if (current.lock) DropdownMenuItem(text = { Text("Lock options…") }, onClick = {
+          menu = false
+          browser.spaceLocks.editing = current
+        })
         DropdownMenuItem(text = { Text("Delete space") }, enabled = spaces.list.size > 1,
           onClick = { choose("Delete space", current.id) })
         DropdownMenuItem(text = { Text("Copy links") }, onClick = {
           menu = false
           spaces.copySpace(current.id)
+        })
+        DropdownMenuItem(text = { Text("New folder") }, onClick = { choose("New folder", folder?.id ?: "") })
+        }
+        if (spaces.gone.isNotEmpty()) DropdownMenuItem(text = { Text("Unlock the tabs of a deleted space") }, onClick = {
+          menu = false
+          browser.spaceLocks.unlockGone()
         })
         DropdownMenuItem(text = { Text("Export spaces") }, onClick = {
           menu = false
@@ -91,7 +113,6 @@ internal fun SpaceBar(browser: Browser, onDone: () -> Unit) {
           browser.leftForResult = true
           if (runCatching { export.launch("spaces.html") }.isFailure) browser.leftForResult = false
         })
-        DropdownMenuItem(text = { Text("New folder") }, onClick = { choose("New folder", folder?.id ?: "") })
         DropdownMenuItem(text = { Text("Import from Arc") }, onClick = { menu = false; importing = true })
         if (spaces.canUndo) DropdownMenuItem(text = { Text("Undo import") }, onClick = {
           menu = false
@@ -202,7 +223,7 @@ private fun PinOptions(browser: Browser, pin: Spaces.Pin, dismiss: () -> Unit, o
           TextButton(onClick = { move("*") }) { Text("Favorites") }
         }
         items(spaces.list) { space -> TextButton(onClick = { move(space.id) }) { Text(space.name) } }
-        items(spaces.pins.values.filter { it.folder && it.id != pin.id }) { target ->
+        items(spaces.pins.values.filter { it.folder && !it.hidden && it.id != pin.id }) { target ->
           TextButton(onClick = { move(target.space, target.id) }) {
             Icon(SummitIcons.Folder, "Folder")
             Text(target.title)

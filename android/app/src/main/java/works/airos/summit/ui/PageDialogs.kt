@@ -89,7 +89,7 @@ internal fun FormResendDialog(browser: Browser, question: FormResends.Question) 
 @Composable
 internal fun PageDialogs(browser: Browser) {
   val tab = browser.selected
-  val hidden = tab == null || (tab.private && browser.privateLocked)
+  val hidden = tab == null || browser.hides(tab)
   browser.speech.missing?.let { MissingVoiceDialog(browser.speech, it) }
   browser.source?.let { source ->
     if (source.tab !== tab || hidden) LaunchedEffect(source) { browser.source = null }

@@ -45,7 +45,7 @@ import works.airos.summit.core.SummitCore
 @Composable
 internal fun HistoryButton(browser: Browser, tab: Tab?, forward: Boolean) {
   var pages by remember(tab?.id) { mutableStateOf<List<PageHistory.Entry>>(emptyList()) }
-  val enabled = tab != null && if (forward) tab.canGoForward else browser.canGoBack(tab)
+  val enabled = tab != null && !browser.hides(tab) && if (forward) tab.canGoForward else browser.canGoBack(tab)
   fun list() {
     if (enabled && tab != null) pages = PageHistory.pages(browser, tab, forward)
   }
