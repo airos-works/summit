@@ -1,5 +1,5 @@
 // Run with the URL printed by tests/windows/proxy-script.py.
-#include "SystemProxy.h"
+#include "windows/SystemProxy.h"
 #include <cstdio>
 
 int main(int argc, char** argv)

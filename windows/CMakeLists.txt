@@ -123,7 +123,8 @@ add_executable(AudioTempoTests "${root}/tests/windows/AudioTempoTests.cpp" "${pl
 target_include_directories(AudioTempoTests PRIVATE "${platform}" "${media}/include")
 target_link_libraries(AudioTempoTests PRIVATE "${media}/lib/avfilter.lib" "${media}/lib/avutil.lib")
 add_executable(AutoProxyTests "${root}/tests/windows/AutoProxyTests.cpp")
-target_include_directories(AutoProxyTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+# Keep windows/Share.h from shadowing the CRT's <share.h> on Windows.
+target_include_directories(AutoProxyTests PRIVATE "${root}")
 target_link_libraries(AutoProxyTests PRIVATE summit_requests advapi32)
 add_executable(PlaybackTimerTests "${root}/tests/windows/PlaybackTimerTests.cpp")
 target_include_directories(PlaybackTimerTests PRIVATE "${platform}")

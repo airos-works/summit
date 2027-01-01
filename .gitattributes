@@ -13,3 +13,8 @@ docs/translation-runtime-notices.txt whitespace=-blank-at-eol,cr-at-eol
 engine/windows/*.patch whitespace=-blank-at-eol,-space-before-tab
 tests/fuzz/corpus/** -text -whitespace
 tests/engine/corpus/** -text -whitespace
+# Search templates end at LF. The unpacked extension must match the archive byte for byte.
+resources/bangs/bangs.tsv text eol=lf
+tests/fixtures/extensions/package-icons/unpacked/*.json text eol=lf
+tests/fixtures/extensions/package-icons/unpacked/*.js text eol=lf
+tests/fixtures/extensions/package-icons/unpacked/icons/*.svg text eol=lf
