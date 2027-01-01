@@ -39,5 +39,23 @@ for (const whitespace of ["normal", "pre-wrap", "pre-line"]) {
         }
     }
 }
+// The same text can have several cached sets of widths. Revisit earlier
+// sizes after growing the font list past its initial allocation.
+box.style.whiteSpace = "normal";
+const sample = "This |line |wraps |differently |at |different |sizes. ".repeat(6) + "End";
+const sizes = Array.from({ length: 24 }, (_, i) => 9 + i);
+const reference = sizes.map(size => {
+    box.style.fontSize = size + "px";
+    return geometry(sample, true);
+});
+for (const index of [...sizes.keys(), ...Array.from(sizes.keys()).reverse()]) {
+    box.style.fontSize = sizes[index] + "px";
+    box.replaceChildren();
+    void box.offsetHeight;
+    if (geometry(sample, false) !== reference[index]) {
+        document.title = "FAIL line breaks at " + sizes[index] + "px";
+        throw new Error(document.title);
+    }
+}
 document.title = "PASS";
 </script>

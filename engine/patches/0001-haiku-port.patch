@@ -422109,3 +422109,24 @@ index 2957c75..74d19d9 100644
      case WM_MOUSEWHEEL:
          lResult = onWheelEvent(hWnd, message, wParam, lParam, handled);
          break;
+diff --git a/Source/WebCore/layout/formattingContexts/inline/text/TextBreakingPositionCache.cpp b/Source/WebCore/layout/formattingContexts/inline/text/TextBreakingPositionCache.cpp
+index 50d0d74378042c5850144138170baae44a791d5d..105de0fb870469237232d7b98e50d41400816dad 100644
+--- a/Source/WebCore/layout/formattingContexts/inline/text/TextBreakingPositionCache.cpp
++++ b/Source/WebCore/layout/formattingContexts/inline/text/TextBreakingPositionCache.cpp
+@@ -101,8 +101,15 @@ void TextBreakingPositionCache::addWidths(const Key& key, const FontCascadeCache
+             break;
+         }
+     }
+-    if (!replaced)
++    if (!replaced) {
++#if USE(SUMMIT)
++        // Most text uses one font cascade. Start with a single full font
++        // key instead of sixteen. Keep normal growth if other fonts follow.
++        if (entry.widthsByFontCascade.isEmpty())
++            entry.widthsByFontCascade.reserveCapacity(1);
++#endif
+         entry.widthsByFontCascade.append(Entry::FontCascadeWidths { fontCascade, WTF::move(widthList) });
++    }
+ 
+     m_cachedContentSize += widthsBytes(entry);
+ }

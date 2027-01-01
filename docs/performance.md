@@ -1,5 +1,41 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 1 January 2027 — Memory for cached text widths
+
+WebCore can reuse line breaks for a passage set in different fonts.
+For each font it stores the widths with a key describing the font.
+The first set used to allocate space for 16 of these keys and width
+lists. Summit now reserves one slot on first use. Additional fonts
+keep the usual vector growth policy.
+
+The [text width page](../tools/bench/pages/text-width-cache.html)
+lays out 3,000 labels, replaces their text nodes with identical text
+and then removes the list. Each step has a performance mark. On Linux
+we used the page process ID from `SUMMIT_MARK_CPU_TRACE=1` to sample
+`Private_Clean` plus `Private_Dirty` in that process's `smaps_rollup`.
+These are mean increases over the warmed-up page, in KiB, across 32
+alternating pairs of fresh headless WPE browsers. The last column gives
+the standard error of the paired differences.
+
+| Mark | Before | After | Paired SE |
+| --- | ---: | ---: | ---: |
+| loaded | 21,733 | 21,593 | 419 |
+| reused | 37,493 | 31,845 | 210 |
+| removed | 38,537 | 32,913 | 193 |
+
+The second layout used less private memory in all 32 pairs. All 64
+runs reported 3,000 width hits with `SUMMIT_TEXT_BREAK_STATS=1`.
+One test cycled 160 labels through 100 font sizes and back. Across
+24 pairs, final private memory differed by less than 0.3 MiB and
+page-thread CPU by less than 1%. The [geometry test](../tests/engine/web/paragraph-measurement.html)
+also revisits 24 font sizes in reverse order.
+
+Speedometer 3.1 averaged 8.246 before and 8.278 after in 16 alternating
+pairs against 438aeae7a. The paired standard error was 0.031 points.
+This comparison shows no clear change in the score. Both Linux x86-64
+Release builds ran without LTO or PGO, with software rendering, ten
+iterations and all suites in a 1280 × 900 viewport, with tracing off.
+
 ## 1 January 2027 — Strings in UTF-16 JSON
 
 When JavaScriptCore recognizes a repeated property name, it can now
