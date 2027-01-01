@@ -115,7 +115,7 @@ private fun ContainerHistorySettings(browser: Browser) {
   Column(Modifier.padding(horizontal = 16.dp)) {
     Text("Own history", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
     Text("Start with an empty history, separate address suggestions and often visited sites. " +
-      "History and open tabs in these containers won’t sync. Bookmarks and Android autofill stay shared.",
+      "History and open tabs in these containers won’t sync. Bookmarks, closed tabs, downloads and Android autofill stay shared.",
       style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     for (container in Container.entries) {
       val on = container in browser.ownHistories
