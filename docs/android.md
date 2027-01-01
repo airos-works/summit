@@ -572,6 +572,10 @@ profile format matches the compiler's.
   the downloads. Meta+/ lists all of them.
 - **Ctrl+Enter and Alt+Enter** in the address field (#824): see
   [the browser's interface](browser-ui.md).
+- **A link from a pinned tab to another site** (#1358) opens in a preview over
+  it, so the pinned page stays. Links within the site, forms, scripts and
+  redirects stay in the tab
+  ([the rule](browser-ui.md#pinned-tabs-tab-clean-up-and-link-preview-632-633-645)).
 - **Saving fails** (#837), for example as the storage is full: the shared
   `ProfileWriter` tries again by itself, and a short message says so once, and
   once more when the changes are saved.

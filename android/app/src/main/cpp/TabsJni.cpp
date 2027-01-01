@@ -143,6 +143,11 @@ TABS_JNI(void, removeArchived)(JNIEnv* env, jclass, jstring address, jlong time)
         pages.erase(found);
 }
 
+TABS_JNI(jboolean, leavesPinnedSite)(JNIEnv* env, jclass, jstring page, jstring destination)
+{
+    return summit::LeavesPinnedSite(ToString(env, page), ToString(env, destination));
+}
+
 TABS_JNI(jlong, findOpenTab)(JNIEnv* env, jclass, jstring list, jstring url, jint container)
 {
     std::vector<summit::LoadedTab> tabs;

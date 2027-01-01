@@ -283,8 +283,8 @@ is `src/core/KeyFocus.h`, tested in `tests/KeyFocusTests.cpp`.
 
 ## Pinned tabs, tab clean-up and link preview (#632, #633, #645)
 
-On air/OS and on Linux (GNOME and KDE). The rules are shared in
-`src/core/TabHygiene.*` and `src/core/LinkPreview.h`, tested by
+On air/OS and on Linux (GNOME and KDE); Android has the second of the points
+below (#1358). The rules are shared in `src/core/TabHygiene.*` and `src/core/LinkPreview.h`, tested by
 `summit_tab_hygiene_tests`.
 
 **Pinned tabs hold their place (#632).**

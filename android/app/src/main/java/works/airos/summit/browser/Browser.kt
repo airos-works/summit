@@ -1500,6 +1500,18 @@ class Browser private constructor(private val appContext: Context) {
     return true
   }
 
+  /** A pinned tab keeps its page (#632, #1358): a link to another site opens in a preview over it, else in a tab beside it. */
+  private fun openBesidePin(tab: Tab, url: String): Boolean {
+    if (!tab.pinned || !tab.recorded || tab.visit != null || !tab.hasPage || !TabRules.leavesPinnedSite(tab.committedUrl, url)) return false
+    // Not from inside the engine's question about the link.
+    handler.post {
+      if (tab !in tabs) return@post
+      if (previewTarget(tab, url).isNotEmpty()) previewLink(tab, url)
+      else newTab(url, after = tab).openerId = tab.id
+    }
+    return true
+  }
+
   /** Gives the page view the keyboard focus (from the address field); false when it could not take it. */
   fun focusPage(): Boolean = view?.requestFocus() == true
 
@@ -1903,7 +1915,7 @@ class Browser private constructor(private val appContext: Context) {
         }
         if (externalLinks.handsOn(tab, url, request.isForMainFrame, request.hasGesture())) return true
         if (request.isForMainFrame && request.isLinkClick && !request.isRedirect
-          && (linkRules.openFromPage(tab, url) || switchToOpenTab(url, tab))) return true
+          && (linkRules.openFromPage(tab, url) || switchToOpenTab(url, tab) || openBesidePin(tab, url))) return true
         if (request.isForMainFrame && request.isLinkClick && !request.isRedirect) PrivacyNative.httpsOnlyReset(tab.id)
         // #529: the HTTPS-Only page's link, bounce tracking, link tracking protection, HTTPS-Only, Block scripts.
         if (privacy.pageNavigation(tab, page, url, request.method, request.isForMainFrame, request.hasGesture(),
