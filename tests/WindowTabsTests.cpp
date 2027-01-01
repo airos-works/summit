@@ -108,5 +108,56 @@ int main()
     check(source.TransferTo(target, { 106 }, {}, true) && source.TransferTo(target, { 107 }, {}, true)
         && target.strip.Find(106) && target.strip.Find(107)
         && target.strip.Find(106)->group != target.strip.Find(107)->group, "split groups keep independent identities");
+    WindowTabs desktop, other;
+    for (int id = 1; id <= 8; ++id) desktop.strip.Insert(id, desktop.strip.tabs.size());
+    for (int id = 20; id <= 23; ++id) other.strip.Insert(id, other.strip.tabs.size());
+    desktop.strip.SetPinned(1, true);
+    auto shelf = desktop.strip.AddToGroup({ 2, 3, 4, 5 }, 0, "Shelf");
+    auto project = desktop.strip.AddToGroup({ 3, 4, 5 }, 0, "Project", "blue", shelf);
+    auto pair = desktop.strip.AddToGroup({ 4, 5 }, 0, "Pair", "red", project);
+    desktop.strip.SetCollapsed(pair, true);
+    auto beside = desktop.strip.AddToGroup({ 6, 7 }, 0, "Beside");
+    check(desktop.Join(4, 5) && desktop.Tile({ 2, 3, 8 }, TileArrangement::Grid), "splits for moving a group");
+    auto* split = desktop.TilingOf(4);
+    if (!split) return 1;
+    split->leader = 4;
+    split->follower = 5;
+    auto original = desktop.strip;
+    check(!desktop.DropGroup(project, { 1 }) && !desktop.DropGroup(project, { 5, true })
+        && !desktop.DropGroup(project, { 0, false, pair }) && !desktop.DropGroup(pair, { 99 })
+        && desktop.strip == original, "no drop on pin, own tab, descendant or stale target");
+    check(desktop.DropGroup(project, { 2 }) && desktop.strip.Index(3) == 1 && desktop.strip.Index(2) == 4
+        && desktop.strip.FindGroup(project)->parent == shelf && !desktop.DropGroup(project, { 2 }),
+        "reorder inside parent, no duplicate move");
+    check(desktop.DropGroup(project, { 6, true }) && desktop.strip.Index(3) == desktop.strip.Index(7) + 1
+        && desktop.strip.FullTitle(pair) == "Project / Pair" && desktop.strip.Hidden(5),
+        "move after a whole sibling with folded descendants");
+    check(desktop.DropGroup(project, { 7 }) && desktop.strip.Index(4) + 1 == desktop.strip.Index(6)
+        && desktop.DropGroup(project, { 0, false, beside }) && desktop.strip.FindGroup(project)->parent == beside,
+        "edge moves beside a group, middle nests");
+    auto inbox = other.strip.AddToGroup({ 20, 21 }, 0, "Inbox");
+    auto deep = other.strip.AddToGroup({ 21 }, 0, "Deep", "green", inbox);
+    const auto beforeDrag = desktop.strip, beforeReceive = other.strip;
+    const auto members = desktop.strip.Members(project);
+    check(!desktop.TransferGroupTo(other, project, { 3, 4 }, { 22 })
+        && !desktop.TransferGroupTo(other, project, members, { 0, false, deep })
+        && !desktop.TransferGroupTo(other, project, members, { 999 }) && desktop.strip == beforeDrag
+        && other.strip == beforeReceive && desktop.TilingOf(4) && desktop.TilingOf(3),
+        "failed or incomplete group transfer is atomic");
+    check(desktop.TransferGroupTo(other, project, members, { 0, false, inbox })
+        && other.strip.FullTitle(other.strip.Find(4)->group) == "Inbox / Project / Pair"
+        && other.strip.Hidden(5) && other.strip.Index(3) == 2 && other.strip.Index(5) == 3
+        && other.strip.Index(4) == 4 && other.strip.Index(22) == 5
+        && desktop.strip.FindGroup(beside) && !desktop.strip.FindGroup(project),
+        "only the picked subtree moves and takes on its new parent");
+    check(other.TilingOf(4) && FollowerOf(*other.TilingOf(4), 4) == 5 && !desktop.TilingOf(4)
+        && !other.TilingOf(3) && desktop.TilingOf(2) && desktop.TilingOf(2)->Count() == 2,
+        "complete split travels and partial split stays with remaining panes");
+    check(desktop.TransferGroupTo(other, beside, desktop.strip.Members(beside), { 23, true })
+        && other.strip.Index(6) == other.strip.Index(23) + 1, "transfer to the end even when already appended");
+    auto moved = other.strip.Find(6)->group;
+    check(other.Join(23, 22) && other.DropGroup(moved, { 23 })
+        && other.strip.Index(7) + 1 == other.strip.Index(22) && other.DropGroup(moved, { 22, true })
+        && other.strip.Index(6) == other.strip.Index(23) + 1, "drop beside either pane keeps the split entry together");
     return failures ? 1 : 0;
 }

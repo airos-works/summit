@@ -137,6 +137,47 @@ public:
         return true;
     }
 
+    // At the edge of a tab, or in the middle of a group header. The
+    // caller checks that the target belongs to the same browsing mode.
+    struct GroupDrop {
+        int64_t tab = 0;
+        bool after = false;
+        int64_t into = 0;
+    };
+
+    bool DropGroup(int64_t group, GroupDrop drop)
+    {
+        return PlaceGroup(group, drop, false);
+    }
+
+    // Transfer exactly the subtree the user picked up. A partial transfer
+    // would split a group or take other tabs added while dragging. Work on
+    // copies so an invalid destination cannot leave a half-moved window.
+    bool TransferGroupTo(WindowTabs& target, int64_t group, const std::vector<int64_t>& ids, GroupDrop drop)
+    {
+        if (this == &target || ids.empty() || !group || strip.Members(group) != ids) return false;
+        auto from = *this, to = target;
+        const auto* moving = from.strip.FindGroup(group);
+        if (!moving || (moving->parent && !from.strip.PutGroup(group, 0))) return false;
+        if (!from.TransferTo(to, ids, {}, true)) return false;
+        // TransferTo assigns new group IDs. The picked-up group is now
+        // outermost, even if its first tab is in a subgroup.
+        const auto path = to.strip.Path(to.strip.Find(ids.front())->group);
+        if (path.empty() || !to.PlaceGroup(path.front(), drop, true)) return false;
+
+        // An entire split can travel with the group, including pane sizes
+        // and the follower. A split across the boundary stays in its window.
+        const std::set<int64_t> movingTabs(ids.begin(), ids.end());
+        for (const auto& item : tilings) {
+            auto tiles = item.Tabs();
+            if (std::all_of(tiles.begin(), tiles.end(), [&](auto id) { return movingTabs.contains(id); }))
+                to.tilings.push_back(item);
+        }
+        *this = std::move(from);
+        target = std::move(to);
+        return true;
+    }
+
     // Only the front end knows which pages are busy and in this space.
     bool Tidy(std::vector<TidyTab> candidates)
     {
@@ -237,6 +278,42 @@ public:
             tilings.push_back(std::move(item));
         }
         KeepTilesTogether();
+    }
+
+private:
+    bool PlaceGroup(int64_t group, GroupDrop drop, bool incoming)
+    {
+        if (drop.into) return !drop.tab && strip.PutGroup(group, drop.into);
+        const auto* moving = strip.FindGroup(group);
+        const auto* target = strip.Find(drop.tab);
+        if (!moving || !target || target->pinned) return false;
+        const auto path = strip.Path(target->group);
+        if (std::find(path.begin(), path.end(), group) != path.end()) return false;
+        // Stay in the parent when reordering among its children. Elsewhere
+        // become a top-level group. Only a header drop can introduce a parent.
+        const auto parent = std::find(path.begin(), path.end(), moving->parent);
+        const auto sibling = parent == path.end() ? path.begin() : parent + 1;
+        auto anchor = drop.tab;
+        if (sibling != path.end()) {
+            const auto members = strip.Members(*sibling);
+            anchor = drop.after ? members.back() : members.front();
+        } else if (auto* split = TilingOf(drop.tab)) {
+            // The strip draws adjacent panes as one entry. A drop beside
+            // an interior pane belongs outside the whole visible run.
+            auto at = strip.Index(drop.tab);
+            auto peer = [&](const auto& tab) {
+                return !tab.pinned && tab.group == target->group && split->Contains(tab.id);
+            };
+            if (drop.after) {
+                while (at + 1 < strip.tabs.size() && peer(strip.tabs[at + 1])) ++at;
+            } else {
+                while (at && peer(strip.tabs[at - 1])) --at;
+            }
+            anchor = strip.tabs[at].id;
+        }
+        const auto index = strip.Index(anchor) + (drop.after ? 1 : 0);
+        // A transfer has already appended the group, possibly at its destination.
+        return strip.MoveGroup(group, index, parent == path.end() ? 0 : *parent) || incoming;
     }
 };
 }

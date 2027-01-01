@@ -488,6 +488,19 @@ for a grid. Drag a divider to resize the panes. Switch panes with
 previous tab or separate a layout. Drag a tab over a page to preview a
 split. The nearest edge is measured relative to the pane's size.
 
+Drag a group header along the strip or sidebar. Drop on the first or
+second half of a tab to place the group before or after it. The middle
+half of another header nests the group inside it. Use either end of the
+header to reorder groups. Dropping a single tab on a header adds it to
+that group. Use Undo and Redo for moves within a window.
+
+On Mac you can also drag a group to another regular browser window in
+the same browsing mode. Its subgroups, collapsed headers, live pages and
+complete splits travel with it. If only part of a split moves, the pages
+left behind stay tiled when at least two remain. To reverse a move between
+windows, drag the group back. A drop is canceled if the group’s membership
+changes during the drag.
+
 On Mac, try [small windows and the link menu](apple-parity.md#small-windows-and-links).
 Press ⌘⌥N in a normal window to open a small one. Press the same keys
 there to move the live page back into a main window.

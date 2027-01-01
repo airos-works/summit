@@ -336,6 +336,7 @@ final class Browser: NSObject, ObservableObject {
     weak var nativeWindow: NSWindow?
     var requestWindow: ((WindowRequest) -> Void)?
     #endif
+    let stripID = UUID()
     var layout = SummitTabLayout()
     @Published var pendingBatch: TabBatch?
     @Published var captureMode: CaptureMode?
@@ -1684,7 +1685,8 @@ extension Browser {
     }
 
     @discardableResult
-    func transfer(_ pages: [Tab], to destination: Browser, merging: Bool = false, replacingBlank: Bool = false) -> Bool {
+    func transfer(_ pages: [Tab], to destination: Browser, merging: Bool = false, replacingBlank: Bool = false,
+                  groupMove: SummitGroupMove? = nil) -> Bool {
         guard let first = pages.first, destination !== self, nativeWindow != nil,
               peers(for: first).contains(destination), destination.panel == nil,
               destination.nativeWindow?.attachedSheet == nil, panel == nil || panel == .tabs,
@@ -1700,7 +1702,13 @@ extension Browser {
         let space = replacingBlank ? first.space : destination.active.space
         var pins = Set(destination.tabs.map(\.pinID))
         let unpin = pages.filter { !$0.pinID.isEmpty && !pins.insert($0.pinID).inserted }
-        guard layout.transfer(pages.numbers, to: destination.layout, unpin: unpin.numbers, keepGroups: merging) else { return false }
+        let selected = groupMove != nil && moving.contains(active) ? active! : first
+        if let groupMove {
+            guard !merging, !replacingBlank, pages.allSatisfy({ $0.pinID.isEmpty }),
+                  layout.transferGroup(groupMove, tabs: pages.numbers, to: destination.layout) else { return false }
+        } else {
+            guard layout.transfer(pages.numbers, to: destination.layout, unpin: unpin.numbers, keepGroups: merging) else { return false }
+        }
 
         cards.finish(self, commit: false)
         destination.cards.finish(destination, commit: false)
@@ -1751,7 +1759,7 @@ extension Browser {
             else { select(remaining[min(sourceIndex, remaining.count - 1)]) }
         }
         if !merging {
-            destination.select(first)
+            destination.select(selected)
             destination.nativeWindow?.deminiaturize(nil)
             destination.nativeWindow?.makeKeyAndOrderFront(nil)
         } else { destination.save() }

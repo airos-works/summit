@@ -36,6 +36,13 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) BOOL horizontal;
 @end
 
+typedef struct {
+    int64_t group;
+    int64_t tab;
+    bool after;
+    int64_t into;
+} SummitGroupMove;
+
 @interface SummitTabLayout : NSObject
 + (int64_t)nextID;
 + (NSArray<NSNumber *> *)highlight:(NSArray<NSNumber *> *)members active:(int64_t)active
@@ -57,6 +64,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSDictionary<NSNumber *, NSString *> *)restoreChange:(BOOL)redo;
 - (void)leaveSplitForSpace:(int64_t)tab NS_SWIFT_NAME(leaveSplitForSpace(_:));
 - (void)clearChanges;
+- (BOOL)moveGroup:(SummitGroupMove)move;
+- (BOOL)transferGroup:(SummitGroupMove)move tabs:(NSArray<NSNumber *> *)tabs to:(SummitTabLayout *)destination;
 - (BOOL)transfer:(NSArray<NSNumber *> *)numbers to:(SummitTabLayout *)destination
     unpin:(NSArray<NSNumber *> *)unpin keepGroups:(BOOL)keepGroups;
 @property(nonatomic, readonly) NSArray<NSNumber *> *cycleOrder;

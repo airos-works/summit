@@ -1123,6 +1123,26 @@ extension Browser {
         other.add(c, to: 0, title: "Drafts", parent: group)
         other.layout.collapse(group, state: true)
         other.layoutChanged()
+        let placeholder = other.newTab(background: true)
+        other.tile([b, c], as: "side-by-side")
+        other.select(c)
+        let drag = StripDrop.group(other.groupDrag(group))
+        guard dropOnStrip([drag], target: a, position: 1), active === c, paneTabs == [b, c],
+              other.tabs == [placeholder], !dropOnStrip([drag], target: a, position: 0),
+              layout.groups(tabs.numbers).contains(where: { $0.path == "Work" && $0.collapsed }) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        try await waitFor("group moved with both views") { web.window === originalWindow && c.view.window === originalWindow }
+        guard web === b.existingView, web.configuration.websiteDataStore === store, b.document == document,
+              try await web.evaluateJavaScript(draft + ".value") as? String == "pine Pine alpine pine",
+              other.dropOnStrip([.group(groupDrag(layout.groupOf(b.number)))], target: placeholder, position: 0),
+              other.active === c, other.paneTabs == [b, c], other.tabs == [b, c, placeholder] else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        try await waitFor("group returned") { web.window === other.nativeWindow && c.view.window === other.nativeWindow }
+        other.close(placeholder)
+        select(a)
+        print("Group transfer verified both live panes, draft, active tab, nested groups, folded state and cookie store")
         guard core.windows.count == 2 else { throw CocoaError(.fileReadUnknown) }
         mergeWindows()
         try await waitFor("merge") { other.nativeWindow == nil && b.browser === self && c.browser === self }
@@ -2225,6 +2245,58 @@ extension Browser {
         print("Spaces verified live draft, Back history, isolated stores, selection, privacy, group, split undo, pins and deletion")
     }
 
+    private func checkGroupDrops() async throws {
+        func decode<T: Transferable>(_ item: T) async throws -> StripDrop {
+            let provider = NSItemProvider()
+            provider.register(item)
+            return try await withCheckedThrowingContinuation { continuation in
+                _ = provider.loadTransferable(type: StripDrop.self) { continuation.resume(with: $0) }
+            }
+        }
+        let start = active!
+        let a = newTab(background: true), b = newTab(background: true), c = newTab(background: true)
+        let d = newTab(background: true), e = newTab(background: true)
+        let secret = newTab(hidden: true, background: true)
+        defer {
+            select(start)
+            for tab in [a, b, c, d, e, secret] { close(tab) }
+            layout.clearChanges()
+        }
+        add([a, b], to: 0, title: "Collection")
+        let outer = layout.groupOf(a.number)
+        add(b, to: 0, title: "Child", parent: outer)
+        let child = layout.groupOf(b.number)
+        add(d, to: 0, title: "Desk")
+        let desk = layout.groupOf(d.number)
+        layout.collapse(child, state: true)
+        layoutChanged()
+        let stale = groupDrag(outer)
+        let tab = try await decode(TabDrag(id: c.dragID))
+        guard dropOnHeader([tab], group: child, position: 0.5), groupMembers(child) == [b, c],
+              !dropOnStrip([.group(stale)], target: e, position: 1) else { throw CocoaError(.fileReadUnknown) }
+        let group = try await decode(groupDrag(outer))
+        // The shared undo stack combines actions within 100 ms. Separate
+        // the setup from the one drag whose undo state we want to check.
+        layout.clearChanges()
+        guard !dropOnStrip([group], target: secret, position: 0),
+              !dropOnHeader([group], group: child, position: 0.5),
+              dropOnHeader([group], group: desk, position: 0.9),
+              Array(tabs.suffix(6)) == [d, a, b, c, e, secret], layout.undoName == "Move Group" else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        restoreLayout(redo: false)
+        guard Array(tabs.suffix(6)) == [a, b, c, d, e, secret] else { throw CocoaError(.fileReadUnknown) }
+        restoreLayout(redo: true)
+        guard Array(tabs.suffix(6)) == [d, a, b, c, e, secret],
+              dropOnHeader([group], group: desk, position: 0.5),
+              layout.groups(tabs.numbers).contains(where: { $0.path == "Desk / Collection / Child" && $0.collapsed }),
+              dropOnStrip([group], target: e, position: 1),
+              groupMembers(desk) == [d], groupMembers(outer) == [a, b, c], active === start else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        print("Group drag verified tab and group providers, nesting, order, undo, redo, stale membership and private boundaries")
+    }
+
     // Verify the actual web views in the scene, not just the layout model.
     private func checkTabLayouts(port: UInt16) async throws {
         #if os(iOS)
@@ -2971,6 +3043,7 @@ extension Browser {
             try await checkSpaces(port: port)
             try await checkContainers(port: port)
             try await checkContainerHistory(port: port)
+            try await checkGroupDrops()
             try await checkTabLayouts(port: port)
             #if os(macOS)
             try await checkWindowTransfers(port: port)

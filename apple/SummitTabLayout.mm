@@ -173,10 +173,16 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
     _model.Untile(tab);
 }
 - (void)clearChanges { ++_arrangementVersion; _changes.Clear(); }
-- (BOOL)transfer:(NSArray<NSNumber *> *)numbers to:(SummitTabLayout *)destination
-    unpin:(NSArray<NSNumber *> *)unpin keepGroups:(BOOL)keepGroups
+- (BOOL)moveGroup:(SummitGroupMove)move
 {
-    if (!_model.TransferTo(destination->_model, Numbers(numbers), Numbers(unpin), keepGroups)) return NO;
+    auto next = _model;
+    if (!next.DropGroup(move.group, { move.tab, move.after, move.into })) return NO;
+    [self noteChange:@"Move Group"];
+    _model = std::move(next);
+    return YES;
+}
+- (void)didTransfer:(NSArray<NSNumber *> *)numbers to:(SummitTabLayout *)destination
+{
     ++_arrangementVersion;
     ++destination->_arrangementVersion;
     for (NSNumber *number in numbers) {
@@ -185,6 +191,18 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
     }
     _cycle.Cancel();
     destination->_cycle.Cancel();
+}
+- (BOOL)transferGroup:(SummitGroupMove)move tabs:(NSArray<NSNumber *> *)numbers to:(SummitTabLayout *)destination
+{
+    if (!_model.TransferGroupTo(destination->_model, move.group, Numbers(numbers), { move.tab, move.after, move.into })) return NO;
+    [self didTransfer:numbers to:destination];
+    return YES;
+}
+- (BOOL)transfer:(NSArray<NSNumber *> *)numbers to:(SummitTabLayout *)destination
+    unpin:(NSArray<NSNumber *> *)unpin keepGroups:(BOOL)keepGroups
+{
+    if (!_model.TransferTo(destination->_model, Numbers(numbers), Numbers(unpin), keepGroups)) return NO;
+    [self didTransfer:numbers to:destination];
     return YES;
 }
 

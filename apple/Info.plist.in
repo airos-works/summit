@@ -19,6 +19,11 @@
             <key>UTTypeDescription</key><string>Summit Tab</string>
         </dict>
         <dict>
+            <key>UTTypeIdentifier</key><string>works.airos.summit.tab-group</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+            <key>UTTypeDescription</key><string>Summit Tab Group</string>
+        </dict>
+        <dict>
             <key>UTTypeIdentifier</key><string>works.airos.summit.bookmark</string>
             <key>UTTypeConformsTo</key><array><string>public.data</string></array>
             <key>UTTypeDescription</key><string>Summit Bookmark</string>

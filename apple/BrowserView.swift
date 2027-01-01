@@ -1185,9 +1185,9 @@ struct TabChip: View {
                 RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false)
             }
         }
-        .dropDestination(for: TabDrag.self) { items, point in
+        .dropDestination(for: StripDrop.self) { items, point in
             let fraction = vertical ? point.y / 32 : point.x / 186
-            return browser.dropped(items, on: item, stripPosition: fraction)
+            return browser.dropOnStrip(items, target: item, position: fraction)
         } isTargeted: { targeted = $0 }
     }
 }

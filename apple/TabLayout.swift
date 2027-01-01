@@ -140,6 +140,65 @@ extension Browser {
         layoutChanged()
     }
 
+    func groupDrag(_ number: Int64) -> GroupDrag {
+        GroupDrag(window: stripID, group: number, members: groupMembers(number).map(\.dragID))
+    }
+
+    // Re-resolve both ends after the transfer provider finishes. In
+    // particular, don't move a tab that joined a group during the drag.
+    private func place(_ drag: GroupDrag, beside target: Tab, after: Bool, into parent: Int64 = 0) -> Bool {
+        guard target.browser === self, tabs.contains(target), target.space == active.space, target.pinID.isEmpty,
+              let source = profile.browsers.first(where: { $0.stripID == drag.window }) else { return false }
+        let moving = source.groupMembers(drag.group)
+        guard !moving.isEmpty, moving.count == source.layout.members(drag.group).count,
+              moving.map(\.dragID) == drag.members, moving.allSatisfy({
+                  $0.browser === source && $0.pinID.isEmpty && $0.hidden == target.hidden
+              }) else { return false }
+        let move = SummitGroupMove(group: drag.group, tab: parent == 0 ? target.number : 0, after: after, into: parent)
+        if source === self {
+            guard layout.moveGroup(move) else { return false }
+            layoutChanged()
+            return true
+        }
+        #if os(macOS)
+        guard source.active.hidden == target.hidden, active.hidden == target.hidden,
+              source.nativeWindow?.attachedSheet == nil else { return false }
+        return source.transfer(moving, to: self, groupMove: move)
+        #else
+        return false
+        #endif
+    }
+
+    func dropOnHeader(_ items: [StripDrop], group: Int64, position: CGFloat) -> Bool {
+        let members = groupMembers(group)
+        guard items.count == 1, let first = members.first, let last = members.last,
+              members.count == layout.members(group).count,
+              members.allSatisfy({ $0.hidden == first.hidden }) else { return false }
+        switch items[0] {
+        case .tab(let item):
+            guard let tab = matching(first).first(where: { $0.dragID == item.id }),
+                  tab.pinID.isEmpty, layout.groupOf(tab.number) != group else { return false }
+            add(tab, to: group)
+            return true
+        case .group(let drag):
+            if position >= 0.25 && position <= 0.75 {
+                return place(drag, beside: first, after: false, into: group)
+            }
+            let after = position > 0.75
+            return place(drag, beside: after ? last : first, after: after)
+        }
+    }
+
+    func dropOnStrip(_ items: [StripDrop], target: Tab, position: CGFloat, pane: Bool = false) -> Bool {
+        guard items.count == 1 else { return false }
+        switch items[0] {
+        case .tab(let item):
+            return dropped([item], on: target, stripPosition: pane ? nil : position)
+        case .group(let drag):
+            return place(drag, beside: target, after: position > 0.5)
+        }
+    }
+
     func dropped(_ items: [TabDrag], on target: Tab, stripPosition: CGFloat? = nil, edge: String = "") -> Bool {
         guard items.count == 1 else { return false }
         #if os(macOS)
@@ -168,6 +227,25 @@ struct TabDrag: Codable, Transferable {
     static let contentType = UTType(exportedAs: "works.airos.summit.tab")
     static var transferRepresentation: some TransferRepresentation {
         CodableRepresentation(contentType: contentType).visibility(.ownProcess)
+    }
+}
+
+// Group drags are distinct from individual tabs. Page tile targets and
+// bookmark folders must never treat a group as a single page.
+struct GroupDrag: Codable, Transferable {
+    let window: UUID
+    let group: Int64
+    let members: [UUID]
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: UTType(exportedAs: "works.airos.summit.tab-group")).visibility(.ownProcess)
+    }
+}
+
+enum StripDrop: Transferable {
+    case tab(TabDrag), group(GroupDrag)
+    static var transferRepresentation: some TransferRepresentation {
+        ProxyRepresentation(importing: { (item: TabDrag) in Self.tab(item) })
+        ProxyRepresentation(importing: { (item: GroupDrag) in Self.group(item) })
     }
 }
 
@@ -378,6 +456,8 @@ struct GroupChip: View {
     let group: SummitTabRow
     let vertical: Bool
     let collapsed: Bool
+    @State private var size = CGSize.zero
+    @State private var targeted = false
     private var color: Color {
         let rgb = group.rgb
         return Color(red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
@@ -404,11 +484,17 @@ struct GroupChip: View {
         .help(group.path)
         .accessibilityLabel(group.path)
         .contextMenu { GroupActions(browser: browser, group: group) }
-        .dropDestination(for: TabDrag.self) { items, _ in
-            guard let item = items.first, let tab = browser.tabs.first(where: { $0.dragID == item.id }) else { return false }
-            browser.add(tab, to: group.number)
-            return true
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+        .draggable(browser.groupDrag(group.number))
+        .overlay {
+            if targeted {
+                RoundedRectangle(cornerRadius: 7).strokeBorder(color, lineWidth: 2).allowsHitTesting(false)
+            }
         }
+        .dropDestination(for: StripDrop.self) { items, point in
+            let position = vertical ? point.y / max(1, size.height) : point.x / max(1, size.width)
+            return browser.dropOnHeader(items, group: group.number, position: position)
+        } isTargeted: { targeted = $0 }
     }
 }
 
@@ -454,7 +540,10 @@ private struct PaneChip: View {
         .tabDetails(item, in: browser)
         .contextMenu { TabActions(browser: browser, item: item) }
         .draggable(TabDrag(id: item.dragID))
-        .dropDestination(for: TabDrag.self) { values, _ in browser.dropped(values, on: item) }
+        .dropDestination(for: StripDrop.self) { values, point in
+            let position = vertical ? point.y / max(1, height - 2) : point.x / max(1, width - 2)
+            return browser.dropOnStrip(values, target: item, position: position, pane: true)
+        }
     }
 }
 

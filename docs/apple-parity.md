@@ -20,7 +20,7 @@ companion files. See [the desktop interface](browser-ui.md),
 | Switching to an open page | **Settings → Switch to an open page** defaults to Off. Choose the current window or any ordinary window in this profile. Try a primary click on a link that opens a new tab and a web address from another app. | Compare links inside frames and minimized windows. A destination in another container follows its routing rule. |
 | Tab selection | Control-Tab and Control-Shift-Tab cycle through shown tabs. ⌘1 to ⌘8 select by number and ⌘9 selects the last. Search in the address field to switch to an open tab. | Check shortcut dispatch while typing in a web page. |
 | Tab cards | Hover or choose **Show Tab Details**. Hold Control-Tab for a switcher with optional most-recently-used order. In-memory previews exclude private and visible pages. The details card shows a web process's footprint when available. | Check the shared-process count with multiple windows. Mute Tab silences the entire WebKit page. Verify pointer transitions between tabs and cards, and keyboard focus. |
-| Names, icons and groups | Use **Tabs → Rename Tab and Change Icon** or **Add Tab to Group**. Group headers collapse, retain the selection, and offer color, name, nesting, sorting, ungroup and close actions. Drag a tab to a group header to add it. | Compare group movement by dragging, keyboard actions and close/reopen of whole groups. |
+| Names, icons and groups | Use **Tabs → Rename Tab and Change Icon** or **Add Tab to Group**. Group headers collapse, retain the selection, and offer color, name, nesting, sorting, ungroup and close actions. Drag a tab onto a header to add it. Drag a whole group to reorder, nest or move it to another window. | Compare pointer targets in both strip orientations, keyboard actions and close/reopen of whole groups. |
 | Cleanup and undo | **Tabs → Tidy Tabs** uses the shared website and title rules. Undo and redo cover grouping, sorting and tiling changes. A 20-second Undo notice reopens a regular group or batch. Reopen Closed Tab is separate. | Compare undo of pins, individual names, multiple changes and redo of close operations with `BrowserWindowTabChanges.cpp`. |
 | Two or four pages | **Window → Tiling → Tile With** adds a page. **Tile Four Tabs** makes a grid of four consecutive tabs. On a group header choose **Tile Group** for its first four members. Switch between grid, stacked and side by side. | Core tests cover up to sixteen pages. Four is the largest live layout in the automated Mac test. |
 | Split entries and custom arrangements | Adjacent tiles in one group share a strip entry. Drag onto the center of another tab to join, or to its leading or trailing quarter to reorder. Drop on a page edge to split there. Drag the gap to resize. | Verify actual pointer targets, edge preview, pinned tabs, nested groups and full-screen transitions. The preview and drop share the air/OS relative edge calculation. |
@@ -187,8 +187,12 @@ queries are separate from the live project folders on air/OS.
    and move the divider. Try Undo and Redo. Open a private tab and verify
    it cannot join the regular group or split. Check again after relaunch.
 4. Enter text in a form, move the tab to a new window and try Back and
-   Forward. Drop a second tab on its strip. Group the two pages. Merge
-   into the first window and verify selection, group nesting and content.
+   Forward. Drop a second tab on its strip. Group and tile the two pages.
+   Move the header beside another group, undo, redo and drag it onto
+   the middle of that header. Try the same gestures with vertical tabs.
+   Drag the group back to the original window. Check focus, both panes
+   and the draft. Move it back and use Merge All Windows. Verify
+   selection, group nesting and content.
    Repeat in private browsing and check that no private page is restored.
 5. Select a phrase in a web page. Copy a link with a highlight from Edit
    and open it in a fresh tab. Check the selected passage, existing URL

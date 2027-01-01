@@ -57,6 +57,31 @@ int main()
             CHECK(![layout restoreChange:NO].count && ![layout tiles:8].count);
         }
         @autoreleasepool {
+            auto layout = [SummitTabLayout new];
+            NSArray *ids = @[@21, @22, @23, @24];
+            [layout sync:ids pins:@[]];
+            auto group = [layout groupTabs:@[@22, @23] into:0 title:@"Team" parent:0];
+            CHECK(([layout tile:@[@22, @23] arrangement:@"side-by-side"]));
+            [layout collapse:group state:YES];
+            [layout clearChanges];
+            const auto version = layout.arrangementVersion;
+            CHECK((![layout moveGroup:SummitGroupMove { group, 23, true, 0 }]));
+            CHECK(layout.arrangementVersion == version && !layout.undoName.length);
+            CHECK(([layout moveGroup:SummitGroupMove { group, 21, false, 0 }]));
+            CHECK(([layout.order isEqual:@[@22, @23, @21, @24]] && [layout.undoName isEqual:@"Move Group"]));
+            [layout restoreChange:NO];
+            CHECK([layout.order isEqual:ids] && [layout groups:ids].firstObject.collapsed);
+            [layout restoreChange:YES];
+            CHECK(([layout.order isEqual:@[@22, @23, @21, @24]] && [layout tiles:22].count == 2));
+            auto destination = [SummitTabLayout new];
+            [destination sync:@[@25] pins:@[]];
+            auto move = SummitGroupMove { group, 25, true, 0 };
+            CHECK(![layout transferGroup:move tabs:@[@22] to:destination]);
+            CHECK(([layout transferGroup:move tabs:@[@22, @23] to:destination]));
+            CHECK(([destination.order isEqual:@[@25, @22, @23]] && [layout.order isEqual:@[@21, @24]]));
+            CHECK([destination groups:destination.order].firstObject.collapsed && [destination tiles:23].count == 2);
+        }
+        @autoreleasepool {
             auto selection = [SummitTabLayout highlight:@[@2] active:2 target:1 selected:YES];
             CHECK([selection isEqualToArray:(@[@2, @1])]);
             selection = [SummitTabLayout highlight:selection active:2 target:2 selected:NO];
