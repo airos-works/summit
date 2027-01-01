@@ -925,8 +925,8 @@ void Window::command(unsigned id)
     case Downloads: toggleDownloads(); break;
     case ClearHistory:
         if (const auto chosen = askWhatToClear(hwnd)) {
-            const bool saved = app.forgetHistory(chosen->since);
-            app.forgetForms(chosen->since);
+            const bool saved = app.forgetHistory(chosen->since, chosen->container);
+            app.forgetForms(chosen->since, chosen->container);
             app.bookmarkPages->reload(kPrivacyReportPage);
             if (chosen->downloads) app.downloads->clear();
             app.tools->changed();
@@ -1741,9 +1741,10 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             // cleared goes at the next start.
             if (app.profile.clearOnQuit.contains("history")) app.forgetHistory();
             if (app.profile.clearFormsOnQuit) app.forgetForms();
-            else if (app.sync) app.sync->forms().Flush();
+            else app.flushForms();
             if (app.profile.clearOnQuit.contains("downloads")) app.downloads->clearForQuit();
             app.writer.Flush();
+            if (app.ownHistories) app.ownHistories->Flush();
         }
         return 0;
     case WM_QUERYENDSESSION:

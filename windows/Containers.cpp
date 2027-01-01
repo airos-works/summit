@@ -325,6 +325,7 @@ void Containers::forget(uint32_t id)
     // Its closed and cleaned tabs would open again outside it.
     changed |= profile.ForgetContainers([id](uint32_t container) { return container == id; });
     if (app.sinceLastVisit) app.sinceLastVisit->forgetContainer(id);
+    if (app.ownHistories) app.ownHistories->Removed(id);
     madeAt.erase(id);
     closedAt.erase(id);
     if (changed) app.schedule();

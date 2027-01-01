@@ -639,8 +639,15 @@ A container's tabs keep cookies, site storage, the HTTP cache and connections of
   **New Container**, **Edit**, **Clear Data** and **Delete**, and the sites. A synced rule for a container that is
   missing here waits, and is shown so.
 * Private and Tor windows have none. Clearing cookies and site data, also when Summit quits, clears every container.
-  Tracking prevention, the sites with cross-site cookies and the proxy hold for all. Passwords, history,
-  bookmarks and extensions are the profile's.
+  Tracking prevention, the sites with cross-site cookies and the proxy hold for all. Passwords, history (unless the
+  container has its own), bookmarks and extensions are the profile's.
+* **Own history** (#1318, Settings › Containers, off at first). The pages visited in the container's tabs, their
+  suggestions, where typed addresses led and what is typed into forms are then the container's alone. Turning it off asks
+  whether its pages go to the shared history or are deleted; Cancel is the default. The History window then has a choice
+  (all, the shared one, or one container's) and a column with the container. Clear history clears all of them unless one
+  is chosen; clearing on quit and Forget this site cover all, and deleting the container deletes its history. It is not
+  synced, and neither are the open tabs of such a container. Extensions see the shared history only, but clear all.
+  `windows/ContainerHistory.cpp` decides which history a tab's pages belong to.
 * **A space's container** (#1033): **Container for new tabs** in a space's menu comes before the choice in Settings. A new
   space takes the container of the tab on show. A pin keeps its container by name ([spaces.md](spaces.md)).
 

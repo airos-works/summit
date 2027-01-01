@@ -273,7 +273,7 @@ const std::vector<Setting> kSettings {
         "New container", "New Container", "New Container"},
     {"container-sites", "Sites that always open in a container", "containers", "assign site, always opens here", All4, "Always opens here",
         "Add a site that always opens here", "Add Site"},
-    {"container-history", "Own history of a container", "containers", "separate history, suggestions, form values, keep apart", D, "Own history", "New Container", "New Container"},
+    {"container-history", "Own history of a container", "containers", "separate history, suggestions, form values, keep apart", All4, "Own history", "New Container", "New Container", "Own history"},
 
     // History and data.
     {"clear-history", "Clear history", "data", "delete history, clear browsing data, erase", All4, "Clear history",

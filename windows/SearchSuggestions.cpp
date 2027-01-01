@@ -52,8 +52,8 @@ void Palette::suggestSearches(AddressMatches& matches)
     }
     if (window.unrecorded() || window.tor || site.Active() || !OwnConnectionAllowed("search-suggestions")) return;
     askedEngine = SuggestionSearchEngine(false, false);
-    const auto step = searches.Typed(text, askedEngine, milliseconds(), [&profile](std::string_view word) {
-        return profile.bookmarks.ResolveKeyword(word).has_value() || StartsLocalName(profile.history, word)
+    const auto step = searches.Typed(text, askedEngine, milliseconds(), [&profile, &records = window.app.historyOf(window.tab())](std::string_view word) {
+        return profile.bookmarks.ResolveKeyword(word).has_value() || StartsLocalName(records.history, word)
             || StartsLocalName(profile.bookmarks.Pages(), word);
     });
     if (!step.request) {

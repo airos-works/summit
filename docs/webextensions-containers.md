@@ -202,7 +202,7 @@ applied in the main frame's navigation policy decision
 core rules; reloads and back/forward are not moved there either.
 
 Temporary containers, New tabs open in, the rules and Preferences ›
-Containers are in the air/OS, GNOME and KDE front ends (docs/linux.md
+Containers are in the air/OS, GNOME, KDE and Windows front ends (docs/linux.md
 describes the Linux menus and markers). Android has the four containers
 (#548, docs/android.md) but none of these yet. Matching and the move-once rules
 are in `src/core/ContainerRules.cpp` and tested on the host
@@ -260,7 +260,7 @@ in a jar of its own that no page reads; Summit has no such jar, and the
 shared one would hand it to the site). A container is
 the profile's in everything else: history, bookmarks, permissions,
 certificate exceptions and downloads are shared, as in Firefox. A container can
-have a history of its own (#1318, above; not on Windows yet).
+have a history of its own (#1318, above).
 
 Multi-Account Containers logs "menus.create(): identifier is already used"
 now and then: it recomputes its page menu on `tabs.onActivated` and on the

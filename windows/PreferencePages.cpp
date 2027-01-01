@@ -1043,10 +1043,10 @@ PreferencePage passwords(Application& app)
         { { L"Open", [&app](int) { showCards(owner(), app); } } }));
     rows.back().enabled = !!app.sync;
     rows.push_back(toggle(app, "form-history-enabled", L"Remember what you type into forms", app.profile.formHistory, L"Names, searches and other text, offered under the same field again. Never in private or Tor windows."));
-    const auto typed = app.sync ? app.sync->forms().Count() : 0;
+    const auto typed = app.formValues();
     rows.push_back(action("clear-form-history", L"Clear form history", typed ? (typed == 1 ? L"1 value is remembered." : std::to_wstring(typed) + L" values are remembered.") : std::wstring(L"Nothing is remembered."),
         { { L"Clear", [&app](int) {
-            app.sync->forms().Clear(0);
+            app.forgetForms();
             refreshPreferences();
         } } }));
     rows.back().enabled = typed > 0;

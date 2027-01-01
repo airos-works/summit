@@ -415,19 +415,19 @@ void Tab::connect()
         if (tab.window.app.extensions) tab.window.app.extensions->offer(tab);
         if (auto redirect = tab.window.app.typedWatch.Titled(tab.id, tab.arrivedURL(), tab.record.title,
                 int64_t(GetTickCount64())))
-            tab.window.app.profile.RememberTypedRedirect(*redirect, std::time(nullptr));
+            tab.window.app.changeHistory(tab, [&](Profile& records) { return records.RememberTypedRedirect(*redirect, std::time(nullptr)); });
         // WebKit can report a title after a short load has finished.
         if (!tab.awaitingTitle.empty() && tab.record.url == tab.awaitingTitle
             && !tab.record.title.empty() && tab.record.title != tab.record.url) {
             tab.awaitingTitle.clear();
             // History keeps no name and password of an address.
             const auto stored = WithoutUserInfo(tab.record.url);
-            for (auto& visit : tab.window.app.profile.history) {
-                if (visit.url != stored) continue;
-                if (visit.title.empty() || visit.title == visit.url)
-                    visit.title = tab.record.title;
-                break;
-            }
+            tab.window.app.changeHistory(tab, [&](Profile& records) {
+                const auto visit = std::ranges::find(records.history, stored, &PageRecord::url);
+                if (visit == records.history.end() || (!visit->title.empty() && visit->title != visit->url)) return false;
+                visit->title = tab.record.title;
+                return true;
+            });
         }
         tab.window.app.schedule();
     };
@@ -960,7 +960,7 @@ void Tab::committed()
     if (httpStatus >= 400) window.app.typedWatch.Closed(id);
     else if (!unrecorded())
         if (auto redirect = window.app.typedWatch.Committed(id, record.url, {}, int64_t(GetTickCount64())))
-            if (window.app.profile.RememberTypedRedirect(*redirect, std::time(nullptr))) window.app.schedule();
+            window.app.changeHistory(*this, [&](Profile& records) { return records.RememberTypedRedirect(*redirect, std::time(nullptr)); });
     sessionChanged = true;
     returning = false;
     protections.Clear();
@@ -997,10 +997,11 @@ void Tab::finished()
     if (window.app.translation) window.app.translation->loaded(*this);
     if (!failed && !unrecorded() && !readerActive) {
         window.titlePin(*this);
-        if (window.app.profile.Visit(savedPage()) && httpStatus < 400 && (record.title.empty() || record.title == record.url))
+        if (window.app.changeHistory(*this, [&](Profile& records) { return records.Visit(savedPage()); }) && httpStatus < 400 && (record.title.empty() || record.title == record.url))
             awaitingTitle = record.url;
         if (window.app.profile.hardenUnfamiliar) window.app.applyHardened(); // may be familiar now
-        if (auto* commands = window.app.extensions ? window.app.extensions->commands() : nullptr) commands->historyVisited(record.url);
+        // Extensions know the shared history only.
+        if (auto* commands = window.app.extensions && !window.app.hasOwnHistory(container) ? window.app.extensions->commands() : nullptr) commands->historyVisited(record.url);
         window.app.schedule();
     }
     changed();

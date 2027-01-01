@@ -1,12 +1,14 @@
 #include "Browser.h"
+#include "Containers.h"
 #include "DialogLook.h"
 #include "core/InternalPages.h"
 #include <commctrl.h>
+#include <windowsx.h>
 
 namespace summit::win {
 namespace {
 constexpr UINT_PTR filterTimer = 1;
-enum { Search = 310, Results, Count, Newer, Older };
+enum { Search = 310, Results, Count, Newer, Older, Which, WhichLabel };
 
 std::string lower(const std::string& text)
 {
@@ -29,7 +31,7 @@ std::wstring visitTime(int64_t seconds)
 }
 
 struct History {
-    Profile& profile;
+    Application& app;
     HistoryPage page;
     std::string chosen;
     bool filtering = false;
@@ -38,7 +40,11 @@ struct History {
     {
         filtering = false;
         KillTimer(dialog, filterTimer);
-        page = SelectHistoryPage(profile.history, {offset, utf8(windowText(GetDlgItem(dialog, Search)))}, lower);
+        HistoryPageQuery query { offset, utf8(windowText(GetDlgItem(dialog, Search))) };
+        const auto sources = app.historySources();
+        // All of them is the first choice.
+        if (const int at = ComboBox_GetCurSel(GetDlgItem(dialog, Which)); at > 0 && size_t(at) <= sources.size()) query.container = sources[size_t(at) - 1].container;
+        page = SelectHistoryOf(sources, query, lower);
         HWND list = GetDlgItem(dialog, Results);
         SendMessageW(list, WM_SETREDRAW, FALSE, 0);
         ListView_DeleteAllItems(list);
@@ -48,12 +54,26 @@ struct History {
             auto title = label(row);
             auto url = wide(DisplayText(row.url, 512));
             LVITEMW item {};
-            item.mask = LVIF_TEXT;
+            // The containers' dots are in their own column alone.
+            item.mask = LVIF_TEXT | LVIF_IMAGE;
+            item.iImage = I_IMAGENONE;
             item.iItem = index;
             item.pszText = when.data();
             ListView_InsertItem(list, &item);
             ListView_SetItemText(list, index, 1, title.data());
             ListView_SetItemText(list, index, 2, url.data());
+            if (const auto from = size_t(index) < page.containers.size() ? page.containers[size_t(index)] : 0)
+                for (size_t at = 0; at < sources.size(); ++at) {
+                    if (sources[at].container != from) continue;
+                    auto name = wide(DisplayText(sources[at].name, 60));
+                    LVITEMW where {};
+                    where.mask = LVIF_TEXT | LVIF_IMAGE;
+                    where.iItem = index;
+                    where.iSubItem = 3;
+                    where.iImage = int(at) - 1;
+                    where.pszText = name.data();
+                    ListView_SetItem(list, &where);
+                }
             ++index;
         }
         ListView_SetItemState(list, 0, LVIS_FOCUSED | LVIS_SELECTED, LVIS_FOCUSED | LVIS_SELECTED);
@@ -85,9 +105,35 @@ struct History {
                 info.pszText = const_cast<wchar_t*>(name);
                 ListView_InsertColumn(list, index, &info);
             };
-            column(0, L"Visited", 22);
-            column(1, L"Page", 34);
-            column(2, L"Address", 44);
+            auto& self = *reinterpret_cast<History*>(l);
+            const auto sources = self.app.historySources();
+            const bool several = sources.size() > 1;
+            column(0, L"Visited", several ? 20 : 22);
+            column(1, L"Page", several ? 30 : 34);
+            column(2, L"Address", several ? 32 : 44);
+            if (several) {
+                // Containers with a history of their own (#1318).
+                column(3, L"Container", 18);
+                const int side = MulDiv(16, int(GetDpiForWindow(list)), 96);
+                const auto dots = ImageList_Create(side, side, ILC_COLOR32, int(sources.size()), 0);
+                for (size_t at = 1; at < sources.size(); ++at) {
+                    const auto* one = self.app.containers->find(sources[at].container);
+                    const auto dot = containerDot(one ? one->color : "blue", false, side);
+                    ImageList_Add(dots, dot, nullptr);
+                }
+                ListView_SetImageList(list, dots, LVSIL_SMALL); // goes with the list
+                ListView_SetExtendedListViewStyleEx(list, LVS_EX_SUBITEMIMAGES, LVS_EX_SUBITEMIMAGES);
+                const auto box = GetDlgItem(dialog, Which);
+                ComboBox_AddString(box, L"All histories");
+                for (const auto& source : sources)
+                    ComboBox_AddString(box, source.container ? wide(DisplayText(source.name, 60)).c_str() : L"Shared history");
+                ComboBox_SetCurSel(box, 0);
+                // Beside the search, which gives it room.
+                RECT place {}, choice {};
+                GetWindowRect(GetDlgItem(dialog, WhichLabel), &choice);
+                GetWindowRect(GetDlgItem(dialog, Search), &place);
+                SetWindowPos(GetDlgItem(dialog, Search), nullptr, 0, 0, choice.left - place.left - side / 2, place.bottom - place.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            } else for (const int id : { int(Which), int(WhichLabel) }) ShowWindow(GetDlgItem(dialog, id), SW_HIDE);
             followTheme(dialog);
             reinterpret_cast<History*>(l)->show(dialog, 0);
             return TRUE;
@@ -117,6 +163,9 @@ struct History {
                 if (!SetTimer(dialog, filterTimer, 150, nullptr)) data->show(dialog, 0);
             }
             break;
+        case Which:
+            if (HIWORD(w) == CBN_SELCHANGE) data->show(dialog, 0);
+            break;
         case Newer: data->show(dialog, data->page.start >= kHistoryPageSize ? data->page.start - kHistoryPageSize : 0); break;
         case Older: data->show(dialog, data->page.start + kHistoryPageSize); break;
         case IDOK: {
@@ -138,7 +187,7 @@ struct History {
 void Window::showHistory()
 {
     dismiss();
-    History history {app.profile};
+    History history {app};
     if (DialogBoxParamW(nullptr, MAKEINTRESOURCEW(102), hwnd, History::proc, reinterpret_cast<LPARAM>(&history)) == IDOK)
         navigate(std::move(history.chosen));
 }

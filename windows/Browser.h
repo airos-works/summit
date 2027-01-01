@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Instance.h"
+#include "core/ContainerHistory.h"
 #include "core/HistorySwipe.h"
 #include "Paint.h"
 #include "TorService.h"
@@ -26,6 +27,7 @@
 #include "core/ChromeReveal.h"
 #include "core/EnergySaver.h"
 #include "core/FormResend.h"
+#include "core/InternalPages.h"
 #include "core/ScrollChrome.h"
 #include "core/SelectionSearch.h"
 #include "core/SidebarImport.h"
@@ -1605,8 +1607,27 @@ struct Application {
     void clearSitesSince(int64_t since, int64_t until, bool usedBefore, forgetting::SiteUses, std::function<void()> done);
     // History, recently closed tabs and what goes with them, all or since a
     // time (seconds since 1970); false when that is not saved.
-    bool forgetHistory(int64_t since = 0);
-    void forgetForms(int64_t since = 0);
+    // container: that one's own alone (0: the shared one); none: all.
+    bool forgetHistory(int64_t since = 0, std::optional<uint32_t> container = std::nullopt);
+    void forgetForms(int64_t since = 0, std::optional<uint32_t> container = std::nullopt);
+    // Containers with a history of their own (#1318, ContainerHistory.cpp):
+    // the one a tab's pages are looked up in, and the only way to change it.
+    // Of a container only its history and typedRedirects are in the Profile.
+    std::unique_ptr<ContainerHistories> ownHistories;
+    void openOwnHistories();
+    bool hasOwnHistory(uint32_t container) const;
+    const Profile& historyOf(const Tab*) const;
+    bool changeHistory(const Tab&, const std::function<bool(Profile&)>& change);
+    FormHistory* formsOf(const Tab*) const;
+    size_t formValues() const;
+    void flushForms();
+    std::vector<HistorySource> historySources() const;
+    forgetting::SiteUses siteUses() const;
+    std::string giveOwnHistory(uint32_t container);
+    std::string endOwnHistory(uint32_t container, bool merge);
+    std::wstring ownHistoryText(uint32_t container) const;
+    std::wstring endOwnHistoryText(uint32_t container) const;
+    bool clearOwnHistories(int64_t since, std::optional<uint32_t> container = std::nullopt);
     // Back and Forward of the open tabs lead to no cleared page (#915). Call it
     // before the session is saved. site: only lists that lead to it.
     void clearTabLists(const std::string& site = {});

@@ -7,6 +7,7 @@
 #include "MainThread.h"
 #include "Menu.h"
 #include "Palette.h"
+#include "PanelDialog.h"
 #include "Preferences.h"
 #include "SinceLastVisit.h"
 #include "Sync.h"
@@ -19,6 +20,7 @@
 #include <WebKit/WKString.h>
 #include <WebKit/WKWebsiteDataStoreRef.h>
 #include <commctrl.h>
+#include <windowsx.h>
 #include <algorithm>
 #include <ctime>
 
@@ -112,11 +114,12 @@ struct RangeAnswer {
     bool also;
 };
 
+// As on the other platforms (ClearRanges in linux/common).
+constexpr std::pair<const wchar_t*, int64_t> ranges[] = { { L"The last hour", 3600 }, { L"The last 24 hours", 86400 },
+    { L"The last 7 days", 7 * 86400 }, { L"The last 4 weeks", 28 * 86400 }, { L"Everything", 0 } };
+
 std::optional<RangeAnswer> askRange(HWND owner, const RangeQuestion& question)
 {
-    // As on the other platforms (ClearRanges in linux/common).
-    static constexpr std::pair<const wchar_t*, int64_t> ranges[] = { { L"The last hour", 3600 }, { L"The last 24 hours", 86400 },
-        { L"The last 7 days", 7 * 86400 }, { L"The last 4 weeks", 28 * 86400 }, { L"Everything", 0 } };
     constexpr int firstRange = 100;
     std::vector<TASKDIALOG_BUTTON> choices;
     for (const auto& [label, seconds] : ranges) choices.push_back({ firstRange + int(choices.size()), label });
@@ -141,12 +144,81 @@ std::optional<RangeAnswer> askRange(HWND owner, const RangeQuestion& question)
     const auto seconds = ranges[std::clamp(range - firstRange, 0, int(std::size(ranges)) - 1)].second;
     return RangeAnswer { seconds ? int64_t(std::time(nullptr)) - seconds : 0, also != FALSE };
 }
+
+// The question when containers have a history of their own (#1318): which.
+class HistoriesDialog final : public PanelDialog {
+public:
+    explicit HistoriesDialog(std::wstring words) : words(std::move(words)) { }
+    std::optional<ClearQuestion> ask(HWND owner)
+    {
+        if (run(owner, L"Clear history and form values", 440, 320) != IDOK) return std::nullopt;
+        return answer;
+    }
+
+private:
+    enum { Words = 10, Which, Range, Downloads };
+    std::wstring words;
+    std::vector<uint32_t> ids;
+    ClearQuestion answer {};
+    HWND choice(const wchar_t* label, int id)
+    {
+        add(L"STATIC", label, 0, -1);
+        return add(WC_COMBOBOXW, L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, id);
+    }
+    HWND create() override
+    {
+        add(L"STATIC", words, SS_NOPREFIX, Words);
+        const auto which = choice(L"&History", Which);
+        const auto sources = Application::shared->historySources();
+        ComboBox_AddString(which, (L"All " + std::to_wstring(sources.size()) + L" histories").c_str());
+        for (const auto& source : sources) {
+            ids.push_back(source.container);
+            ComboBox_AddString(which, source.container ? (L"Only " + wide(DisplayText(source.name, 60))).c_str() : L"Only shared history");
+        }
+        ComboBox_SetCurSel(which, 0);
+        const auto range = choice(L"&Time", Range);
+        for (const auto& [label, seconds] : ranges) ComboBox_AddString(range, label);
+        ComboBox_SetCurSel(range, 0);
+        add(L"BUTTON", L"Also clear the whole &downloads list", WS_TABSTOP | BS_AUTOCHECKBOX, Downloads);
+        add(L"BUTTON", L"&Clear history", WS_TABSTOP, IDOK);
+        add(L"BUTTON", L"Cancel", WS_TABSTOP | BS_DEFPUSHBUTTON, IDCANCEL);
+        SendMessageW(hwnd, DM_SETDEFID, IDCANCEL, 0);
+        return which;
+    }
+    void layout(int width, int height) override
+    {
+        const int margin = px(16), inside = width - 2 * margin, label = px(64), bottom = height - margin - px(30);
+        int y = margin;
+        const int tall = textHeight(font, words, inside);
+        place(Words, margin, y, inside, tall);
+        y += tall + px(14);
+        for (int id : { Which, Range }) {
+            PanelDialog::place(GetWindow(item(id), GW_HWNDPREV), margin, y + px(5), label, px(20));
+            place(id, margin + label, y, inside - label, px(240));
+            y += px(37);
+        }
+        place(Downloads, margin, y, inside, px(24));
+        const int cancel = buttonWidth(IDCANCEL), ok = buttonWidth(IDOK);
+        place(IDCANCEL, width - margin - cancel, bottom, cancel, px(30));
+        place(IDOK, width - margin - cancel - px(8) - ok, bottom, ok, px(30));
+    }
+    void command(int id, int) override
+    {
+        if (id != IDOK) return;
+        const auto seconds = ranges[size_t(std::max(0, ComboBox_GetCurSel(item(Range))))].second;
+        answer.since = seconds ? int64_t(std::time(nullptr)) - seconds : 0;
+        answer.downloads = Button_GetCheck(item(Downloads)) == BST_CHECKED;
+        if (const int at = ComboBox_GetCurSel(item(Which)); at > 0) answer.container = ids[size_t(at) - 1];
+        finish(IDOK);
+    }
+};
 }
 
 std::optional<ClearQuestion> askWhatToClear(HWND owner)
 {
     std::wstring text = L"The pages you visited, the tabs you closed and what you typed into forms in this time are forgotten. Bookmarks, site data and downloaded files stay.";
     if (const auto synced = formsSyncedText(); !synced.empty()) text += L"\n\n" + synced;
+    if (Application::shared->historySources().size() > 1) return HistoriesDialog(text).ask(owner);
     const auto answer = askRange(owner, { L"Clear history and form values", text.c_str(),
         L"Clear history", L"Also clear the whole downloads list" });
     if (!answer) return std::nullopt;
@@ -172,7 +244,7 @@ void Application::askToClearSiteData(HWND owner, bool everything)
     if (!answer) return;
 
     const int64_t since = answer->since, until = std::time(nullptr);
-    auto uses = everything && since ? forgetting::UsesOf(profile.history) : forgetting::SiteUses();
+    auto uses = everything && since ? siteUses() : forgetting::SiteUses();
     quitclearing::Pending::Clearing what { .kinds = { "cache" }, .since = since };
     if (everything) what.kinds.insert("cookies");
     if (everything && since && answer->also) what.kinds.insert("used-before");
@@ -292,8 +364,10 @@ void Application::clearTabLists(const std::string& site)
         }
 }
 
-bool Application::forgetHistory(int64_t since)
+bool Application::forgetHistory(int64_t since, std::optional<uint32_t> container)
 {
+    const bool own = container == 0u || clearOwnHistories(since, container);
+    if (container.value_or(0)) return own;
     if (pictures) pictures->forget();
     for (auto& window : windows) {
         if (window->palette) window->palette->forgetSearches();
@@ -324,15 +398,7 @@ bool Application::forgetHistory(int64_t since)
     };
     if (!error.empty()) scrubWhenSaved.push_back(clearCopy);
     Profile::ScrubBackups(path, clearCopy);
-    return error.empty();
-}
-
-// What was typed into forms, last used from since on (#1321). Written at once.
-void Application::forgetForms(int64_t since)
-{
-    if (!sync) return;
-    sync->forms().Clear(since);
-    sync->forms().Flush();
+    return error.empty() && own;
 }
 
 void Application::clearLeftOver()
@@ -403,7 +469,7 @@ void Application::clearUnfinished()
         clearing = true;
         ++leftOverClears;
         if (one.since) {
-            auto uses = data ? forgetting::UsesOf(profile.history) : forgetting::SiteUses();
+            auto uses = data ? siteUses() : forgetting::SiteUses();
             for (const auto& site : one.visited) uses[site].At(one.until);
             const auto sites = [this, one, uses = std::move(uses), done] {
                 if (one.kinds.contains("cookies")) clearSitesSince(one.since, one.until, one.kinds.contains("used-before"), uses, done);

@@ -156,6 +156,42 @@ private:
 };
 }
 
+// Turning it off asks what becomes of its pages; Cancel is what Enter and
+// Escape mean.
+static void setOwnHistory(uint32_t id, bool on)
+{
+    auto& app = *Application::shared;
+    const auto* container = app.containers ? app.containers->find(id) : nullptr;
+    if (!container || on == app.hasOwnHistory(id)) return refreshPreferences();
+    const auto name = shownName(container->name);
+    std::string error;
+    if (on) error = app.giveOwnHistory(id);
+    else {
+        bool merge = false;
+        if (const auto text = app.endOwnHistoryText(id); !text.empty()) {
+            const auto title = L"Turn off own history for “" + name + L"”?";
+            const TASKDIALOG_BUTTON buttons[] = { { 100, L"&Add to shared history" }, { 101, L"&Delete history" } };
+            TASKDIALOGCONFIG config { sizeof(config) };
+            config.hwndParent = preferencesWindow();
+            config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
+            config.dwCommonButtons = TDCBF_CANCEL_BUTTON;
+            config.pButtons = buttons;
+            config.cButtons = UINT(std::size(buttons));
+            config.nDefaultButton = IDCANCEL;
+            config.pszWindowTitle = L"Summit";
+            config.pszMainInstruction = title.c_str();
+            config.pszContent = text.c_str();
+            int answer = 0;
+            if (FAILED(showTaskDialog(&config, &answer, nullptr, nullptr)) || (answer != 100 && answer != 101)) return refreshPreferences();
+            merge = answer == 100;
+        }
+        error = app.endOwnHistory(id, merge);
+    }
+    refreshPreferences();
+    if (!error.empty())
+        showMessage(preferencesWindow(), (on ? L"Summit could not turn on the container’s history: " : L"Summit could not turn off the container’s history: ") + wide(error), L"Own history", MB_OK | MB_ICONWARNING);
+}
+
 PreferencePage containersPage(Application& app)
 {
     auto& self = *app.containers;
@@ -235,10 +271,34 @@ PreferencePage containersPage(Application& app)
             const auto* found = at(item);
             if (!found) return;
             const auto id = found->id;
-            if (!askQuestion(preferencesWindow(), L"Delete the container “" + shownName(found->name) + L"”?", wide(DeleteContainerText(false)), L"Delete")) return;
+            if (!askQuestion(preferencesWindow(), L"Delete the container “" + shownName(found->name) + L"”?", wide(DeleteContainerText(Application::shared->hasOwnHistory(id))), L"Delete")) return;
             if (auto* self = containers()) self->remove(id);
         }, true } };
     rows.push_back(std::move(list));
+
+    // A history of a container's own (#1318).
+    if (app.ownHistories && choices.size() > 2) {
+        PreferenceRow heading;
+        heading.kind = Kind::Heading;
+        heading.id = "container-history";
+        heading.title = L"Own history";
+        rows.push_back(std::move(heading));
+        PreferenceRow note;
+        note.kind = Kind::Note;
+        note.detail = L"The pages visited in such a container, their suggestions and what is typed into forms are kept apart. It begins empty, and is not synced; neither are the container’s open tabs.";
+        rows.push_back(std::move(note));
+        for (const auto& one : self.all()) {
+            if (self.temporary(one.id)) continue;
+            PreferenceRow own;
+            own.kind = Kind::Toggle;
+            own.id = "container-history-" + std::to_string(one.id);
+            own.title = L"Keep “" + shownName(one.name) + L"” apart";
+            own.detail = app.ownHistoryText(one.id);
+            own.on = app.hasOwnHistory(one.id);
+            own.toggle = [id = one.id](bool on) { setOwnHistory(id, on); };
+            rows.push_back(std::move(own));
+        }
+    }
 
     PreferenceRow sites;
     sites.kind = Kind::List;

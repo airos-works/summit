@@ -150,7 +150,7 @@ void Palette::build(bool complete)
     const auto now = std::time(nullptr);
     static const std::vector<PageRecord> none;
     // Private and Tor windows do not show where ordinary ones have been.
-    const auto& history = window.privateMode ? none : profile.history;
+    const auto& history = window.privateMode ? none : window.app.historyOf(window.tab()).history;
     if (site.Active()) {
         PaletteRow search;
         search.title = wide(DisplayText(trimmed, 200));
@@ -164,7 +164,7 @@ void Palette::build(bool complete)
     }
     const auto keyword = profile.bookmarks.ResolveKeyword(trimmed);
     auto matches = MatchAddress(history, profile.bookmarks.Pages(), text, now, kPages, complete && !keyword, profile.neverSuggest);
-    if (!window.unrecorded() && !keyword) AddTypedRedirects(matches, profile.typedRedirects, text, kPages, complete, profile.neverSuggest);
+    if (!window.unrecorded() && !keyword) AddTypedRedirects(matches, window.app.historyOf(window.tab()).typedRedirects, text, kPages, complete, profile.neverSuggest);
     const auto provider = SuggestionSearchEngine(window.tor, window.unrecorded());
     if (!keyword) {
         AddEmailSite(matches, trimmed, kPages);
@@ -389,7 +389,12 @@ bool Palette::removePage(int index)
 {
     if (!visible() || index < 0 || size_t(index) >= rows.size() || window.privateMode) return false;
     const auto& row = rows[size_t(index)];
-    if (!row.page() || !window.app.profile.RemoveSuggestion(row.text)) return false;
+    if (!row.page()) return false;
+    // From the history that the rows are of.
+    auto& app = window.app;
+    const auto* tab = window.tab();
+    const auto remove = [&](Profile& records) { return records.RemoveSuggestion(row.text); };
+    if (!(tab && app.hasOwnHistory(tab->container) ? app.changeHistory(*tab, remove) : remove(app.profile))) return false;
     window.announce(L"Removed from history");
     rebuild();
     window.app.schedule();
@@ -412,12 +417,11 @@ void Palette::rowMenu(int index, POINT screen)
 {
     if (index < 0 || size_t(index) >= rows.size() || window.privateMode || !rows[size_t(index)].page()) return;
     const auto url = rows[size_t(index)].text;
-    auto& profile = window.app.profile;
     const auto host = AddressHost(url);
     PopupMenu menu;
     menu.add(L"&Remove from history\tShift+Del", [this, index, url] {
         if (size_t(index) < rows.size() && rows[size_t(index)].text == url) removePage(index);
-    }, std::ranges::any_of(profile.history, [&](const auto& page) { return page.url == url; }));
+    }, std::ranges::any_of(window.app.historyOf(window.tab()).history, [&](const auto& page) { return page.url == url; }));
     menu.add(L"&Never suggest this site", [this, url] {
         if (!window.app.profile.NeverSuggest(url)) return;
         window.announce(L"This site is no longer suggested");

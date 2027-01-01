@@ -27,6 +27,7 @@ void clearCachesSince(int64_t since, std::function<void()> done);
 struct ClearQuestion {
     int64_t since;
     bool downloads;
+    std::optional<uint32_t> container {}; // its own history alone (0: the shared one); none: all
 };
 std::optional<ClearQuestion> askWhatToClear(HWND owner);
 // Beside a choice that clears form values (#1321): that sync deletes them on

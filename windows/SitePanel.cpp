@@ -599,6 +599,10 @@ void Application::forgetSiteRecords(const std::string& site)
         sync->forms().ForgetSites({ site });
         sync->forms().Flush();
     }
+    if (ownHistories) {
+        ownHistories->ForgetSite(site);
+        ownHistories->Flush();
+    }
     if (sinceLastVisit) sinceLastVisit->forgetSite(site);
     if (privacyReport) privacyReport->forgetSite(site);
     if (cleanedPage) cleanedPage->changed();

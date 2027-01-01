@@ -303,7 +303,7 @@ std::vector<sync::SyncedTab> tabsForSync(const Application& app)
     for (const auto& window : app.windows) {
         if (window->privateMode || window->tor || window->closing) continue;
         for (const auto& tab : window->tabs)
-            if (const auto page = tab->answeredPage(); !page.url.empty() && !tab->containerMissing()) tabs.push_back({ page.url, page.title, tab->lastUsed });
+            if (const auto page = tab->answeredPage(); !page.url.empty() && !tab->containerMissing() && !app.hasOwnHistory(tab->container)) tabs.push_back({ page.url, page.title, tab->lastUsed });
     }
     return tabs;
 }

@@ -349,6 +349,7 @@ Application::Application()
         containers->prepareTemporary();
         containers->resolveRules();
     }
+    openOwnHistories();
     if (startup.entry) startup.services = startup.now();
 }
 
