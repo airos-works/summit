@@ -241,12 +241,12 @@ void SinceLastVisit::track(Tab& tab)
     struct Context {
         SinceLastVisit* self;
         std::weak_ptr<bool> alive;
-        uint64_t window;
+        uint64_t window, tab;
         std::string uri;
         bool unrecorded;
         std::string partition;
     };
-    auto* context = new Context { this, fAlive, window, tab.url(), tab.unrecorded(),
+    auto* context = new Context { this, fAlive, window, tab.id(), tab.url(), tab.unrecorded(),
         sincelastvisit::ContainerPartition(tab.container()) };
     webkit_web_view_evaluate_javascript(tab.view(), sincelastvisit::TrackScript(), -1, HeldWorld(kWorld), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
@@ -256,10 +256,11 @@ void SinceLastVisit::track(Tab& tab)
             if (context->alive.expired())
                 return;
             auto* self = context->self;
-            const char* uri = webkit_web_view_get_uri(WEBKIT_WEB_VIEW(object));
+            // (Not the view's address: that can be one which was entered meanwhile.)
+            Tab* tab = self->fBrowser.findTab(context->tab);
             g_autofree char* text = value && jsc_value_is_string(value) ? jsc_value_to_string(value) : nullptr;
             // Another page since: not the one the person chose to track.
-            if (!text || !uri || context->uri != uri) {
+            if (!text || !tab || tab->view() != WEBKIT_WEB_VIEW(object) || !tab->showsPage() || tab->url() != context->uri) {
                 self->notice(context->window, "Summit could not read this page to track its changes.");
                 return;
             }
