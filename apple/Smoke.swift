@@ -2296,6 +2296,32 @@ extension Browser {
         print(tab.metrics)
         fflush(stdout)
         do {
+            #if os(macOS)
+            // Test the same capability with both forms of the shared
+            // encryptionScheme field. No license challenge or network.
+            if tab.metrics.contains("FairPlay: media keys available") {
+                let schemes = try await web.callAsyncJavaScript("""
+                    async function supports(encryptionScheme) {
+                        try {
+                            await navigator.requestMediaKeySystemAccess("com.apple.fps", [{
+                                initDataTypes: ["sinf"],
+                                videoCapabilities: [{contentType: 'video/mp4; codecs="avc1.42E01E"', encryptionScheme}]
+                            }]);
+                            return true;
+                        } catch (error) {
+                            if (error.name !== "NotSupportedError") throw error;
+                            return false;
+                        }
+                    }
+                    return [await supports("cbcs"), await supports("cenc")];
+                    """, arguments: [:], in: nil, contentWorld: .defaultClient)
+                guard schemes as? [Bool] == [true, false] else {
+                    print("Unexpected FairPlay scheme support", schemes ?? "-")
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                print("FairPlay accepted cbcs and declined cenc")
+            }
+            #endif
             guard let index = CommandLine.arguments.firstIndex(of: "--summit-smoke"),
                   CommandLine.arguments.indices.contains(index + 1) else { throw CocoaError(.fileNoSuchFile) }
             // Exercise the same silent H.264 clip as tests/windows/startup.html.

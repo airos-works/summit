@@ -25,6 +25,21 @@ def synchronize(path, added, removed=()):
 webcore = root / 'Source/WebCore'
 idls = list((webcore / 'Modules/sensors').glob('*.idl'))
 idls.extend([webcore / 'html/canvas/CanvasHitRegionOptions.idl', webcore / 'page/NavigatorContentUtils.idl'])
+# Sources.txt is also used by the CMake ports. A new unified binding
+# can appear there before Xcode knows how to generate its .cpp and .h.
+unified = (webcore / 'Sources.txt').read_text().splitlines()
+rules = (webcore / 'DerivedSources.make').read_text()
+project = (webcore / 'WebCore.xcodeproj/project.pbxproj').read_text()
+for name in ('MediaCapabilitiesKeySystemConfiguration', 'MediaCapabilitiesKeySystemTrackConfiguration'):
+    if f'JS{name}.cpp' not in unified:
+        continue
+    path = webcore / 'Modules/mediacapabilities' / f'{name}.idl'
+    if not path.is_file() or str(path.relative_to(webcore)) not in rules or f'/* {name}.h */' not in project:
+        raise SystemExit(f'Missing Xcode binding inputs for {name}')
+    idls.append(path)
+for header in ('page/FingerprintingCapabilitiesSummit.h', 'html/parser/SimpleHTMLCommentSummit.h'):
+    if (webcore / header).is_file() and header not in project:
+        raise SystemExit(f'Missing Xcode header map entry for {header}')
 synchronize(webcore / 'DerivedSources-input.xcfilelist',
             ['$(PROJECT_DIR)/' + str(path.relative_to(webcore)) for path in idls]
             + ['$(PROJECT_DIR)/css/SummitCSSValueKeywords.in'])

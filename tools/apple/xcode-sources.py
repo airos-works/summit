@@ -65,6 +65,14 @@ webcore = source / 'WebCore'
 sensors = sorted((webcore / 'Modules/sensors').glob('*.idl'))
 idls = [str(path.relative_to(webcore)) for path in sensors]
 idls += ['html/canvas/CanvasHitRegionOptions.idl', 'page/NavigatorContentUtils.idl']
+# Register additions from the shared patch only when present in this pin.
+# Sources.txt already compiles the generated media dictionaries.
+media = sorted((webcore / 'Modules/mediacapabilities').glob('MediaCapabilitiesKeySystem*.idl'))
+idls += [str(path.relative_to(webcore)) for path in media]
+headers = sorted(str(path.relative_to(webcore)) for path in (webcore / 'Modules/sensors').glob('*.h'))
+headers += [str(path.with_suffix('.h').relative_to(webcore)) for path in media]
+headers += [item for item in ('html/parser/SimpleHTMLCommentSummit.h', 'page/FingerprintingCapabilitiesSummit.h')
+            if (webcore / item).is_file()]
 makefile = webcore / 'DerivedSources.make'
 text = insert_before(makefile.read_text(), r'^    \$\(WebCore\)/html/canvas/CanvasGradient.idl ',
                      ['    $(WebCore)/' + item + ' ' + chr(92) for item in idls])
@@ -84,7 +92,7 @@ project('WebCore', [
     'platform/mediastream/TabAudioMixBuffer.h',
     'platform/mediastream/TabAudioOutput.h', 'platform/mediastream/TabCaptureVideoSource.h',
     'style/SummitRenderingCounters.h',
-] + sorted(str(path.relative_to(webcore)) for path in (webcore / 'Modules/sensors').glob('*.h')), [
+] + headers, [
     'page/SummitPageFreezing.cpp',
     '$(BUILT_PRODUCTS_DIR)/DerivedSources/WebCore/JSCanvasHitRegionOptions.cpp',
 ], private={'ContentExtensionURLConditions.h', 'DirectCanvasFrameSummit.h',

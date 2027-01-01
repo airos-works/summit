@@ -1910,3 +1910,14 @@ diff --git a/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp b/Source/WebKi
  {
      static bool enabled = [] {
          const char* value = std::getenv("SUMMIT_WHEEL_ROUTE_TRACE");
+diff --git a/Source/WebCore/platform/graphics/avfoundation/objc/CDMInstanceFairPlayStreamingAVFObjC.mm b/Source/WebCore/platform/graphics/avfoundation/objc/CDMInstanceFairPlayStreamingAVFObjC.mm
+--- a/Source/WebCore/platform/graphics/avfoundation/objc/CDMInstanceFairPlayStreamingAVFObjC.mm
++++ b/Source/WebCore/platform/graphics/avfoundation/objc/CDMInstanceFairPlayStreamingAVFObjC.mm
+@@ -362,3 +362,7 @@ bool CDMInstanceFairPlayStreamingAVFObjC::supportsMediaCapability(const CDMMediaCapability& capability)
+     // FairPlay only supports 'cbcs' encryption:
++#if USE(SUMMIT) && ENABLE(SUMMIT_ENCRYPTED_MEDIA_CAPABILITIES)
++    if (!capability.encryptionScheme.isNull() && capability.encryptionScheme != "cbcs"_s)
++#else
+     if (capability.encryptionScheme && capability.encryptionScheme.value() != CDMEncryptionScheme::cbcs)
++#endif
+         return false;
