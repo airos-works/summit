@@ -129,6 +129,25 @@ also passed 12 successive wheel
 transitions, three forward and three back repeated twice. Each time the
 visible card, URL and playing video agreed.
 
+## Experimental page minimap
+
+In desktop Settings or Preferences, open **Experimental** and check **Show a
+page minimap while scrolling**. The setting is off by default and stays
+local to this profile. It takes effect in open tabs. Tor windows and the
+mobile layout skip it.
+
+Scroll a long page with the wheel, keyboard or scrollbar. The overview
+appears on the right, outlines the visible part and disappears about a
+second after scrolling stops. Clicks pass through to the page. A scroll
+area covering most of the window gets its own overview. Small lists and
+embedded frames do not.
+
+The overview is approximate. Summit draws line shapes, background colors
+and loaded images in the tab's isolated script world. It samples long
+documents and represents video, canvases and embedded frames with blocks.
+Content that a site has yet to load or lay out may be missing. The map is
+discarded when it hides.
+
 ## The toolbar goes while scrolling down (#732)
 
 Off by default (`hideToolbarWhileScrolling` in the profile, synced), for the
