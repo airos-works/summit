@@ -48,6 +48,11 @@ On [Android](android.md#spaces-and-pins), open the tab screen.
 - **Tab menu › Move ▸ To Space ▸** (Linux: **Move Tab to ▸**, with the
   windows) moves a tab to another space or a new one. A moved tab leaves its tiling (on GNOME and KDE its group too). Pinned tabs are not moved: they show by
   their container (below).
+- **Dragging to a mark** (#1360, air/OS) moves a tab, a pin or a folder of pins
+  to that space, or to a new one over the **+**. The mark is outlined. Resting
+  on it for 0.7 s shows the space, and the drag goes on there to a place in
+  its list. With a tab go the others that are selected (extensions can select
+  several). One step of Undo.
 - **New tabs** open in the window's space. New Tab (Command-T, the **+**)
   opens in the space's container when it has one, else in the container
   chosen in Preferences › Containers. Links opened from a page keep that

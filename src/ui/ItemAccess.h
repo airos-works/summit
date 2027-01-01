@@ -11,12 +11,12 @@
 
 class BView;
 namespace summit {
-enum class AccessRole { Tab, Button, ToggleButton, MenuButton, ListItem, Link };
+enum class AccessRole { Tab, Button, ToggleButton, MenuButton, ListItem, Link, TextField };
 struct AccessItem {
     // Names the item for as long as the view shows it.
     std::string key;
     AccessRole role = AccessRole::Button;
-    std::string name, description;
+    std::string name, description, value;
     // On the screen; invalid when it is scrolled out of sight.
     BRect frame;
     bool selected = false, focused = false, disabled = false;

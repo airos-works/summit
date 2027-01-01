@@ -21,12 +21,14 @@ struct ItemAccess::Tree {
             case AccessRole::MenuButton: return B_ACCESSIBLE_ROLE_POP_UP_BUTTON;
             case AccessRole::ListItem: return B_ACCESSIBLE_ROLE_LIST_ITEM;
             case AccessRole::Link: return B_ACCESSIBLE_ROLE_LINK;
+            case AccessRole::TextField: return B_ACCESSIBLE_ROLE_TEXT_FIELD;
             case AccessRole::Button: break;
             }
             return B_ACCESSIBLE_ROLE_BUTTON;
         }
         BString Name() const override { return item.name.c_str(); }
         BString Description() const override { return item.description.c_str(); }
+        BString Value() const override { return item.value.c_str(); }
         uint64 States() const override
         {
             uint64 states = B_ACCESSIBLE_STATE_FOCUSABLE;
@@ -37,6 +39,7 @@ struct ItemAccess::Tree {
             if (item.expandable) states |= B_ACCESSIBLE_STATE_EXPANDABLE;
             if (item.expanded) states |= B_ACCESSIBLE_STATE_EXPANDED;
             if (item.role == AccessRole::MenuButton) states |= B_ACCESSIBLE_STATE_HAS_POPUP;
+            if (item.role == AccessRole::TextField) states |= B_ACCESSIBLE_STATE_EDITABLE;
             if (!item.frame.IsValid()) states |= B_ACCESSIBLE_STATE_OFFSCREEN;
             return states;
         }

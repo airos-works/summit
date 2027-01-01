@@ -179,10 +179,12 @@ void BrowserWindow::SelectSpace(const std::string& id)
     SaveSession();
 }
 
+// A tab, or a pin or a folder of the profile, with or without a tab.
 void BrowserWindow::MoveTabToSpace(int64 id, const std::string& space)
 {
     auto* tab = FindTabByID(id);
-    if (tab && tab->pinned && !tab->pinID.empty() && PinsOn()) {
+    if (const auto* place = PinsOn() ? PlaceOfPin(PinOrFolder(id)) : nullptr) {
+        if (place->space == ResolveSpace(fSpaceList, space).id) return;
         BMessage move(kPinCommand);
         move.AddString("action", "space");
         move.AddInt64("id", id);
@@ -208,6 +210,29 @@ void BrowserWindow::MoveTabToSpace(int64 id, const std::string& space)
     }
     RefreshChrome();
     SaveSession();
+}
+
+// Dragged to a space's mark, or into a space that the drag has shown (#1360):
+// with it the other tabs that are selected. Without a drag, from a menu.
+void BrowserWindow::DropInSpace(int64 id, const BMessage& message)
+{
+    const std::string space = message.GetString("space", "");
+    const int32 drag = message.GetInt32("drag", 0);
+    if (!drag) { MoveTabToSpace(id, space); return; }
+    std::vector<int64> moving { id };
+    if (const auto* dragged = FindTabByID(id); dragged && dragged->highlighted)
+        for (const auto& tab : fTabs) if (tab.highlighted && !tab.pinned && tab.id != id) moving.push_back(tab.id);
+    // One change, with the places that it passed on its way.
+    if (drag != fNotedDrag && FindTabByID(id) && !FindTabByID(id)->pinned) NoteTabChange("Move tab to space");
+    const bool pin = PinsOn() && PlaceOfPin(PinOrFolder(id));
+    fNotedDrag = drag;
+    if (!pin) ++fTabChangeDepth;
+    for (const int64 each : moving) MoveTabToSpace(each, space);
+    if (!pin) {
+        if (message.HasInt32("index") && FindTabByID(id))
+            MoveTabTo(id, TabIndexForStrip(size_t(std::max<int32>(0, message.GetInt32("index", 0))), id));
+        --fTabChangeDepth;
+    }
 }
 
 void BrowserWindow::UpdateSpaceFoot()
@@ -372,7 +397,7 @@ void BrowserWindow::SpaceMessage(BMessage* message)
                 (new SpaceNameWindow(this, "", Space {}, tab))->Show();
                 return;
             }
-            MoveTabToSpace(tab, message->GetString("space", ""));
+            DropInSpace(tab, *message);
             return;
         }
         case kNewSpace: {

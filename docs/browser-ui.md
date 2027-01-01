@@ -279,6 +279,7 @@ icon. Compact Mode keeps the sidebar or the toolbar in sight meanwhile.
 | Page Up, Page Down, Home, End | A page further, the first tab, the last one |
 | Return | Shows the tab and gives the keyboard to its page; opens a bookmark, a folder or a group; presses a button |
 | Space | The same, and the keyboard stays in the tabs |
+| F2 | Edits the name of a tab, a pin or a folder in its row (#1359) |
 | Delete | Closes the tab (a pinned one as *When closing a pinned tab* says) |
 | Left, Right | In the vertical tabs a group folds and unfolds; Left goes from a tab to its group |
 | Menu key, Shift+F10 | The item's menu |
@@ -423,7 +424,9 @@ air/OS and Haiku, `src/ui/BrowserWindowTabChanges.cpp`; the rules are in [tabs-a
 
 - A tab's menu and the Window menu have **Rename Tab…** and **Change Tab Icon…** (an emoji, or one or two letters). The
   tab strips, the tab list, the address field's tab search, Ctrl+Tab and the window's title show them; the page's title
-  still finds the tab. An empty name gives the page's title back. They are saved with the session, stay with a closed tab
+  still finds the tab. A double click on the name of a pin or a folder in the sidebar, or F2, edits it in its row (#1359):
+  Return keeps it, Escape doesn't. Where there is no room for a name (tiles, icons) F2 opens the dialog. The name of one of
+  the profile's pins is the pin's, so every window shows it. An empty name gives the page's title back. They are saved with the session, stay with a closed tab
   that is reopened and with a tab that moves to another window.
 - **Tidy Tabs** (tab menu › Sort and tidy, tab strip menu, Window menu, `tidy tabs` in the address field) sorts loose tabs into groups;
   the notice below the toolbar has Undo. A new group is named after what its tabs share.
@@ -803,7 +806,9 @@ went through it under AddressSanitizer without a fault.
 A secondary click on the Back or Forward button, or holding the primary button
 on it for half a second, opens a menu of the tab's earlier (or later) pages,
 nearest first, each with its site icon and title; choosing one goes straight
-there. History › Back and History › Forward are submenus with the same
+there. A middle click on Back or Forward, or Command and a click, opens that
+page in a tab beside this one, and on Reload a copy of the tab; with Shift in
+front (#1370). History › Back and History › Forward are submenus with the same
 entries (Command-[ and Command-] still go one page). On an error page the
 page under it heads the Back menu.
 

@@ -132,6 +132,10 @@ public:
     // where its menu goes, and "button", the button's screen frame) to the
     // window instead of clicking: the Back and Forward buttons' history menus.
     void SetMenuMessage(const BMessage& message) { fMenuMessage = message; }
+    // A middle click or Command and a click send the button's message with
+    // "new_tab", and with "front" while Shift is down (#1370).
+    void SetOpensTab() { fOpensTab = true; }
+    status_t Invoke(BMessage* message = nullptr) override;
     void MouseDown(BPoint where) override;
     void MouseUp(BPoint where) override;
     void MessageReceived(BMessage* message) override;
@@ -151,6 +155,9 @@ private:
     bool fHover = false;
     bool fPressed = false;
     bool fAlert = false;
+    bool fOpensTab = false;
+    // The middle button was pressed on it.
+    bool fMiddle = false;
 };
 // The page's zoom, shown in the toolbar while it is not 100%; clicking it
 // resets the zoom, as in Firefox.
@@ -604,6 +611,16 @@ private:
     bool fPinsOn = false;
     PinTarget fPinTarget;
     int64 fDragFolder = 0;
+    // The mark of a space that the drag is over (#1360), or -1. After a
+    // moment that space is shown, and the drag goes on there: fDragAway is
+    // what is dragged when it is not in that space.
+    int32 fDropSpace = -1;
+    bool fDragShowed = false;
+    std::optional<StripTab> fDragAway;
+    std::unique_ptr<BMessageRunner> fSpaceRunner;
+    const StripTab* Dragged() const;
+    void SetDropSpace(int32 space);
+    bool DropInSpace(BPoint where);
     PinTarget PinTargetAt(BPoint where) const;
     void DrawPinTarget();
     // True: the drag is over the pins, or a pin's, and is dealt with.
@@ -692,6 +709,16 @@ private:
     void ActivateStop(const Stop&, bool stay);
     void ShowStopMenu(const Stop&);
     std::string StopName(const Stop&) const;
+    // A name edited in its row (#1359): a tab's, a pin's or a folder's.
+    class NameEditor;
+    NameEditor* fEditor = nullptr;
+    // Where the row shows its name; invalid where there is no room for one.
+    BRect NameRect(const Stop&) const;
+    // In a dialog where there is no room in the row.
+    void Rename(const Stop&, bool keys);
+    void PlaceEditor();
+    void CloseEditor();
+    void NameTyped(const BMessage&);
     std::string CardCommandName(const MediaCardLabel&, const std::string& command) const;
     void DrawFocus();
     void SayFocus(const Stop&);

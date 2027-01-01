@@ -126,7 +126,7 @@ void BrowserWindow::ShowRenameTab(int64 id, bool icon)
 {
     const auto* tab = FindTabByID(id ? id : SelectedTabID());
     if (!tab || tab->id == fPreview.page || IsClosing()) return;
-    (new TabNameWindow(this, tab->id, icon, icon ? tab->icon : tab->name, TabListTitle(*tab)))->Show();
+    (new TabNameWindow(this, tab->id, icon, icon ? tab->icon : tab->name.empty() ? tab->pinTitle : tab->name, TabListTitle(*tab)))->Show();
 }
 
 void BrowserWindow::ShowPinFolderIcon(int64 folder, const std::string& icon, const std::string& title)
@@ -143,6 +143,7 @@ void BrowserWindow::TabNamed(const BMessage& message)
         PinCommand(icon);
         return;
     }
+    if (const char* text = nullptr; message.FindString("name", &text) == B_OK && NamePin(message.GetInt64("id", 0), CleanTabName(text))) return;
     auto* tab = FindTabByID(message.GetInt64("id", 0));
     if (!tab) return;
     std::string name = tab->name, icon = tab->icon;
@@ -158,6 +159,24 @@ void BrowserWindow::TabNamed(const BMessage& message)
     tab->icon = icon;
     RefreshChrome();
     SaveSession();
+}
+
+// The name of one of the profile's pins is the pin's, in every window (#1359).
+bool BrowserWindow::NamePin(int64 id, const std::string& name)
+{
+    const auto* shown = FindListedTab(id);
+    const auto pin = shown && PinsOn() ? fPins.find(shown->pinID) : fPins.end();
+    if (pin == fPins.end()) return false;
+    const bool own = !shown->name.empty();
+    // The page's own title is no name of its own.
+    if (own ? name == shown->name : name == pin->second.title || (pin->second.title.empty() && name == CleanTabName(TabListTitle(*shown)))) return true;
+    TabChange change(*this, "Rename pin");
+    if (auto* tab = FindTabByID(id)) tab->name.clear();
+    const std::string identifier = pin->first, url = pin->second.url;
+    ChangePin(identifier, url, name);
+    RefreshChrome();
+    SaveSession();
+    return true;
 }
 
 void BrowserWindow::NameCreatedTab(int64 before, const PageRecord& page)

@@ -2013,8 +2013,13 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     forwardMenu.AddBool("forward", true);
     fBack->SetMenuMessage(backMenu);
     fForward->SetMenuMessage(forwardMenu);
+    fBack->SetOpensTab();
+    fForward->SetOpensTab();
 #endif
     fReload = new ToolButton("reload", "Reload / stop", Icon::Reload, kReloadOrStop);
+#if SUMMIT_MODERN_WEBKIT
+    fReload->SetOpensTab();
+#endif
     fAddress = new AddressControl;
     fAddress->SetExplicitMinSize(BSize(fPopup ? 120 : 240, Scaled(30)));
     static_cast<AddressControl*>(fAddress)->SetKeyHandler([this](char key) { return AddressKey(key); });
@@ -7220,6 +7225,22 @@ void BrowserWindow::AddBackForwardItems(BMenu* menu, const Tab& tab, bool forwar
     }
 }
 
+// Back, Forward and Reload in a tab beside this one (#1370).
+void BrowserWindow::OpenBeside(const Tab& tab, uint32 what, bool front)
+{
+    std::string url = tab.url;
+    // On an error page Back leads to the page under it, which is the tab's.
+    if (BMessage entry; what != kReloadOrStop && !(what == kBack && tab.errorView && tab.errorBack)) {
+        if (tab.backForward.FindMessage(what == kForward ? "forward" : "back", 0, &entry) != B_OK) return;
+        url = StoredURL(entry.GetString("url", ""));
+    }
+    if (url.empty()) return;
+    const auto own = std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& each) { return each.id == tab.id; });
+    // As a duplicate of an off-the-record visit's tab it joins the visit (#345).
+    fNewTabVisit = tab.offTheRecord;
+    CreateTab(url, front, nullptr, int32(own - fTabs.begin()) + 1, 0, 0, 0, tab.container);
+}
+
 void BrowserWindow::ShowBackForwardMenu(const BMessage& message)
 {
     auto* tab = ActiveTab();
@@ -8855,6 +8876,12 @@ void BrowserWindow::MessageReceived(BMessage* message)
     if (ProfileMessage(*message)) return;
 #endif
     auto* tab = ActiveTab();
+#if SUMMIT_MODERN_WEBKIT
+    if (tab && message->GetBool("new_tab", false) && (message->what == kBack || message->what == kForward || message->what == kReloadOrStop)) {
+        OpenBeside(*tab, message->what, message->GetBool("front", false));
+        return;
+    }
+#endif
     switch (message->what) {
         case B_GET_PROPERTY: {
             int32 index;
