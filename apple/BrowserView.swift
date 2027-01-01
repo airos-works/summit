@@ -86,12 +86,18 @@ struct BrowserView: View {
             .modifier(PrintExport(browser: browser))
             #endif
             .overlay(alignment: .bottom) { CloseNotice(browser: browser) }
-            #if os(macOS)
             .overlay(alignment: .bottom) { CaptureProgress(browser: browser) }
             .sheet(item: $browser.captured) { PicturePreview(picture: $0) }
             .confirmationDialog("Clear browsing history and recently closed tabs?", isPresented: $browser.confirmHistoryClear) {
                 Button("Clear History", role: .destructive) { browser.clearHistory() }
             }
+            #if os(iOS)
+            .alert(browser.capturePrompt?.message ?? "", isPresented: Binding(
+                get: { browser.capturePrompt != nil }, set: { _ in }), presenting: browser.capturePrompt) { prompt in
+                Button("Cancel", role: .cancel) { prompt.allowed = false }
+                Button("Capture First Part") { prompt.allowed = true }
+            }
+            #else
             .overlayPreferenceValue(CardBounds.self) { bounds in
                 CardOverlay(browser: browser, cards: browser.cards, bounds: bounds)
             }
@@ -168,6 +174,80 @@ private struct CopyLinkActions: View {
     }
 }
 
+extension Browser {
+    func addressCommands(_ text: String, for tab: Tab, compact: Bool) -> [SummitCommand] {
+        guard !text.isEmpty, active === tab else { return [] }
+        var available = ["new-tab", "new-private-window", "clear-history", "preferences", "close-tab",
+                         "show-bookmarks", "show-history", "downloads", "show-reading-list", "media-controls"]
+        #if os(macOS)
+        available += ["new-small-window", "new-window", "focus-address", "scroll-top", "scroll-bottom"]
+        if !smallWindow {
+            available += ["vertical-tabs", "rename-tab", "tab-icon", "tidy-tabs", "compact-mode", "focus-mode", "bookmarks-bar"]
+            if !peers(for: tab).isEmpty { available.append("merge-windows") }
+            if core.spaces.count > 1 { available += ["next-space", "previous-space"] }
+        }
+        #else
+        available += ["rename-tab", "tab-icon", "tidy-tabs"]
+        if UIDevice.current.userInterfaceIdiom == .pad && !compact {
+            available.append("vertical-tabs")
+            if verticalTabs { available.append("bookmarks-bar") }
+        }
+        #endif
+        if let page = tab.page, !SummitCore.isSyncAuthorization(page.address) {
+            available += ["reload", "reader", "find", "zoom-in", "zoom-out", "actual-size", "share",
+                          "duplicate-tab", "add-reading-list", "copy-address", "copy-clean-link", "copy-markdown"]
+            if !core.bookmarked(page.address) { available.append("bookmark") }
+            if !tab.reader && !tab.loading && tab.failure == nil { available.append("copy-highlight-link") }
+            if tab.canExport {
+                available.append("save-pdf")
+                if captureMode == nil { available += ["capture-visible", "capture-page"] }
+            }
+            #if os(macOS)
+            if !smallWindow { available.append("small-window") }
+            if !tab.hidden && !tab.sound.site.isEmpty { available.append("mute-site") }
+            if tab.existingView != nil && tab.failure == nil { available.append("picture-in-picture") }
+            if !tab.loading && tab.failure == nil { available += ["find-selection", "jump-to-selection", "find-replace"] }
+            if tab.canExport { available.append("save-page") }
+            if tab.canEnterViewport || tab.viewport != nil { available.append("responsive-design") }
+            if tab.canInspect {
+                available.append("developer-tools")
+                if tab.canExport { available.append("view-source") }
+            }
+            if tab.canExport && captureMode == nil { available.append("capture-area") }
+            available += ["email-page", "print"]
+            #else
+            if tab.canExport && UIPrintInteractionController.isPrintingAvailable { available.append("print") }
+            #endif
+        }
+        if tab.back { available.append("back") }
+        if tab.forward { available.append("forward") }
+        if matching(tab).count > 1 {
+            available += ["next-tab", "previous-tab"]
+            if !compact { available.append("split-view") }
+        }
+        if !compact && !paneTabs.isEmpty { available += ["next-pane", "previous-pane"] }
+        if !layout.undoName.isEmpty { available.append("undo-tabs") }
+        if !layout.redoName.isEmpty { available.append("redo-tabs") }
+        if !tab.hidden {
+            if #available(macOS 15.4, iOS 18.4, *) { available.append("extensions") }
+            available.append("device-tabs")
+            if canReopen { available.append("reopen-closed-tab") }
+        }
+        return core.commands(text, available: available, page: tab.page != nil, privateMode: tab.hidden)
+    }
+}
+
+#if os(iOS)
+private struct SharedAddress: Identifiable, UIViewControllerRepresentable {
+    let id = UUID()
+    let url: URL
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+#endif
+
 private struct Chrome: View {
     @ObservedObject var browser: Browser
     @ObservedObject var tab: Tab
@@ -181,6 +261,7 @@ private struct Chrome: View {
     @State private var pageOrigin = CGPoint.zero
     @FocusState private var finding: Bool
     #else
+    @State private var sharedAddress: SharedAddress?
     @State private var availableWidth: CGFloat = 0
     private var showTabletSidebar: Bool {
         UIDevice.current.userInterfaceIdiom == .pad && !compact && browser.verticalTabs && availableWidth >= 600
@@ -330,6 +411,7 @@ private struct Chrome: View {
             reply = tab.dialog?.prompt ?? ""
         }
         #if os(iOS)
+        .sheet(item: $sharedAddress) { $0 }
         .onChange(of: browser.focusAddress, initial: true) { _, value in editing = value }
         #else
         .onChange(of: browser.focusAddress) { _, value in if !value { editing = false } }
@@ -482,49 +564,25 @@ private struct Chrome: View {
     }
 
     private var addressCommands: [SummitCommand] {
-        #if os(macOS)
-        guard !text.isEmpty else { return [] }
-        var available = ["new-tab", "new-small-window", "clear-history",
-                         "reload", "reader", "find", "show-bookmarks", "show-history", "downloads",
-                         "show-reading-list", "media-controls", "zoom-in", "zoom-out", "actual-size"]
-        available += ["preferences", "new-window", "new-private-window", "close-tab", "focus-address", "scroll-top", "scroll-bottom"]
-        if !browser.smallWindow {
-            available += ["vertical-tabs", "rename-tab", "tab-icon", "tidy-tabs", "compact-mode", "focus-mode", "bookmarks-bar"]
-            if !browser.peers(for: tab).isEmpty { available.append("merge-windows") }
-            if browser.core.spaces.count > 1 { available += ["next-space", "previous-space"] }
-        }
-        if let page = tab.page, !SummitCore.isSyncAuthorization(page.address) {
-            if !browser.smallWindow { available.append("small-window") }
-            if !tab.hidden && !tab.sound.site.isEmpty { available.append("mute-site") }
-            if tab.existingView != nil && tab.failure == nil { available.append("picture-in-picture") }
-            if !tab.loading && tab.failure == nil { available += ["find-selection", "jump-to-selection", "find-replace"] }
-            if tab.canExport { available += ["save-page", "save-pdf"] }
-            if tab.canEnterViewport || tab.viewport != nil { available.append("responsive-design") }
-            if tab.canInspect {
-                available.append("developer-tools")
-                if tab.canExport { available.append("view-source") }
-            }
-            if tab.canExport && browser.captureMode == nil { available += ["capture-visible", "capture-page", "capture-area"] }
-            available += ["share", "email-page", "duplicate-tab"]
-            available += ["print", "add-reading-list", "copy-address", "copy-clean-link", "copy-markdown"]
-            if !core.bookmarked(page.address) { available.append("bookmark") }
-            if !tab.reader && !tab.loading && tab.failure == nil { available.append("copy-highlight-link") }
-        }
-        if tab.back { available.append("back") }
-        if tab.forward { available.append("forward") }
-        if browser.matching(tab).count > 1 { available += ["split-view", "next-tab", "previous-tab"] }
-        if !browser.paneTabs.isEmpty { available += ["next-pane", "previous-pane"] }
-        if !browser.layout.undoName.isEmpty { available.append("undo-tabs") }
-        if !browser.layout.redoName.isEmpty { available.append("redo-tabs") }
-        if !tab.hidden { available += ["extensions", "device-tabs"] }
-        if !tab.hidden && browser.canReopen { available.append("reopen-closed-tab") }
-        return core.commands(text, available: available, page: tab.page != nil, privateMode: tab.hidden)
-        #else
-        return []
-        #endif
+        browser.addressCommands(text, for: tab, compact: compact)
     }
 
     private func run(_ command: SummitCommand) {
+        if let result = command.calculation {
+            #if os(macOS)
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(result, forType: .string)
+            #else
+            UIPasteboard.general.string = result
+            #endif
+            editing = false
+            return
+        }
+        if let address = command.createAddress {
+            editing = false
+            browser.submitAddress(address)
+            return
+        }
         if !tab.hidden { core.pickCommand(command.identifier, typed: text) }
         if command.identifier == "focus-address" {
             text = core.display(tab.address)
@@ -543,23 +601,35 @@ private struct Chrome: View {
         case "view-source": tab.inspect(.source)
         case "new-small-window": browser.openSmallWindow()
         case "small-window": browser.smallWindowCommand()
-        case "preferences": browser.panel = .settings
-        case "bookmarks-bar": browser.barVisible.toggle()
         case "compact-mode": browser.compactMode.toggle()
         case "focus-mode": browser.focusMode.toggle()
         case "merge-windows": browser.mergeWindows()
-        case "close-tab": browser.userClose(tab)
         case "find-selection": browser.selectionCommand(jump: false)
         case "jump-to-selection": browser.selectionCommand(jump: true)
         case "find-replace": browser.beginReplacing()
         case "share", "email-page": tab.sharePage(email: command.identifier == "email-page")
         case "save-page": tab.savePage(as: .archive)
         case "save-pdf": tab.savePage(as: .pdf)
-        case "capture-visible": browser.capture(.visible)
-        case "capture-page": browser.capture(.full)
         case "capture-area": browser.capture(.area)
-        case "clear-history": browser.confirmHistoryClear = true
         case "print": printPage(tab.view)
+        case "scroll-top": tab.view.scrollToBeginningOfDocument(nil)
+        case "scroll-bottom": tab.view.scrollToEndOfDocument(nil)
+        case "next-space", "previous-space": browser.cycleSpace(previous: command.identifier == "previous-space")
+        #else
+        case "new-private-window": browser.newBlankTab(hidden: true)
+        case "print", "save-pdf": MobilePrintJob.begin(tab, save: command.identifier == "save-pdf")
+        case "share":
+            if let page = tab.page, !SummitCore.isSyncAuthorization(page.address),
+               let url = URL(string: core.share(page.address, privateMode: tab.hidden)) {
+                sharedAddress = SharedAddress(url: url)
+            }
+        #endif
+        case "close-tab": browser.userClose(tab)
+        case "clear-history": browser.confirmHistoryClear = true
+        case "preferences": browser.panel = .settings
+        case "bookmarks-bar": browser.barVisible.toggle()
+        case "capture-visible": browser.capture(.visible, fromAddress: true)
+        case "capture-page": browser.capture(.full, fromAddress: true)
         case "bookmark":
             if let page = tab.page, !core.bookmarked(page.address) { browser.bookmark(page) }
         case "add-reading-list":
@@ -570,10 +640,6 @@ private struct Chrome: View {
         case "copy-highlight-link": browser.copyLink(.highlight)
         case "back": tab.backOrForward(false)
         case "forward": tab.backOrForward(true)
-        case "scroll-top": tab.view.scrollToBeginningOfDocument(nil)
-        case "scroll-bottom": tab.view.scrollToEndOfDocument(nil)
-        case "next-space", "previous-space": browser.cycleSpace(previous: command.identifier == "previous-space")
-        #endif
         case "vertical-tabs": browser.verticalTabs.toggle()
         case "tidy-tabs": Task { await browser.tidy() }
         case "rename-tab", "tab-icon": browser.editGroup(GroupEditor(customizing: tab))
@@ -614,12 +680,24 @@ private struct Chrome: View {
         return SummitCore.openTabs(tabs.compactMap(\.page), matching: text).map { tabs[$0.intValue] }
     }
 
-    private var suggestions: some View {
+    @ViewBuilder private var suggestions: some View {
+        #if os(iOS)
+        ViewThatFits(in: .vertical) {
+            suggestionRows.fixedSize(horizontal: false, vertical: true)
+            ScrollView { suggestionRows }
+        }
+        #else
+        suggestionRows
+        #endif
+    }
+
+    private var suggestionRows: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(addressCommands, id: \.identifier) { command in
                 Button { run(command) } label: {
-                    Label(command.title, systemImage: "command")
-                        .padding(9).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    Label(command.title, systemImage: command.calculation != nil ? "doc.on.doc" :
+                          command.createAddress != nil ? "arrow.up.right" : "command")
+                        .padding(9).frame(minHeight: compact ? 44 : 0).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }
                 Divider()
             }
@@ -731,6 +809,11 @@ private struct Chrome: View {
                     tab.reloadAfterSettingChange()
                 }
                 PrintActions(tab: tab)
+                Menu("Capture Page", systemImage: "camera") {
+                    ForEach(CaptureMode.allCases, id: \.self) { mode in
+                        Button(mode.rawValue) { browser.capture(mode) }
+                    }
+                }.disabled(!tab.canExport || browser.captureMode != nil)
                 #else
                 Button("Print…", systemImage: "printer") { printPage(tab.view) }
                 #endif

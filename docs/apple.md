@@ -126,6 +126,13 @@ highlights matches as you type. Check the count and move in both
 directions. Open another page or select a different tab, including a
 second pane in the same window. The old search should close.
 
+In the address field, try “history”, “capture”, “new private” and “save
+as PDF”. Tap a command to run it. Summit learns the commands you choose
+for each phrase in regular tabs. When a learned command is first, Go
+runs it. Private tabs ignore learned choices and leave them unchanged.
+Try “42 * 3” to copy a calculation or “new doc” to open a document
+creation site. Suggestions scroll when the keyboard leaves little room.
+
 Try **Settings → Pull down to reload** on both sizes. At the top of a
 page pull down with one finger and release after the arrow turns into a
 reload symbol. Pull back before releasing to cancel. The distance and
@@ -134,6 +141,26 @@ form, a nested scroller, a page with CSS overscroll containment and a
 video in full screen. Check that ordinary scrolling and pinch zoom still
 work. The simulator smoke test calls the release handler on a real page.
 It does not simulate the finger movement.
+
+### Page capture on iPhone and iPad
+
+Choose **More → Capture Page** and select the visible part or the full
+page. Summit uses the visible WebKit snapshot for the first option. For
+the second, it loads lazy images, prepares fixed headers and renders the
+document in sections. Try scrolling partway down a long article before
+capturing it. Check the first and last paragraphs in the output, then
+check that the original view returned to your reading position.
+
+The mobile limits are 40 million pixels and 32,000 pixels on either
+side. If a page exceeds a limit, Summit asks before rendering the part
+that fits. Cancelling or switching tabs should restore the page without
+showing an image.
+
+**Copy**, **Share** and **Save to Photos** use the full-resolution PNG.
+Summit only requests add access to Photos when you choose Save to Photos.
+Use Share to save to Files instead. The preview stays in memory. Private
+captures use the name “Private page.png” and copy only to the local
+clipboard. The picture itself includes whatever was visible on the page.
 
 ### Printing on iPhone and iPad
 

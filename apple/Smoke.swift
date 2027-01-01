@@ -1378,6 +1378,113 @@ extension Browser {
         print("Find on Page verified visible matches, next, previous, navigation and tab switch")
     }
 
+    private func checkMobileCapture(port: UInt16) async throws {
+        let start = active!
+        let tab = newTab(hidden: true)
+        let web = tab.view
+        defer {
+            captureTask?.cancel()
+            captured = nil
+            select(start)
+            close(tab)
+        }
+        func wait(_ step: String, _ ready: () -> Bool) async throws {
+            for _ in 0..<300 {
+                if ready() { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            print("Mobile capture timed out at \(step), \(notice ?? "-")")
+            throw CocoaError(.fileReadUnknown)
+        }
+        func commands(_ text: String) -> [String] {
+            addressCommands(text, for: tab, compact: true).map(\.identifier)
+        }
+        guard !commands("capture").contains("capture-page"), commands("history").contains("show-history"),
+              commands("private").contains("new-private-window"), !commands("extensions").contains("extensions"),
+              commands("new doc").contains("https://doc.new"), commands("42 * 3") == ["="] else {
+            print("Unexpected commands for a private new tab")
+            throw CocoaError(.fileReadNoPermission)
+        }
+        tab.open("http://127.0.0.1:\(port)/history/1")
+        try await wait("load") { web.window != nil && web.title == "History 1" && tab.canExport }
+        guard Set(commands("capture")) == ["capture-page", "capture-visible"],
+              commands("copy address").contains("copy-address"), commands("pdf").contains("save-pdf"),
+              commands("https://example.org/").isEmpty else {
+            print("Unexpected page commands", commands("capture"), commands("copy address"), commands("pdf"))
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        print("Mobile commands verified new tab, private exclusions, calculator, quick create and page actions")
+        _ = try await web.evaluateJavaScript("""
+            document.body.innerHTML = '<header>Top</header>';
+            document.body.style.cssText = 'margin:0;height:3600px;background:linear-gradient(red 500px,lime 500px,lime 2800px,blue 2800px)';
+            document.querySelector('header').style.cssText = 'position:fixed;top:0';
+            scrollTo(0, 800);
+            """)
+        try await Task.sleep(for: .milliseconds(400))
+        func check(_ image: CGImage, fraction: CGFloat, channel: Int) throws {
+            let x = image.width / 2, y = Int(CGFloat(image.height) * fraction)
+            var pixel = [UInt8](repeating: 0, count: 4)
+            let valid = pixel.withUnsafeMutableBytes { buffer -> Bool in
+                guard let crop = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)),
+                      let context = CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                        bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                context.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                return true
+            }
+            guard valid, pixel[channel] > 200, pixel[(channel + 1) % 3] < 70, pixel[(channel + 2) % 3] < 70 else {
+                print("Capture row \(y) of \(image.height) expected channel \(channel), got \(pixel)")
+                throw CocoaError(.fileReadCorruptFile)
+            }
+        }
+        let visible = try await tab.picture(.visible)
+        guard visible.filename == "Private page.png", visible.privatePage,
+              abs(CGFloat(visible.image.width) - web.bounds.width * web.traitCollection.displayScale) <= 2,
+              try visible.png().starts(with: [137, 80, 78, 71]) else { throw CocoaError(.fileReadCorruptFile) }
+        try check(visible.image, fraction: 0.5, channel: 1)
+        capture(.visible)
+        guard !commands("capture").contains("capture-visible") else { throw CocoaError(.fileReadUnknown) }
+        try await wait("preview") { captured != nil && captureTask == nil }
+        try await Task.sleep(for: .milliseconds(450))
+        captured = nil
+        try await wait("dismiss preview") { web.window?.rootViewController?.presentedViewController == nil }
+        try await Task.sleep(for: .milliseconds(450))
+        let full = try await tab.picture(.full)
+        guard abs(CGFloat(full.image.height) - 3600 * web.traitCollection.displayScale) <= 2,
+              let preview = full.thumbnail(), preview.height == 2048 else {
+            print("Mobile capture size \(full.image.width) × \(full.image.height)")
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        try check(full.image, fraction: 0.05, channel: 0)
+        try check(full.image, fraction: 0.5, channel: 1)
+        try check(full.image, fraction: 0.95, channel: 2)
+        func restored() async throws {
+            let answer = try await web.evaluateJavaScript("""
+                Math.abs(scrollY-800)<2 && getComputedStyle(document.querySelector('header')).position==='fixed'
+                """)
+            guard answer as? Bool == true else {
+                print("Mobile capture lost scroll position or header")
+                throw CocoaError(.fileReadUnknown)
+            }
+        }
+        try await restored()
+        _ = try await web.evaluateJavaScript("document.body.style.height='35000px'")
+        capture(.full)
+        try await wait("partial warning") { capturePrompt != nil }
+        capturePrompt?.allowed = false
+        try await wait("declined") { captureTask == nil }
+        guard captured == nil, capturePrompt == nil else { throw CocoaError(.fileReadNoPermission) }
+        try await restored()
+        capture(.full)
+        try await Task.sleep(for: .milliseconds(200))
+        select(start)
+        try await wait("tab switch") { captureTask == nil }
+        guard captured == nil, capturePrompt == nil else { throw CocoaError(.fileReadUnknown) }
+        select(tab)
+        try await restored()
+        print("Mobile capture verified private PNG, visible and full colors, thumbnail, truncation prompt, cancellation and scroll")
+    }
+
     private func checkPrinting(port: UInt16) async throws {
         let original = active!
         let page = newTab(hidden: true)
@@ -2526,6 +2633,7 @@ extension Browser {
             #else
             try await checkPrinting(port: port)
             try await checkMobileFind(port: port)
+            try await checkMobileCapture(port: port)
             #endif
             try await checkBookmarks(port: port)
             try await checkFormResend(port: port)

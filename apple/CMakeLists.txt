@@ -54,12 +54,13 @@ list(APPEND resources
     ../resources/reader/LICENSE-DOMPurify ../resources/reader/LICENSE-Readability
     ../resources/reader/NOTICE-Readability)
 
+list(APPEND interface PageCapture.swift)
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     list(APPEND interface ResponsiveDesign.swift
-        DeveloperTools.swift LinkMenu.swift PageCapture.swift PageEditing.swift PageExport.swift SmallWindow.swift TabSound.swift WindowChrome.swift)
+        DeveloperTools.swift LinkMenu.swift PageEditing.swift PageExport.swift SmallWindow.swift TabSound.swift WindowChrome.swift)
 else()
     list(APPEND resources PrivacyInfo.xcprivacy)
-    list(APPEND interface PullToReload.swift MobilePrinting.swift)
+    list(APPEND interface PullToReload.swift MobilePrinting.swift MobileCapture.swift)
 endif()
 set_source_files_properties(${resources} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 add_executable(SummitBrowser MACOSX_BUNDLE ${summit_apple_bridge} SummitFilters.mm SummitCore.h SummitTabLayout.h SummitApp.swift ${interface} ${resources})

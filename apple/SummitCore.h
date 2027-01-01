@@ -43,6 +43,8 @@ typedef NS_ENUM(NSInteger, SummitPinAction) {
 - (SummitViewport *)sized:(int)width height:(int)height NS_SWIFT_NAME(sized(_:_:));
 @end
 
+#endif
+
 @interface SummitCapture : NSObject
 + (NSString *)metrics;
 + (NSString *)prepare;
@@ -58,12 +60,14 @@ typedef NS_ENUM(NSInteger, SummitPinAction) {
 // are in document coordinates. Other rectangles are relative to the view.
 - (nullable instancetype)initWithMetrics:(NSString *)metrics zoom:(double)zoom scale:(double)scale
                                     full:(BOOL)full area:(nullable NSString *)area;
-@property(nonatomic, readonly) NSArray<NSValue *> *rectangles;
+@property(nonatomic, readonly) NSInteger tileCount;
+- (CGRect)rectangleAtIndex:(NSInteger)index NS_SWIFT_NAME(rectangle(at:));
 @property(nonatomic, readonly) NSString *question;
 @property(nonatomic, readonly) NSInteger width;
 @property(nonatomic, readonly) NSInteger height;
 @end
 
+#if TARGET_OS_OSX
 typedef NS_ENUM(NSInteger, SummitEditAction) {
     SummitEditActionStart, SummitEditActionCount, SummitEditActionNext, SummitEditActionPrevious,
     SummitEditActionReplace, SummitEditActionReplaceAll, SummitEditActionUndoAll, SummitEditActionEnd
@@ -88,6 +92,8 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 @interface SummitCommand : NSObject
 @property(nonatomic) NSString *identifier;
 @property(nonatomic) NSString *title;
+@property(nonatomic, nullable) NSString *calculation;
+@property(nonatomic, nullable) NSString *createAddress;
 @property(nonatomic) BOOL preferred;
 @end
 

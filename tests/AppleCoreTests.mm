@@ -152,6 +152,20 @@ int main()
             auto commands = [core commands:@"split view" available:@[@"split-view"] page:YES privateMode:NO];
             CHECK(commands.count == 1 && [commands[0].identifier isEqual:@"split-view"]);
             CHECK(![core commands:@"next pane" available:@[] page:YES privateMode:NO].count);
+            auto calculation = [core commands:@"42 * 3" available:@[] page:NO privateMode:YES].firstObject;
+            CHECK([calculation.calculation isEqual:@"126"] && !calculation.preferred && !calculation.createAddress);
+            auto quick = [core commands:@"new doc" available:@[] page:NO privateMode:NO].firstObject;
+            CHECK([quick.createAddress isEqual:@"https://doc.new"] && !quick.preferred && !quick.calculation);
+            auto captureIDs = @[@"capture-visible", @"capture-page"];
+            CHECK(![core commands:@"capture" available:captureIDs page:NO privateMode:NO].count);
+            CHECK([core commands:@"capture" available:captureIDs page:YES privateMode:YES].count == 2);
+            [core pickCommand:@"capture-page" typed:@"capture"];
+            CHECK([core commands:@"capture" available:captureIDs page:YES privateMode:NO].firstObject.preferred);
+            CHECK(![core commands:@"capture" available:captureIDs page:YES privateMode:YES].firstObject.preferred);
+#if TARGET_OS_IOS
+            auto privateCommand = [core commands:@"private" available:@[@"new-private-window"] page:NO privateMode:NO].firstObject;
+            CHECK([privateCommand.title isEqual:@"New Private Tab"]);
+#endif
             CHECK([layout tile:ids arrangement:@"grid"]);
             [layout follow:ids[0].longLongValue withPage:ids[3].longLongValue];
             [layout follow:ids[0].longLongValue withPage:ids[0].longLongValue];
@@ -300,20 +314,29 @@ int main()
         @autoreleasepool {
             SummitCore *core = [[SummitCore alloc] initWithFolder:folder];
             CHECK(!core.warning.length);
-#if TARGET_OS_OSX
             auto metrics = @"{\"width\":600,\"height\":5000,\"viewWidth\":400,\"viewHeight\":300,\"left\":25,\"top\":100}";
             auto picture = [[SummitCapture alloc] initWithMetrics:metrics zoom:1.5 scale:2 full:YES area:nil];
             CHECK(picture.width == 1800 && picture.height == 15000 && !picture.question.length);
-            CHECK(picture.rectangles.count == 4 && NSMaxY(picture.rectangles.lastObject.rectValue) == 7500);
+            CHECK(picture.tileCount == 4 && CGRectGetMaxY([picture rectangleAtIndex:3]) == 7500);
+            CHECK(CGRectIsNull([picture rectangleAtIndex:4]));
+            auto wide = [[SummitCapture alloc] initWithMetrics:
+                @"{\"width\":18000,\"height\":400,\"viewWidth\":400,\"viewHeight\":300,\"left\":0,\"top\":0}"
+                zoom:1 scale:2 full:YES area:nil];
+            CHECK(wide.question.length && wide.width == 32000);
+#if TARGET_OS_IOS
+            auto limited = [[SummitCapture alloc] initWithMetrics:metrics zoom:1 scale:4 full:YES area:nil];
+            CHECK(limited.question.length && limited.width * limited.height <= 40000000);
+#endif
             auto partial = [[SummitCapture alloc] initWithMetrics:metrics zoom:4 scale:2 full:YES area:nil];
             CHECK(partial.question.length && partial.height < 40000);
             auto picked = @"{\"state\":\"taken\",\"x\":50,\"y\":125,\"width\":75,\"height\":40}";
             auto area = [[SummitCapture alloc] initWithMetrics:metrics zoom:2 scale:2 full:NO area:picked];
-            CHECK(NSEqualRects(area.rectangles.firstObject.rectValue, NSMakeRect(50, 50, 150, 80)));
+            CHECK(CGRectEqualToRect([area rectangleAtIndex:0], CGRectMake(50, 50, 150, 80)));
             CHECK(area.width == 300 && area.height == 160);
             CHECK([SummitCapture picking:@"{\"state\":\"picking\"}"]);
             CHECK(![[SummitCapture alloc] initWithMetrics:metrics zoom:1 scale:1 full:NO area:@"{}"]);
             CHECK(![[SummitCapture alloc] initWithMetrics:@"{}" zoom:1 scale:1 full:YES area:nil]);
+#if TARGET_OS_OSX
             CHECK([[SummitPageEdit findText:@"  \r\n Ridge   \n next"] isEqual:@"Ridge"]);
             CHECK(![[SummitPageEdit alloc] initWithResult:@"{}"]);
             auto edit = [[SummitPageEdit alloc] initWithResult:

@@ -17,7 +17,9 @@ present when they were archived.
 | Forms and navigation | Submit a form, reload, cancel and confirm. Try pulling to reload with unsaved edits. Follow an external link with a draft open. | Test physical gestures and keyboard dismissal. |
 | Find on Page | Use More or ⌘F. Check highlights, count, previous and next. Navigate or change tabs while searching, then open Find again. | iOS uses WebKit’s find navigator. Compare selection, keyboard shortcuts and focus with Android on hardware. |
 | Printing | [Print or save a paginated PDF](apple.md#printing-on-iphone-and-ipad). Check the paper size, page breaks, text selection and the name of a private job. | Test a physical printer and the Files picker. Subframe and extension print requests remain open. |
-| Page actions | Check Reader, the offline reading list, zoom, desktop requests and clean links. | Compare translation, capture, source viewer, custom searches, address commands and per-site controls. |
+| Address commands | Type “history”, “capture”, “new private” and “42 * 3”. Check available actions on a blank tab and a loaded page, then repeat in a private tab. | Compare command selection with the software keyboard open, learned suggestions, custom searches and shortcuts to individual settings. |
+| Capture page | [Capture the visible part or full page](apple.md#page-capture-on-iphone-and-ipad). Try cancelling, declining a partial image, switching tabs and copying a private capture. | Test Photos permission denial, Files, sharing and large images on physical devices. |
+| Page actions | Check Reader, the offline reading list, zoom, desktop requests and clean links. | Compare translation, source viewer, custom searches and per-site controls. |
 | Private tabs | Open two private tabs and check a local cookie is shared only until both close. Confirm private history stays out of regular history and Sync. | Check app-switcher snapshots, backgrounding and private downloads on device. |
 
 ## Device and engine tests

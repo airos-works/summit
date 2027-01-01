@@ -34,6 +34,7 @@
         </dict>
     </array>
     <key>NSFaceIDUsageDescription</key><string>Verify it’s you before accessing Summit’s saved sign-ins.</string>
+    <key>NSPhotoLibraryAddUsageDescription</key><string>Save a page capture to Photos when you choose Save to Photos.</string>
     <key>NSCameraUsageDescription</key><string>Share video with a website when you allow it.</string>
     <key>NSMicrophoneUsageDescription</key><string>Share audio with a website when you allow it.</string>
     <key>NSLocationWhenInUseUsageDescription</key><string>Share your location with a website when you allow it.</string>

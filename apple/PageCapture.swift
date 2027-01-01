@@ -3,17 +3,25 @@ import WebKit
 import UniformTypeIdentifiers
 
 enum CaptureMode: String, CaseIterable {
-    case visible = "Capture Visible Page", full = "Capture Full Page", area = "Capture Area"
+    case visible = "Capture Visible Page", full = "Capture Full Page"
+    #if os(macOS)
+    case area = "Capture Area"
+    #endif
 }
 
 struct PagePicture: Identifiable {
     let id = UUID()
     let image: CGImage
     let filename: String
+    let privatePage: Bool
 
     func png() throws -> Data {
+        #if os(macOS)
         guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
             else { throw CocoaError(.fileWriteUnknown) }
+        #else
+        guard let data = UIImage(cgImage: image).pngData() else { throw CocoaError(.fileWriteUnknown) }
+        #endif
         return data
     }
 }
@@ -25,11 +33,19 @@ extension Tab {
 
     func picture(_ mode: CaptureMode) async throws -> PagePicture {
         guard canExport, let web = existingView, let window = web.window else { throw CancellationError() }
-        let generation = document, location = address, zoom = web.pageZoom, scale = window.backingScaleFactor
+        let generation = document, location = address, zoom = web.pageZoom
+        func displayScale() -> CGFloat {
+            #if os(macOS)
+            return window.backingScaleFactor
+            #else
+            return web.traitCollection.displayScale
+            #endif
+        }
+        let scale = displayScale()
         let size = web.bounds.size
         func validate() throws {
             guard !Task.isCancelled, canExport, document == generation, address == location, existingView === web,
-                  web.window === window, web.pageZoom == zoom, window.backingScaleFactor == scale,
+                  web.window === window, web.pageZoom == zoom, displayScale() == scale,
                   web.bounds.size == size else { throw CancellationError() }
         }
         func script(_ code: String) async throws -> Any? {
@@ -40,10 +56,11 @@ extension Tab {
         }
         func restore() async {
             guard mode != .visible, document == generation, existingView === web else { return }
-            let code = mode == .area ? SummitCapture.stopArea() : SummitCapture.restore()
+            let code = mode == .full ? SummitCapture.restore() : SummitCapture.stopArea()
             _ = try? await web.evaluateJavaScript(code, in: nil, contentWorld: Self.captureWorld)
         }
         func take() async throws -> CGImage {
+            #if os(macOS)
             var area: String?
             if mode == .area {
                 window.makeFirstResponder(web)
@@ -53,7 +70,18 @@ extension Tab {
                     guard let result = try await script(SummitCapture.readArea()) as? String else { throw CancellationError() }
                     if !SummitCapture.picking(result) { area = result }
                 } while area == nil
-            } else if mode == .full {
+            }
+            #else
+            let area: String? = nil
+            // A phone can show a scaled-down desktop layout or a pinch-zoomed
+            // region. The native bounds describe exactly the visible part.
+            if mode == .visible {
+                guard let image = try await web.takeSnapshot(configuration: nil).cgImage
+                    else { throw CocoaError(.fileReadUnknown) }
+                return image
+            }
+            #endif
+            if mode == .full {
                 while try await script(SummitCapture.prepare()) as? Bool == true {
                     try await Task.sleep(for: .milliseconds(60))
                 }
@@ -62,24 +90,38 @@ extension Tab {
             guard let metrics = try await script(SummitCapture.metrics()) as? String,
                   let plan = SummitCapture(metrics: metrics, zoom: zoom, scale: scale, full: mode == .full, area: area)
                 else {
-                    if mode == .area { throw CancellationError() }
+                    if area != nil { throw CancellationError() }
                     throw CocoaError(.fileReadUnknown)
                 }
+            #if os(macOS)
             if mode != .full {
                 let config = WKSnapshotConfiguration()
-                config.rect = plan.rectangles[0].rectValue
+                config.rect = plan.rectangle(at: 0)
                 let picture = try await web.takeSnapshot(configuration: config)
                 guard let image = picture.cgImage(forProposedRect: nil, context: nil, hints: nil)
                     else { throw CocoaError(.fileReadUnknown) }
                 return image
             }
+            #endif
             if !plan.question.isEmpty {
+                #if os(macOS)
                 guard window.attachedSheet == nil else { throw CancellationError() }
                 let alert = NSAlert()
                 alert.messageText = plan.question
                 alert.addButton(withTitle: "Cancel")
                 alert.addButton(withTitle: "Capture First Part")
                 guard await alert.beginSheetModal(for: window) == .alertSecondButtonReturn else { throw CancellationError() }
+                #else
+                guard let browser else { throw CancellationError() }
+                let prompt = CapturePrompt(plan.question)
+                browser.capturePrompt = prompt
+                defer { browser.capturePrompt = nil }
+                while prompt.allowed == nil {
+                    try await Task.sleep(for: .milliseconds(100))
+                    try validate()
+                }
+                guard prompt.allowed == true else { throw CancellationError() }
+                #endif
                 try validate()
             }
             // WKSnapshotConfiguration clips to the view on Mac. WebKit's
@@ -90,9 +132,9 @@ extension Tab {
                 else { throw CocoaError(.fileReadTooLarge) }
             context.setFillColor(gray: 1, alpha: 1)
             context.fill(CGRect(x: 0, y: 0, width: plan.width, height: plan.height))
-            for value in plan.rectangles {
+            for index in 0..<plan.tileCount {
                 try validate()
-                let rect = value.rectValue
+                let rect = plan.rectangle(at: index)
                 let config = WKPDFConfiguration()
                 config.rect = rect
                 let bytes = try await web.pdf(configuration: config)
@@ -116,17 +158,38 @@ extension Tab {
         }
         await restore()
         try validate()
-        return PagePicture(image: image, filename: SummitCapture.filename(label, address: address))
+        let filename = hidden ? "Private page.png" : SummitCapture.filename(label, address: address)
+        return PagePicture(image: image, filename: filename, privatePage: hidden)
     }
 }
 
 extension Browser {
-    func capture(_ mode: CaptureMode) {
-        guard captureTask == nil, let tab = active, tab.canExport, nativeWindow?.attachedSheet == nil else { return }
+    func capture(_ mode: CaptureMode, fromAddress: Bool = false) {
+        guard captureTask == nil, captured == nil, let tab = active, tab.canExport else { return }
+        #if os(macOS)
+        guard nativeWindow?.attachedSheet == nil else { return }
+        #else
+        let document = tab.document
+        #endif
         captureMode = mode
         captureTask = Task {
             defer { captureTask = nil; captureMode = nil }
-            do { captured = try await tab.picture(mode) }
+            do {
+                #if os(iOS)
+                if fromAddress, let web = tab.existingView, let window = web.window {
+                    // The software keyboard shrinks the page while entering a
+                    // command. Wait for the web view to regain its full height.
+                    for _ in 0..<30 {
+                        let size = web.bounds.size
+                        try await Task.sleep(for: .milliseconds(50))
+                        if window.keyboardLayoutGuide.layoutFrame.height <= window.safeAreaInsets.bottom + 1,
+                           web.bounds.size == size { break }
+                    }
+                    guard tab.document == document, active === tab else { return }
+                }
+                #endif
+                captured = try await tab.picture(mode)
+            }
             catch is CancellationError { }
             catch {
                 if !Task.isCancelled && active === tab { notice = "Couldn’t capture the page. " + error.localizedDescription }
@@ -141,13 +204,18 @@ struct CaptureProgress: View {
         if let mode = browser.captureMode {
             HStack {
                 if mode == .full { ProgressView().controlSize(.small) }
+                #if os(macOS)
                 Text(mode == .area ? SummitCapture.areaHint() : "Capturing page…")
+                #else
+                Text("Capturing page…")
+                #endif
                 Button("Cancel") { browser.captureTask?.cancel() }.keyboardShortcut(.cancelAction)
             }.padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)).padding()
         }
     }
 }
 
+#if os(macOS)
 struct PicturePreview: View {
     let picture: PagePicture
     @Environment(\.dismiss) private var dismiss
@@ -197,3 +265,4 @@ struct PicturePreview: View {
         }.padding(18).frame(minWidth: 520, idealWidth: 640, minHeight: 350, idealHeight: 480)
     }
 }
+#endif

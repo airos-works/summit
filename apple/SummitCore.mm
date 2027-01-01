@@ -32,11 +32,11 @@
 #include <algorithm>
 #include "core/LinkPrivacy.h"
 #include "core/PageLinks.h"
+#include <cmath>
+#include "core/PageCapture.h"
 #if TARGET_OS_OSX
 #include <libproc.h>
-#include <cmath>
 #include "core/PageSelection.h"
-#include "core/PageCapture.h"
 #include "core/FindReplace.h"
 #include "../linux/common/Responsive.h"
 #endif
@@ -154,7 +154,16 @@ template<class Pages> NSArray<SummitPage *> *Rows(const Pages& pages)
 }
 @end
 
-@implementation SummitCapture
+#endif
+
+@implementation SummitCapture {
+    std::vector<CGRect> _rectangles;
+}
+- (NSInteger)tileCount { return _rectangles.size(); }
+- (CGRect)rectangleAtIndex:(NSInteger)index
+{
+    return index >= 0 && size_t(index) < _rectangles.size() ? _rectangles[index] : CGRectNull;
+}
 + (NSString *)metrics { return String(pagecapture::kMetricsScript); }
 + (NSString *)prepare { return String(pagecapture::kPrepareScript); }
 + (NSString *)hideFixed { return String(pagecapture::kHideFixedScript); }
@@ -181,16 +190,21 @@ template<class Pages> NSArray<SummitPage *> *Rows(const Pages& pages)
     auto metrics = pagecapture::ParseMetrics(Native(text));
     if (!self || !metrics || !(scale >= 1 && scale <= 4) || !(zoom >= .05 && zoom <= 20)) return nil;
     pagecapture::Display display { zoom, scale };
-    auto rects = [NSMutableArray<NSValue *> array];
+    pagecapture::Limits limits;
+#if TARGET_OS_IOS
+    limits.pixels = 40'000'000;
+#endif
     _question = @"";
     if (full) {
-        auto plan = pagecapture::PlanFullPage(*metrics, display);
+        auto plan = pagecapture::PlanFullPage(*metrics, display, limits);
         if (plan.tiles.empty()) return nil;
         _width = plan.pixelWidth;
         _height = plan.pixelHeight;
         _question = String(pagecapture::Message(plan));
+        if (std::lround(metrics->width * zoom * scale) > limits.side)
+            _question = @"This page is too wide to capture whole. Capture only the part that fits?";
         for (auto tile : plan.tiles)
-            [rects addObject:[NSValue valueWithRect:NSMakeRect(tile.x, tile.y, tile.width, tile.height)]];
+            _rectangles.push_back(CGRectMake(tile.x, tile.y, tile.width, tile.height));
     } else {
         auto visible = pagecapture::VisibleTile(*metrics, display);
         auto tile = visible;
@@ -199,20 +213,19 @@ template<class Pages> NSArray<SummitPage *> *Rows(const Pages& pages)
             if (picked.state != pagecapture::Area::State::Taken) return nil;
             tile = pagecapture::AreaTile(picked, *metrics, display);
         }
-        NSRect rect = NSIntersectionRect(NSMakeRect(0, 0, visible.width, visible.height),
-            NSMakeRect(tile.x - visible.x, tile.y - visible.y, tile.width, tile.height));
-        pagecapture::Limits limits;
-        if (NSIsEmptyRect(rect) || rect.size.width * scale > limits.side || rect.size.height * scale > limits.side) return nil;
+        auto rect = CGRectIntersection(CGRectMake(0, 0, visible.width, visible.height),
+            CGRectMake(tile.x - visible.x, tile.y - visible.y, tile.width, tile.height));
+        if (CGRectIsEmpty(rect) || rect.size.width * scale > limits.side || rect.size.height * scale > limits.side) return nil;
         _width = std::lround(rect.size.width * scale);
         _height = std::lround(rect.size.height * scale);
         if (_width * _height > limits.pixels) return nil;
-        [rects addObject:[NSValue valueWithRect:rect]];
+        _rectangles.push_back(rect);
     }
-    _rectangles = rects;
     return self;
 }
 @end
 
+#if TARGET_OS_OSX
 @implementation SummitPageEdit
 + (NSString *)selectionScript:(BOOL)jump
 {
@@ -1279,11 +1292,21 @@ return true;
     auto result = [NSMutableArray<SummitCommand *> array];
     for (auto& command : commands::Suggest(Native(typed), { bool(page), bool(hidden), false },
         hidden ? empty : _profile.commandPicks, time(nullptr), 3, [&](auto id) { return supported.contains(id); })) {
-        if (command.kind != Suggestion::Kind::Command) continue;
         auto item = [SummitCommand new];
-        item.identifier = String(command.command);
         item.title = String(command.title);
-        item.preferred = command.preferred;
+        if (command.kind == Suggestion::Kind::Calculator) {
+            item.identifier = @"=";
+            item.calculation = String(command.url);
+        } else if (command.kind == Suggestion::Kind::QuickCreate) {
+            item.identifier = String(command.url);
+            item.createAddress = item.identifier;
+        } else if (command.kind == Suggestion::Kind::Command) {
+            item.identifier = String(command.command);
+            item.preferred = command.preferred;
+#if TARGET_OS_IOS
+            if (command.command == "new-private-window") item.title = @"New Private Tab";
+#endif
+        } else continue;
         [result addObject:item];
     }
     return result;
