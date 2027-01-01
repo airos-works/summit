@@ -1103,7 +1103,8 @@ class Browser private constructor(private val appContext: Context) {
 
   fun close(tab: Tab) = closeTabs(listOf(tab), undoable = true)
 
-  fun closeAll(private: Boolean) = closeTabs(shownTabs.filter { it.private == private }, undoable = true)
+  // Close Private Tabs is there while they are locked too; a locked space's tabs stay.
+  fun closeAll(private: Boolean) = closeTabs(windowTabs.filter { it.private == private && (private || !hides(it)) }, undoable = true)
 
   /**
    * Tabs the person just closed, offered back (the "Tab closed" bar's Undo): the last session the profile recorded
