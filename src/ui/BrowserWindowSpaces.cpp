@@ -304,6 +304,24 @@ void BrowserWindow::FillSpaceMenu(BMenu* menu, const std::string& id)
             container(info.name.c_str(), info.id, rgb_color { uint8(info.rgb >> 16), uint8(info.rgb >> 8), uint8(info.rgb), 255 });
     containers->SetTargetForItems(this);
     menu->AddItem(containers);
+    // "Close tabs not used for" in this space (#1361).
+    auto* unused = new BMenu("Close tabs not used for");
+    auto hours = [&](const char* label, int32 value) {
+        auto* message = new BMessage(kSpaceAction);
+        message->AddString("space", key.c_str());
+        message->AddString("action", "hours");
+        message->AddInt32("hours", value);
+        auto* item = new BMenuItem(label, message);
+        item->SetMarked(entry.space.hours == value);
+        unused->AddItem(item);
+    };
+    hours("As in Settings", -1);
+    unused->AddSeparatorItem();
+    for (const int choice : kCloseUnusedChoices)
+        hours((!choice ? "Never" : choice < 24 ? std::to_string(choice) + " hours"
+            : choice == 24 ? "1 day" : std::to_string(choice / 24) + " days").c_str(), choice);
+    unused->SetTargetForItems(this);
+    menu->AddItem(unused);
     menu->AddSeparatorItem();
     auto* earlier = action(fTabStrip->Vertical() ? "Move space left" : "Move space earlier", "earlier");
     auto* later = action(fTabStrip->Vertical() ? "Move space right" : "Move space later", "later");
@@ -510,13 +528,15 @@ void BrowserWindow::SpaceMessage(BMessage* message)
                     changed = current != container;
                     current = container;
                     if (!container) profile.spaceContainers.erase(id);
-                } else if (action == "earlier" || action == "later")
+                } else if (action == "hours") changed = SetSpaceHours(profile.spaces, id, message->GetInt32("hours", -1));
+                else if (action == "earlier" || action == "later")
                     changed = MoveSpace(profile.spaces, id, action == "earlier" ? -1 : 1);
                 else if (action == "delete") changed = RemoveSpace(profile.spaces, profile.spaceContainers, id);
                 return changed ? SharedProfile::kSettingsChanged : 0;
             });
             if (action == "delete" && fSpace == id) fSpace.clear();
-            if (action == "color" || action == "theme" || action == "container" || action == "rename") {
+            if (action == "color" || action == "theme" || action == "container" || action == "rename"
+                || action == "hours") {
                 // Edits of the unsaved default space name it in this window too.
                 if (fSpace.empty() && id == kDefaultSpaceID) fSpace = id;
             }

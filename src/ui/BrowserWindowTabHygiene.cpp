@@ -435,12 +435,13 @@ void BrowserWindow::ScheduleTabCleanUp()
 {
     const int hours = CloseUnusedHours(fTabPrefs.closeUnusedHours);
     int64 due = 0;
-    if (hours && !fPrivate && !fPopup && fWebApp.empty() && !fExtensionPopup && !fClosingWindow) {
+    if (!fPrivate && !fPopup && fWebApp.empty() && !fExtensionPopup && !fClosingWindow) {
         std::vector<HygieneTab> tabs;
         for (const auto& tab : fTabs) {
             HygieneTab entry;
             entry.record = MayRecord(tab);
             entry.lastUsed = tab.lastUsed;
+            entry.space = ResolveSpace(fSpaceList, tab.space).id;
             entry.pinned = tab.pinned;
             entry.grouped = tab.group != 0;
             entry.tiled = TilingOf(tab.id) != nullptr;
@@ -449,7 +450,7 @@ void BrowserWindow::ScheduleTabCleanUp()
             entry.shown = TabOnScreen(tab.id) || tab.hidden;
             tabs.push_back(entry);
         }
-        due = NextCleanUpTime(tabs, int64(hours) * 3600);
+        due = fShared->Read([&](const Profile& profile) { return NextCleanUpTime(tabs, hours, profile.spaces); });
     }
     if (due == fCleanUpDue && (due != 0) == (fCleanUpRunner != nullptr)) return;
     fCleanUpDue = due;
@@ -467,9 +468,12 @@ void BrowserWindow::CleanUpUnusedTabs()
     fCleanUpRunner.reset();
     fCleanUpDue = 0;
     const int hours = CloseUnusedHours(fTabPrefs.closeUnusedHours);
-    if (hours && !fPrivate && fBulkClose.pending.empty()) {
-        const auto ids = TabsToCleanUp(HygieneTabs(), TabUseNow(), int64(hours) * 3600);
-        CloseTabsWithUndo(ids, " not used for " + UnusedLabel(hours), true);
+    if (!fPrivate && fBulkClose.pending.empty()) {
+        const auto tabs = HygieneTabs();
+        const auto ids = fShared->Read([&](const Profile& profile) { return TabsToCleanUp(tabs, TabUseNow(), hours, profile.spaces); });
+        // A space can have a time of its own (#1361).
+        const bool own = std::any_of(fSpaceList.begin(), fSpaceList.end(), [](const SpaceEntry& entry) { return entry.space.hours >= 0; });
+        CloseTabsWithUndo(ids, own ? " not used for the time you chose" : " not used for " + UnusedLabel(hours), true);
     }
     ScheduleTabCleanUp();
 }
