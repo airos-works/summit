@@ -355,7 +355,7 @@ void BrowserWindow::CloseTabsWithUndo(const std::vector<int64>& ids, const std::
 
 void BrowserWindow::NoteTabClosing(const Tab& tab, size_t index)
 {
-    if (!fBulkClose.pending.contains(tab.id) || tab.offTheRecord) return;
+    if (!fBulkClose.pending.contains(tab.id) || LeavesNoRecord(tab)) return;
     fBulkClose.closed.push_back({ index, tab.url, tab.title, tab.sessionState, tab.group, tab.container, tab.id, tab.name, tab.icon, tab.space });
 }
 

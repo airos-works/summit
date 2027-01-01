@@ -678,7 +678,12 @@ private:
 #if SUMMIT_MODERN_WEBKIT
     bool Unrecorded(const Tab& tab) const { return fPrivate || tab.offTheRecord; }
     bool Unrecorded(const Tab* tab) const { return fPrivate || (tab && tab->offTheRecord); }
+    // The session and the lists of closed tabs get nothing of a tab off the
+    // record, nor the address of one that asks or is on its way there.
+    // (A private window's stay in the window, all of them.)
+    bool LeavesNoRecord(const Tab& tab) const;
 #else
+    bool LeavesNoRecord(const Tab&) const { return false; }
     bool Unrecorded(const Tab&) const { return fPrivate; }
     bool Unrecorded(const Tab*) const { return fPrivate; }
 #endif

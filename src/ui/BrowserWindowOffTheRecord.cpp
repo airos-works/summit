@@ -93,6 +93,16 @@ std::shared_ptr<BWebKitContext> BrowserWindow::TabContext(const Tab& tab) const
     return ContainerContext(tab.container);
 }
 
+bool BrowserWindow::LeavesNoRecord(const Tab& tab) const
+{
+    if (tab.offTheRecord || !tab.offTheRecordPending.empty()) return true;
+    if (fPrivate) return false;
+    // Before the question, while the page is asked for.
+    if (!tab.loadSuccessSequence && tab.deferredURL.empty() && AsksForOffTheRecord(tab.url)) return true;
+    // Over an earlier page the tab still has that one's address.
+    return tab.safetyReason.starts_with("request-otr") && (!tab.safetyBack || tab.url == tab.safetyURL);
+}
+
 bool BrowserWindow::OffTheRecordMessage(BMessage& message)
 {
     switch (message.what) {
@@ -186,6 +196,7 @@ bool BrowserWindow::OffTheRecordMessage(BMessage& message)
 void BrowserWindow::ShowOffTheRecordPrompt(Tab& tab, const std::string& url, const std::string& reason)
 {
     ShowSafetyWarning(tab, url, reason == "header" ? "request-otr-header" : "request-otr-list");
+    SaveSession();
 }
 
 void BrowserWindow::StartOffTheRecord(Tab& tab, const std::string& url)

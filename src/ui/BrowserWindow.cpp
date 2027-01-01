@@ -4172,7 +4172,7 @@ void BrowserWindow::WebKitCloseCommitted(const BMessage& message)
 #if SUMMIT_MODERN_WEBKIT
         {
             std::vector<PageRecord> closed;
-            for (const auto& tab : fTabs) if (!tab.offTheRecord) {
+            for (const auto& tab : fTabs) if (!LeavesNoRecord(tab)) {
                 closed.push_back({tab.url, tab.title});
                 closed.back().sessionState = tab.sessionState;
                 closed.back().tabName = tab.name;
@@ -4337,7 +4337,7 @@ void BrowserWindow::FinishCloseTab(int64 id)
 #else
         const bool forgotten = false;
 #endif
-        if (!fTabs[i].offTheRecord && !forgotten) {
+        if (!LeavesNoRecord(fTabs[i]) && !forgotten) {
 #if SUMMIT_MODERN_WEBKIT
             UpdateSessionState(fTabs[i]);
             fClosedTabs.push_back({{fTabs[i].url, fTabs[i].title}, fTabs[i].container, system_time(), id, i});
@@ -8666,6 +8666,11 @@ void BrowserWindow::SaveSession()
         // into the session: its tab reopens on the home page.
         // Nor is an off-the-record visit's site (#345).
         if (tor::IsOnionURL(fTabs[i].url) || Unrecorded(fTabs[i])) session.tabs.push_back({"summit:home", "New tab"});
+        else if (LeavesNoRecord(fTabs[i])) {
+            // A pin has the address that it was pinned with.
+            if (fTabs[i].pinned && !fTabs[i].pinTarget.empty()) session.tabs.push_back({fTabs[i].pinTarget, fTabs[i].pinTitle});
+            else session.tabs.push_back({"summit:home", "New tab"});
+        }
         else {
             session.tabs.push_back({fTabs[i].url, fTabs[i].title});
 #if SUMMIT_MODERN_WEBKIT

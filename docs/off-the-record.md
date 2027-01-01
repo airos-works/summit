@@ -23,6 +23,10 @@ Summit way.
     own (below).
   - **Visit Normally** loads it in the window's session and does not ask again
     for that host until Summit quits. The choice is not saved anywhere.
+  - Until the answer the address is in no list either: not among the closed
+    tabs, not in Recently Cleaned, and the session keeps the tab as a New Tab.
+    A tab that showed another page before keeps that one (air/OS,
+    `BrowserWindow::LeavesNoRecord`).
 - **Reload Off the Record** in the tab's menu and in the page's context menu
   starts a visit for any http(s) page, asked or not. In an off-the-record tab
   both menus offer **End Off-the-Record Visit** instead.
