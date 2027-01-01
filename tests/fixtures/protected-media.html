@@ -35,7 +35,11 @@ const capabilities = async (keys, more) => {
     if (keys === undefined) return access ? 'yes, with a key system nobody asked for' : 'yes';
     if (!access) return 'yes, without keySystemAccess';
     if (access.keySystem !== keys.keySystem) return 'yes, with ' + access.keySystem;
-    await access.createMediaKeys();
+    if (!access.getConfiguration().videoCapabilities?.some(track => track.contentType === video.contentType))
+      return 'yes, without the requested video';
+    // On Windows creating PlayReady keys asks for a site identity. Test that
+    // step with tools/windows/test-playready.py, separately from discovery.
+    if (!keys.keySystem.startsWith('com.microsoft.playready')) await access.createMediaKeys();
     return 'yes';
   } catch (error) { return error.name; }
 };
@@ -98,6 +102,17 @@ const run = async () => {
 
   await agree('a robustness nobody has', system, { robustness: 'NO_SUCH_LEVEL' }, ['no']);
   await agree('an encryption scheme nobody has', system, { encryptionScheme: 'no-such-scheme' }, ['no']);
+  await agree('an empty encryption scheme', system, { encryptionScheme: '' }, ['no']);
+  if (there.length) {
+    await agree('no encryption scheme specified', system, { encryptionScheme: null }, ['yes']);
+    let result;
+    try {
+      const videoCapabilities = ['no-such-scheme', 'cenc'].map(encryptionScheme => ({ contentType: video.contentType, encryptionScheme }));
+      const choice = await navigator.requestMediaKeySystemAccess(system, [{ initDataTypes: ['cenc'], videoCapabilities }]);
+      result = choice.getConfiguration().videoCapabilities.map(track => track.encryptionScheme).join(',');
+    } catch (error) { result = error.name; }
+    row('only the supported alternative survives', ['cenc'], result);
+  }
   row('a codec nobody has', ['no'], await capabilities(config(system), { video: { ...video, contentType: 'video/mp4; codecs="none.1"' } }));
 
   row('empty key system, requestMediaKeySystemAccess', ['TypeError'], await access(''));

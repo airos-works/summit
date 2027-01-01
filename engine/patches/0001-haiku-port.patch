@@ -19577,6 +19577,20 @@ index 01a4c36aae72c4365c3ff62d332f5b0caf385c02..882549d6d5329852125a67b764b12d9d
      Exposed=Window
  ] interface MediaKeySystemAccess {
      readonly attribute DOMString keySystem;
+diff --git a/Source/WebCore/Modules/encryptedmedia/MediaKeySystemMediaCapability.idl b/Source/WebCore/Modules/encryptedmedia/MediaKeySystemMediaCapability.idl
+index 1df484138f0acf3f079de20bf6a3697451652a5a..1a39b009401a6be5a33fc5768068bd432dcc4cb8 100644
+--- a/Source/WebCore/Modules/encryptedmedia/MediaKeySystemMediaCapability.idl
++++ b/Source/WebCore/Modules/encryptedmedia/MediaKeySystemMediaCapability.idl
+@@ -33,5 +33,9 @@
+ ] dictionary MediaKeySystemMediaCapability {
+     DOMString contentType = "";
+     DOMString robustness = "";
++#if defined(USE_SUMMIT) && USE_SUMMIT
++    DOMString? encryptionScheme = null;
++#else
+     MediaKeyEncryptionScheme? encryptionScheme = null;
++#endif
+ };
 diff --git a/Source/WebCore/Modules/encryptedmedia/MediaKeys.idl b/Source/WebCore/Modules/encryptedmedia/MediaKeys.idl
 index 98de4f25aa8755d6c036ad77baad8326e4fc7e75..f63593b6dd6ea178258dc5d084cc5bdfac8ed325 100644
 --- a/Source/WebCore/Modules/encryptedmedia/MediaKeys.idl
@@ -20633,7 +20647,7 @@ index 3cafcacc3ebb2b339119dd57997a308d11809e78..e23f0c42a42c17ada7058a06135597bc
      NODELETE WEBCORE_EXPORT bool isVersionChangeTransactionFinishingOrFinished(const IDBResourceIdentifier& transactionIdentifier) const;
  
 diff --git a/Source/WebCore/Modules/mediacapabilities/MediaCapabilities.cpp b/Source/WebCore/Modules/mediacapabilities/MediaCapabilities.cpp
-index 15a6fa208a2edeb6fdcb5ea8760c04d3ceb378e5..46819443482c3892d7558dfdd0c0f294d4f25407 100644
+index 15a6fa208a2edeb6fdcb5ea8760c04d3ceb378e5..9d8082cfa9d6b07976c98cb665724028d9080126 100644
 --- a/Source/WebCore/Modules/mediacapabilities/MediaCapabilities.cpp
 +++ b/Source/WebCore/Modules/mediacapabilities/MediaCapabilities.cpp
 @@ -25,6 +25,16 @@
@@ -20644,7 +20658,7 @@ index 15a6fa208a2edeb6fdcb5ea8760c04d3ceb378e5..46819443482c3892d7558dfdd0c0f294
 +#include "AdvancedPrivacyProtections.h"
 +#endif
 +
-+#if ENABLE(SUMMIT_WIDEVINE)
++#if ENABLE(SUMMIT_ENCRYPTED_MEDIA_CAPABILITIES)
 +#include "CDM.h"
 +#include "DocumentQuirks.h"
 +#include "PermissionsPolicy.h"
@@ -20657,7 +20671,7 @@ index 15a6fa208a2edeb6fdcb5ea8760c04d3ceb378e5..46819443482c3892d7558dfdd0c0f294
      PlatformMediaEngineConfigurationFactory::createEncodingConfiguration(WTF::move(configuration), WTF::move(encodingCallback));
  }
  
-+#if ENABLE(SUMMIT_WIDEVINE)
++#if ENABLE(SUMMIT_ENCRYPTED_MEDIA_CAPABILITIES)
 +// The platform answers for the codec. An encrypted track also needs usable
 +// key-system access, even when the player has already played another track.
 +static void checkEncryptedDecodingSupport(Document& document, MediaCapabilitiesDecodingInfo&& info, Ref<DeferredPromise>&& promise)
@@ -20665,7 +20679,7 @@ index 15a6fa208a2edeb6fdcb5ea8760c04d3ceb378e5..46819443482c3892d7558dfdd0c0f294
 +    auto& configuration = info.configuration;
 +    auto& keys = *configuration.keySystemConfiguration;
 +    if (!info.supported || !document.settings().encryptedMediaAPIEnabled() || document.quirks().hasBrokenEncryptedMediaAPISupportQuirk()
-+        || keys.keySystem != "com.widevine.alpha"_s || !CDM::supportsKeySystem(keys.keySystem)) {
++        || !CDM::supportsKeySystem(keys.keySystem)) {
 +        static_cast<MediaCapabilitiesInfo&>(info) = { };
 +        promise->resolve<IDLDictionary<MediaCapabilitiesDecodingInfo>>(WTF::move(info));
 +        return;
@@ -20678,7 +20692,7 @@ index 15a6fa208a2edeb6fdcb5ea8760c04d3ceb378e5..46819443482c3892d7558dfdd0c0f294
 +    candidate.persistentState = keys.persistentState;
 +    candidate.sessionTypes = keys.sessionTypes;
 +    auto capability = [](const String& contentType, const std::optional<MediaCapabilitiesKeySystemTrackConfiguration>& track) {
-+        return CDMMediaCapability { contentType, track ? track->robustness : emptyString(), track ? track->encryptionScheme : std::nullopt };
++        return CDMMediaCapability { contentType, track ? track->robustness : emptyString(), track ? track->encryptionScheme : String { } };
 +    };
 +    if (configuration.audio)
 +        candidate.audioCapabilities.append(capability(configuration.audio->contentType, keys.audio));
@@ -20708,7 +20722,7 @@ index 15a6fa208a2edeb6fdcb5ea8760c04d3ceb378e5..46819443482c3892d7558dfdd0c0f294
          return;
      }
  
-+#if ENABLE(SUMMIT_WIDEVINE)
++#if ENABLE(SUMMIT_ENCRYPTED_MEDIA_CAPABILITIES)
 +    if (auto& keys = configuration.keySystemConfiguration) {
 +        if (configuration.type == MediaDecodingType::WebRTC || (keys->audio && !configuration.audio) || (keys->video && !configuration.video)) {
 +            promise->reject(ExceptionCode::TypeError);
@@ -20764,14 +20778,14 @@ index 15a6fa208a2edeb6fdcb5ea8760c04d3ceb378e5..46819443482c3892d7558dfdd0c0f294
              promise->resolve<IDLDictionary<MediaCapabilitiesEncodingInfo>>(fromPlatform(WTF::move(info)));
          });
 diff --git a/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesDecodingInfo.h b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesDecodingInfo.h
-index fd025bd4ca59760e39ba2d016de9b85d458bf1bf..2c1d82ca15105768c24d7a932dfc5d5889b7795b 100644
+index fd025bd4ca59760e39ba2d016de9b85d458bf1bf..75e9ab54d5a0ef303129746c607cf2a95ead988f 100644
 --- a/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesDecodingInfo.h
 +++ b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesDecodingInfo.h
 @@ -29,10 +29,17 @@
  #include "MediaDecodingConfiguration.h"
  #include "PlatformMediaCapabilitiesDecodingInfo.h"
  
-+#if ENABLE(SUMMIT_WIDEVINE)
++#if ENABLE(SUMMIT_ENCRYPTED_MEDIA_CAPABILITIES)
 +#include "MediaKeySystemAccess.h"
 +#endif
 +
@@ -20779,7 +20793,7 @@ index fd025bd4ca59760e39ba2d016de9b85d458bf1bf..2c1d82ca15105768c24d7a932dfc5d58
  
  struct MediaCapabilitiesDecodingInfo : MediaCapabilitiesInfo {
      MediaDecodingConfiguration configuration;
-+#if ENABLE(SUMMIT_WIDEVINE)
++#if ENABLE(SUMMIT_ENCRYPTED_MEDIA_CAPABILITIES)
 +    RefPtr<MediaKeySystemAccess> keySystemAccess { nullptr };
 +#endif
  };
@@ -20789,29 +20803,29 @@ index fd025bd4ca59760e39ba2d016de9b85d458bf1bf..2c1d82ca15105768c24d7a932dfc5d58
  
  } // namespace WebCore
  
-+#if !ENABLE(SUMMIT_WIDEVINE)
++#if !ENABLE(SUMMIT_ENCRYPTED_MEDIA_CAPABILITIES)
  template<> inline constexpr bool WTF::isCrossThreadShareable<WebCore::MediaCapabilitiesDecodingInfo> = true;
 +#endif
  
 diff --git a/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesDecodingInfo.idl b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesDecodingInfo.idl
-index 769624302650990a96d08102649247b9c5d2fd61..57fa37719dbc080f485935094cf8973e5d1a68bb 100644
+index 769624302650990a96d08102649247b9c5d2fd61..774642c68c933cbc88ea2d85201a04fdf13cb9b7 100644
 --- a/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesDecodingInfo.idl
 +++ b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesDecodingInfo.idl
 @@ -29,4 +29,5 @@
      JSGenerateToJSObject,
  ] dictionary MediaCapabilitiesDecodingInfo : MediaCapabilitiesInfo {
      [EnabledBySetting=MediaCapabilitiesExtensionsEnabled] required MediaDecodingConfiguration configuration;
-+    [Conditional=SUMMIT_WIDEVINE] required MediaKeySystemAccess? keySystemAccess;
++    [Conditional=SUMMIT_ENCRYPTED_MEDIA_CAPABILITIES] required MediaKeySystemAccess? keySystemAccess;
  };
 diff --git a/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemConfiguration.h b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemConfiguration.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..56605236dcb362974a1e0abfe562f1b60af63f33
+index 0000000000000000000000000000000000000000..d27d9394a752bce485e55da1242a123d331f5a77
 --- /dev/null
 +++ b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemConfiguration.h
 @@ -0,0 +1,26 @@
 +#pragma once
 +
-+#if ENABLE(SUMMIT_WIDEVINE)
++#if ENABLE(SUMMIT_ENCRYPTED_MEDIA_CAPABILITIES)
 +
 +#include "MediaCapabilitiesKeySystemTrackConfiguration.h"
 +#include "MediaKeySessionType.h"
@@ -20837,13 +20851,13 @@ index 0000000000000000000000000000000000000000..56605236dcb362974a1e0abfe562f1b6
 +#endif
 diff --git a/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemConfiguration.idl b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemConfiguration.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..6e857cdb8cafb0b172b5087722b10e52e5521a62
+index 0000000000000000000000000000000000000000..a58949ac0be9ff94a7f20be7f4bd6fd10f017328
 --- /dev/null
 +++ b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemConfiguration.idl
 @@ -0,0 +1,14 @@
 +// https://www.w3.org/TR/media-capabilities/#dictdef-mediacapabilitieskeysystemconfiguration
 +[
-+    Conditional=SUMMIT_WIDEVINE,
++    Conditional=SUMMIT_ENCRYPTED_MEDIA_CAPABILITIES,
 +    JSGenerateToJSObject,
 +    JSGenerateToNativeObject,
 +] dictionary MediaCapabilitiesKeySystemConfiguration {
@@ -20857,23 +20871,21 @@ index 0000000000000000000000000000000000000000..6e857cdb8cafb0b172b5087722b10e52
 +};
 diff --git a/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemTrackConfiguration.h b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemTrackConfiguration.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..f75940cc966d450e2b7d1cc62d2d8fea8d37265d
+index 0000000000000000000000000000000000000000..25079273b8ea56d3a4d02484801312dc0736013f
 --- /dev/null
 +++ b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemTrackConfiguration.h
-@@ -0,0 +1,18 @@
+@@ -0,0 +1,16 @@
 +#pragma once
 +
-+#if ENABLE(SUMMIT_WIDEVINE)
++#if ENABLE(SUMMIT_ENCRYPTED_MEDIA_CAPABILITIES)
 +
-+#include "MediaKeyEncryptionScheme.h"
-+#include <optional>
 +#include <wtf/text/WTFString.h>
 +
 +namespace WebCore {
 +
 +struct MediaCapabilitiesKeySystemTrackConfiguration {
 +    String robustness;
-+    std::optional<MediaKeyEncryptionScheme> encryptionScheme;
++    String encryptionScheme;
 +};
 +
 +} // namespace WebCore
@@ -20881,28 +20893,28 @@ index 0000000000000000000000000000000000000000..f75940cc966d450e2b7d1cc62d2d8fea
 +#endif
 diff --git a/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemTrackConfiguration.idl b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemTrackConfiguration.idl
 new file mode 100644
-index 0000000000000000000000000000000000000000..b49069d01f8ac15232f3b1b27a49da5ffec4c7e0
+index 0000000000000000000000000000000000000000..cd5f4477663bff854889381b72af7b6f87a47af1
 --- /dev/null
 +++ b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemTrackConfiguration.idl
 @@ -0,0 +1,9 @@
 +// https://www.w3.org/TR/media-capabilities/#dictdef-mediacapabilitieskeysystemtrackconfiguration
 +[
-+    Conditional=SUMMIT_WIDEVINE,
++    Conditional=SUMMIT_ENCRYPTED_MEDIA_CAPABILITIES,
 +    JSGenerateToJSObject,
 +    JSGenerateToNativeObject,
 +] dictionary MediaCapabilitiesKeySystemTrackConfiguration {
 +    DOMString robustness = "";
-+    MediaKeyEncryptionScheme? encryptionScheme = null;
++    DOMString? encryptionScheme = null;
 +};
 diff --git a/Source/WebCore/Modules/mediacapabilities/MediaDecodingConfiguration.h b/Source/WebCore/Modules/mediacapabilities/MediaDecodingConfiguration.h
-index e702b8ecaa3872948edc3c3e03b810bf105cc8c5..2b6bb05057d6c01fe82e34d139a3d88c4cec0373 100644
+index e702b8ecaa3872948edc3c3e03b810bf105cc8c5..edc7689ec8f9deb0a3940366b504e7a170289c30 100644
 --- a/Source/WebCore/Modules/mediacapabilities/MediaDecodingConfiguration.h
 +++ b/Source/WebCore/Modules/mediacapabilities/MediaDecodingConfiguration.h
 @@ -30,10 +30,17 @@
  #include "PageIdentifier.h"
  #include "PlatformMediaDecodingConfiguration.h"
  
-+#if ENABLE(SUMMIT_WIDEVINE)
++#if ENABLE(SUMMIT_ENCRYPTED_MEDIA_CAPABILITIES)
 +#include "MediaCapabilitiesKeySystemConfiguration.h"
 +#endif
 +
@@ -20910,14 +20922,14 @@ index e702b8ecaa3872948edc3c3e03b810bf105cc8c5..2b6bb05057d6c01fe82e34d139a3d88c
  
  struct MediaDecodingConfiguration : MediaConfiguration {
      MediaDecodingType type;
-+#if ENABLE(SUMMIT_WIDEVINE)
++#if ENABLE(SUMMIT_ENCRYPTED_MEDIA_CAPABILITIES)
 +    std::optional<MediaCapabilitiesKeySystemConfiguration> keySystemConfiguration { std::nullopt };
 +#endif
  };
  
  inline PlatformMediaDecodingConfiguration toPlatform(MediaDecodingConfiguration&& value)
 diff --git a/Source/WebCore/Modules/mediacapabilities/MediaDecodingConfiguration.idl b/Source/WebCore/Modules/mediacapabilities/MediaDecodingConfiguration.idl
-index 562a208e0033d88d7334686543cb9eb08f70d9d0..68c71ec6d14409096eb9c69f5f8913675589da31 100644
+index 562a208e0033d88d7334686543cb9eb08f70d9d0..f429ccad010ac02cee1da853fb3c1b39917b44c1 100644
 --- a/Source/WebCore/Modules/mediacapabilities/MediaDecodingConfiguration.idl
 +++ b/Source/WebCore/Modules/mediacapabilities/MediaDecodingConfiguration.idl
 @@ -30,6 +30,5 @@
@@ -20926,7 +20938,7 @@ index 562a208e0033d88d7334686543cb9eb08f70d9d0..68c71ec6d14409096eb9c69f5f891367
    required MediaDecodingType type;
 -  // FIXME: Add support for `keySystemConfiguration`.
 -  // MediaCapabilitiesKeySystemConfiguration keySystemConfiguration;
-+  [Conditional=SUMMIT_WIDEVINE] MediaCapabilitiesKeySystemConfiguration keySystemConfiguration;
++  [Conditional=SUMMIT_ENCRYPTED_MEDIA_CAPABILITIES] MediaCapabilitiesKeySystemConfiguration keySystemConfiguration;
  };
 diff --git a/Source/WebCore/Modules/mediarecorder/MediaRecorder.cpp b/Source/WebCore/Modules/mediarecorder/MediaRecorder.cpp
 index d583a5b19a7596eccc65751d8ae6afee26fe742e..984822759d995834fb6ddce318a94c6edbc32234 100644
@@ -39479,7 +39491,7 @@ index cf87beabfa5586f0c78ce7b551f23dbd4f9b0d59..bd847f3eeca5435f9825d363f22442d3
          auto throwScope = DECLARE_THROW_SCOPE(vm);
          throwException(&lexicalGlobalObject, throwScope, returnedException);
 diff --git a/Source/WebCore/config.h b/Source/WebCore/config.h
-index ca38f3fc23689057da25962af5dbdd457792b12e..413904f26e27236abbf32a5385cb7c5125536a2a 100644
+index ca38f3fc23689057da25962af5dbdd457792b12e..caef00799bfd90dd13aa14c4385426c6dee4e620 100644
 --- a/Source/WebCore/config.h
 +++ b/Source/WebCore/config.h
 @@ -25,6 +25,11 @@
@@ -39487,8 +39499,8 @@ index ca38f3fc23689057da25962af5dbdd457792b12e..413904f26e27236abbf32a5385cb7c51
  #include <wtf/Platform.h>
  
 +// Also used by the generated Media Capabilities bindings.
-+#if USE(SUMMIT) && OS(ANDROID) && ENABLE(ENCRYPTED_MEDIA)
-+#define ENABLE_SUMMIT_WIDEVINE 1
++#if USE(SUMMIT) && ENABLE(ENCRYPTED_MEDIA)
++#define ENABLE_SUMMIT_ENCRYPTED_MEDIA_CAPABILITIES 1
 +#endif
 +
  #if PLATFORM(COCOA)
@@ -75442,6 +75454,59 @@ index fa014e9cabd4b819945de07cf9cc6be7121a7463..a36cea71e8a1a71d7ffd52736d0a2235
  #if ENABLE(THUNDER)
          Thunder,
  #endif
+diff --git a/Source/WebCore/platform/encryptedmedia/CDMMediaCapability.h b/Source/WebCore/platform/encryptedmedia/CDMMediaCapability.h
+index cd6c97113ef29e5b184ddcc0969c71966a53a1e5..f497de824c570d87fc81e8cb46d720c514eacf43 100644
+--- a/Source/WebCore/platform/encryptedmedia/CDMMediaCapability.h
++++ b/Source/WebCore/platform/encryptedmedia/CDMMediaCapability.h
+@@ -38,7 +38,11 @@ namespace WebCore {
+ struct CDMMediaCapability {
+     String contentType;
+     String robustness;
++#if USE(SUMMIT)
++    String encryptionScheme;
++#else
+     std::optional<CDMEncryptionScheme> encryptionScheme;
++#endif
+ };
+ 
+ } // namespace WebCore
+diff --git a/Source/WebCore/platform/encryptedmedia/CDMPrivate.cpp b/Source/WebCore/platform/encryptedmedia/CDMPrivate.cpp
+index e651a8122a2097f9de45fe5a83ee24c69ff50f31..74bfaa03045fbef3113e3243c511f2cf39aab0cc 100644
+--- a/Source/WebCore/platform/encryptedmedia/CDMPrivate.cpp
++++ b/Source/WebCore/platform/encryptedmedia/CDMPrivate.cpp
+@@ -423,6 +423,14 @@ std::optional<Vector<CDMMediaCapability>> CDMPrivate::getSupportedCapabilitiesFo
+             && container != "application/x-mpegurl"_s)
+             continue;
+ 
++#if USE(SUMMIT)
++        // An unknown scheme rules out this capability, not the other choices
++        // in the same request. Only a null scheme leaves the choice open.
++        auto& scheme = requestedCapability.encryptionScheme;
++        if (!scheme.isNull() && scheme != "cenc"_s && scheme != "cbcs"_s)
++            continue;
++#endif
++
+         // 3.12. If robustness is not the empty string and contains an unrecognized value or a value not supported by
+         //       implementation, continue to the next iteration. String comparison is case-sensitive.
+         if (!robustness.isEmpty() && !supportedRobustnesses().contains(robustness))
+diff --git a/Source/WebCore/platform/encryptedmedia/CDMLogging.cpp b/Source/WebCore/platform/encryptedmedia/CDMLogging.cpp
+index d315656d1d9ef9cd248bcd7619dc04be8f2ec2f2..93de5f91cbba04eb58f1300644cf041fe8f4d764 100644
+--- a/Source/WebCore/platform/encryptedmedia/CDMLogging.cpp
++++ b/Source/WebCore/platform/encryptedmedia/CDMLogging.cpp
+@@ -50,8 +50,13 @@ static Ref<JSON::Object> toJSONObject(const CDMMediaCapability& capability)
+     auto object = JSON::Object::create();
+     object->setString("contentType"_s, capability.contentType.impl());
+     object->setString("robustness"_s, capability.robustness.impl());
++#if USE(SUMMIT)
++    if (!capability.encryptionScheme.isNull())
++        object->setString("encryptionScheme"_s, capability.encryptionScheme.impl());
++#else
+     if (capability.encryptionScheme)
+         object->setString("encryptionScheme"_s, convertEnumerationToString(capability.encryptionScheme.value()).releaseImpl());
++#endif
+     return object;
+ }
+ 
 diff --git a/Source/WebCore/platform/encryptedmedia/CDMProxy.cpp b/Source/WebCore/platform/encryptedmedia/CDMProxy.cpp
 index 1afa8412c424baa391a6dde7e1edc088b9f799cf..7cd339c81b705614182d0711e24a7051c1516699 100644
 --- a/Source/WebCore/platform/encryptedmedia/CDMProxy.cpp
@@ -75509,7 +75574,7 @@ index 44026d12b258f3387a10f110bd58065115c99c5b..5b0a59b328db26512e3e4c150784fd78
      bool isKeyAvailable(const KeyIDType&) const;
      bool isKeyAvailableUnlocked(const KeyIDType&) const WTF_REQUIRES_LOCK(m_keysLock);
 diff --git a/Source/WebCore/platform/encryptedmedia/clearkey/CDMClearKey.cpp b/Source/WebCore/platform/encryptedmedia/clearkey/CDMClearKey.cpp
-index 4921449f628b10eef4e3855756fee8c8720e9b28..059dfc67389c36baaa03a30c8af8ade91a78e258 100644
+index 4921449f628b10eef4e3855756fee8c8720e9b28..07e40d0221084d43327e46555a8cbe3c0c8f9f1a 100644
 --- a/Source/WebCore/platform/encryptedmedia/clearkey/CDMClearKey.cpp
 +++ b/Source/WebCore/platform/encryptedmedia/clearkey/CDMClearKey.cpp
 @@ -35,6 +35,10 @@
@@ -75663,7 +75728,7 @@ index 4921449f628b10eef4e3855756fee8c8720e9b28..059dfc67389c36baaa03a30c8af8ade9
  }
  
  CDMPrivateClearKey::CDMPrivateClearKey() = default;
-@@ -295,6 +297,38 @@ NODELETE static bool containsPersistentLicenseType(const Vector<CDMSessionType>&
+@@ -295,6 +297,42 @@ NODELETE static bool containsPersistentLicenseType(const Vector<CDMSessionType>&
  
  bool CDMPrivateClearKey::supportsConfiguration(const CDMKeySystemConfiguration& configuration) const
  {
@@ -75682,7 +75747,11 @@ index 4921449f628b10eef4e3855756fee8c8720e9b28..059dfc67389c36baaa03a30c8af8ade9
 +        if (container != "video/mp4"_s && container != "audio/mp4"_s && !webm)
 +            return false;
 +        // WebM encryption is AES-CTR, as 'cenc'.
++#if USE(SUMMIT)
++        if (webm && !capability.encryptionScheme.isNull() && capability.encryptionScheme != "cenc"_s)
++#else
 +        if (webm && capability.encryptionScheme && *capability.encryptionScheme != CDMEncryptionScheme::cenc)
++#endif
 +            return false;
 +        for (const auto& codec : type->codecs()) {
 +            if (!webm && !codec.startsWith("avc1."_s) && !codec.startsWith("avc3."_s) && !codec.startsWith("hvc1."_s) && !codec.startsWith("hev1."_s)
@@ -75702,7 +75771,7 @@ index 4921449f628b10eef4e3855756fee8c8720e9b28..059dfc67389c36baaa03a30c8af8ade9
      // Reject any configuration that marks distinctive identifier as required.
      if (configuration.distinctiveIdentifier == CDMRequirement::Required)
          return false;
-@@ -309,6 +343,10 @@ bool CDMPrivateClearKey::supportsConfiguration(const CDMKeySystemConfiguration&
+@@ -309,6 +347,10 @@ bool CDMPrivateClearKey::supportsConfiguration(const CDMKeySystemConfiguration&
  
  bool CDMPrivateClearKey::supportsConfigurationWithRestrictions(const CDMKeySystemConfiguration& configuration, const CDMRestrictions& restrictions) const
  {
@@ -75713,7 +75782,7 @@ index 4921449f628b10eef4e3855756fee8c8720e9b28..059dfc67389c36baaa03a30c8af8ade9
      // Reject any configuration that marks distincitive identifier as required, or that marks
      // distinctive identifier as optional even when restrictions mark it as denied.
      if ((configuration.distinctiveIdentifier == CDMRequirement::Optional && restrictions.distinctiveIdentifierDenied)
-@@ -330,6 +368,10 @@ bool CDMPrivateClearKey::supportsConfigurationWithRestrictions(const CDMKeySyste
+@@ -330,6 +372,10 @@ bool CDMPrivateClearKey::supportsConfigurationWithRestrictions(const CDMKeySyste
  
  bool CDMPrivateClearKey::supportsSessionTypeWithConfiguration(const CDMSessionType& sessionType, const CDMKeySystemConfiguration& configuration) const
  {
@@ -75724,7 +75793,7 @@ index 4921449f628b10eef4e3855756fee8c8720e9b28..059dfc67389c36baaa03a30c8af8ade9
      // Only support the 'temporary' and 'persistent-license' session types.
      if (sessionType != CDMSessionType::Temporary && sessionType != CDMSessionType::PersistentLicense)
          return false;
-@@ -344,6 +386,10 @@ Vector<String> CDMPrivateClearKey::supportedRobustnesses() const
+@@ -344,6 +390,10 @@ Vector<String> CDMPrivateClearKey::supportedRobustnesses() const
  
  CDMRequirement CDMPrivateClearKey::distinctiveIdentifiersRequirement(const CDMKeySystemConfiguration&, const CDMRestrictions& restrictions) const
  {
@@ -75735,7 +75804,7 @@ index 4921449f628b10eef4e3855756fee8c8720e9b28..059dfc67389c36baaa03a30c8af8ade9
      // Distinctive identifier is not allowed if it's been denied, otherwise it's optional.
      if (restrictions.distinctiveIdentifierDenied)
          return CDMRequirement::NotAllowed;
-@@ -352,6 +398,10 @@ CDMRequirement CDMPrivateClearKey::distinctiveIdentifiersRequirement(const CDMKe
+@@ -352,6 +402,10 @@ CDMRequirement CDMPrivateClearKey::distinctiveIdentifiersRequirement(const CDMKe
  
  CDMRequirement CDMPrivateClearKey::persistentStateRequirement(const CDMKeySystemConfiguration&, const CDMRestrictions& restrictions) const
  {
@@ -75746,7 +75815,7 @@ index 4921449f628b10eef4e3855756fee8c8720e9b28..059dfc67389c36baaa03a30c8af8ade9
      // Persistent state is not allowed if it's been denied, otherwise it's optional.
      if (restrictions.persistentStateDenied)
          return CDMRequirement::NotAllowed;
-@@ -395,7 +445,8 @@ bool CDMPrivateClearKey::supportsInitData(const String& initDataType, const Shar
+@@ -395,7 +449,8 @@ bool CDMPrivateClearKey::supportsInitData(const String& initDataType, const Shar
      if (equalLettersIgnoringASCIICase(initDataType, "cenc"_s) && isCencInitData(initData))
          return true;
  
@@ -75756,7 +75825,7 @@ index 4921449f628b10eef4e3855756fee8c8720e9b28..059dfc67389c36baaa03a30c8af8ade9
      if (equalLettersIgnoringASCIICase(initDataType, "webm"_s) && !initData.isEmpty())
          return true;
  
-@@ -405,7 +456,7 @@ bool CDMPrivateClearKey::supportsInitData(const String& initDataType, const Shar
+@@ -405,7 +460,7 @@ bool CDMPrivateClearKey::supportsInitData(const String& initDataType, const Shar
  RefPtr<SharedBuffer> CDMPrivateClearKey::sanitizeResponse(const SharedBuffer& response) const
  {
      // Validate the response buffer as an JSON object.
@@ -75765,7 +75834,7 @@ index 4921449f628b10eef4e3855756fee8c8720e9b28..059dfc67389c36baaa03a30c8af8ade9
          return nullptr;
  
      return response.makeContiguous();
-@@ -450,6 +501,13 @@ RefPtr<CDMInstanceSession> CDMInstanceClearKey::createSession()
+@@ -450,6 +505,13 @@ RefPtr<CDMInstanceSession> CDMInstanceClearKey::createSession()
      return adoptRef(new CDMInstanceSessionClearKey(*this));
  }
  
@@ -75779,7 +75848,7 @@ index 4921449f628b10eef4e3855756fee8c8720e9b28..059dfc67389c36baaa03a30c8af8ade9
  void CDMInstanceSessionClearKey::requestLicense(LicenseType, KeyGroupingStrategy, const String& initDataType, Ref<SharedBuffer>&& initDataMoveIn, LicenseCallback&& callback)
  {
      Ref initData = WTF::move(initDataMoveIn);
-@@ -464,6 +522,21 @@ void CDMInstanceSessionClearKey::requestLicense(LicenseType, KeyGroupingStrategy
+@@ -464,6 +526,21 @@ void CDMInstanceSessionClearKey::requestLicense(LicenseType, KeyGroupingStrategy
      if (equalLettersIgnoringASCIICase(initDataType, "webm"_s))
          initData = extractKeyIdFromWebMInitData(initData.get());
  
@@ -75801,7 +75870,7 @@ index 4921449f628b10eef4e3855756fee8c8720e9b28..059dfc67389c36baaa03a30c8af8ade9
      callOnMainThread(
          [sessionID = m_sessionID, callback = WTF::move(callback), initData = WTF::move(initData)]() mutable {
              callback(WTF::move(initData), sessionID, false, Succeeded);
-@@ -522,7 +595,11 @@ void CDMInstanceSessionClearKey::updateLicense(const String& sessionId, LicenseT
+@@ -522,7 +599,11 @@ void CDMInstanceSessionClearKey::updateLicense(const String& sessionId, LicenseT
          return;
      }
  
@@ -75814,7 +75883,7 @@ index 4921449f628b10eef4e3855756fee8c8720e9b28..059dfc67389c36baaa03a30c8af8ade9
          LOG_WITH_STREAM(EME, stream << "EME - ClearKey - session "_s << sessionId << " release acknowledged, clearing all known keys"_s);
          parentInstance->unrefAllKeysFrom(m_keyStore);
          m_keyStore.clear();
-@@ -548,6 +625,10 @@ void CDMInstanceSessionClearKey::loadSession(LicenseType, const String& sessionI
+@@ -548,6 +629,10 @@ void CDMInstanceSessionClearKey::loadSession(LicenseType, const String& sessionI
  
  void CDMInstanceSessionClearKey::closeSession(const String&, CloseSessionCallback&& callback)
  {
@@ -75825,7 +75894,7 @@ index 4921449f628b10eef4e3855756fee8c8720e9b28..059dfc67389c36baaa03a30c8af8ade9
      callOnMainThread(
          [weakThis = WeakPtr { *this }, callback = WTF::move(callback)] () mutable {
              if (!weakThis)
-@@ -559,6 +640,16 @@ void CDMInstanceSessionClearKey::closeSession(const String&, CloseSessionCallbac
+@@ -559,6 +644,16 @@ void CDMInstanceSessionClearKey::closeSession(const String&, CloseSessionCallbac
  
  void CDMInstanceSessionClearKey::removeSessionData(const String& sessionId, LicenseType, RemoveSessionDataCallback&& callback)
  {
@@ -75842,7 +75911,7 @@ index 4921449f628b10eef4e3855756fee8c8720e9b28..059dfc67389c36baaa03a30c8af8ade9
      ASSERT_UNUSED(sessionId, sessionId == m_sessionID);
  
      auto dispatchCallback =
-@@ -594,6 +685,9 @@ void CDMInstanceSessionClearKey::removeSessionData(const String& sessionId, Lice
+@@ -594,6 +689,9 @@ void CDMInstanceSessionClearKey::removeSessionData(const String& sessionId, Lice
          message = SharedBuffer::create(utf8Bytes(messageString));
      }
  
@@ -91456,7 +91525,7 @@ index 5801fd37d4e8bdf225fb6ada7e2f31ca071f51cc..23c289f72b6195741dd6b2d64c61d32f
  
 diff --git a/Source/WebCore/platform/graphics/gstreamer/eme/CDMAndroid.cpp b/Source/WebCore/platform/graphics/gstreamer/eme/CDMAndroid.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..8aaf84231d0dbcf69a4a143a92727bb9889a9f4b
+index 0000000000000000000000000000000000000000..cca2ec3ab253bd22cfc41da913c8d2003fe2577a
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/gstreamer/eme/CDMAndroid.cpp
 @@ -0,0 +1,643 @@
@@ -91942,7 +92011,7 @@ index 0000000000000000000000000000000000000000..8aaf84231d0dbcf69a4a143a92727bb9
 +                return false;
 +            // WebM has only the first of the two encryption schemes.
 +            if (equalIgnoringASCIICase(type->essence(), audio ? "audio/webm"_s : "video/webm"_s))
-+                return capability.encryptionScheme != CDMEncryptionScheme::cbcs && supportsCodec(codecs[0], audio, true);
++                return capability.encryptionScheme != "cbcs"_s && supportsCodec(codecs[0], audio, true);
 +            return equalIgnoringASCIICase(type->essence(), audio ? "audio/mp4"_s : "video/mp4"_s) && supportsCodec(codecs[0], audio, false);
 +        };
 +        return std::ranges::all_of(c.audioCapabilities, [&](auto& capability) { return supported(capability, true); })
@@ -92037,7 +92106,7 @@ index 0000000000000000000000000000000000000000..8aaf84231d0dbcf69a4a143a92727bb9
 +    for (auto& capability : capabilities) {
 +        if (logged++ == 3)
 +            break;
-+        auto scheme = !capability.encryptionScheme ? "default" : *capability.encryptionScheme == CDMEncryptionScheme::cenc ? "cenc" : "cbcs";
++        auto scheme = capability.encryptionScheme.isNull() ? "default" : capability.encryptionScheme == "cenc"_s ? "cenc" : "cbcs";
 +        auto container = [&] { auto type = MIMEType::parse(capability.contentType); return type ? type->essence() : String(); }();
 +        bool mp4 = equalLettersIgnoringASCIICase(container, "audio/mp4"_s) || equalLettersIgnoringASCIICase(container, "video/mp4"_s);
 +        bool webm = equalLettersIgnoringASCIICase(container, "audio/webm"_s) || equalLettersIgnoringASCIICase(container, "video/webm"_s);
@@ -181689,6 +181758,24 @@ index fb8b4e59b2605f1010f814e48029f26b71ab1d8b..a01c7101693da3d70c77be4ca335cbce
      static bool isKnownAttribute(const QualifiedName& attributeName)
      {
          return findAccessor(attributeName);
+diff --git a/Source/WebCore/testing/MockCDMFactory.cpp b/Source/WebCore/testing/MockCDMFactory.cpp
+index 4902fdc89fe3ce51397bdcb9efa269cb2b27b329..d294cfeea0c782303bf3dcadae6160072385a2a7 100644
+--- a/Source/WebCore/testing/MockCDMFactory.cpp
++++ b/Source/WebCore/testing/MockCDMFactory.cpp
+@@ -197,8 +197,13 @@ bool MockCDM::supportsConfiguration(const MediaKeySystemConfiguration& configura
+         return false;
+ 
+     auto capabilityHasSupportedEncryptionScheme = [factory = factory.releaseNonNull()] (auto& capability) {
++#if USE(SUMMIT)
++        if (!capability.encryptionScheme.isNull())
++            return factory->supportedEncryptionSchemes().contains(capability.encryptionScheme == "cenc"_s ? CDMEncryptionScheme::cenc : CDMEncryptionScheme::cbcs);
++#else
+         if (capability.encryptionScheme)
+             return factory->supportedEncryptionSchemes().contains(capability.encryptionScheme.value());
++#endif
+         return true;
+     };
+ 
 diff --git a/Source/WebCore/workers/DedicatedWorkerGlobalScope.cpp b/Source/WebCore/workers/DedicatedWorkerGlobalScope.cpp
 index 6339151cd15a8e820a1d8124030b38b9fe0273e6..2daf331b07967663d249bc02447463c73d4188c7 100644
 --- a/Source/WebCore/workers/DedicatedWorkerGlobalScope.cpp
@@ -223738,7 +223825,7 @@ index f3c6b0f591c5c14de0906a39e991091ca8aefea4..cb84f7d01ef84ef2ea9d897d146e7f08
  
  struct WebCore::MessageForTesting {
 diff --git a/Source/WebKit/Shared/WebCoreArgumentCodersMedia.serialization.in b/Source/WebKit/Shared/WebCoreArgumentCodersMedia.serialization.in
-index 8ea7a6e76c51f9d97f448dae607d74c1440416e3..752062aac6afb22dc1d4cf05605a26cbfdd62465 100644
+index 8ea7a6e76c51f9d97f448dae607d74c1440416e3..c98cce5d19118854db61f3757b45fbb72efee5cb 100644
 --- a/Source/WebKit/Shared/WebCoreArgumentCodersMedia.serialization.in
 +++ b/Source/WebKit/Shared/WebCoreArgumentCodersMedia.serialization.in
 @@ -143,6 +143,10 @@ struct WebCore::MediaStreamRequest {
@@ -223752,7 +223839,19 @@ index 8ea7a6e76c51f9d97f448dae607d74c1440416e3..752062aac6afb22dc1d4cf05605a26cb
  }
  [LegacyPopulateFromEmptyConstructor, CustomHeader] class WebCore::MediaTrackConstraintSetMap {
      std::optional<WebCore::IntConstraint> m_width;
-@@ -578,7 +582,10 @@ class WebCore::RealtimeMediaSourceSettings {
+@@ -211,7 +215,11 @@ enum class WebCore::CDMKeyGroupingStrategy : bool;
+ struct WebCore::CDMMediaCapability {
+     String contentType;
+     String robustness;
++#if USE(SUMMIT)
++    String encryptionScheme;
++#else
+     std::optional<WebCore::CDMEncryptionScheme> encryptionScheme;
++#endif
+ };
+ 
+ enum class WebCore::CDMSessionType : uint8_t {
+@@ -578,7 +586,10 @@ class WebCore::RealtimeMediaSourceSettings {
      Window,
      SystemAudio,
      Canvas,
