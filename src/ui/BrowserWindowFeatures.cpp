@@ -2830,6 +2830,7 @@ void BrowserWindow::FillTabGroupMenu(BMenu* menu, int64 id)
         menu->AddItem(out);
     }
     menu->AddItem(action("Unload tabs", "unload"));
+    menu->AddItem(action("Copy links", "copy-links"));
     menu->AddSeparatorItem();
     menu->AddItem(action("Ungroup", "ungroup"));
     menu->AddItem(action("Close group", "close"));
@@ -2874,6 +2875,7 @@ void BrowserWindow::TabGroupMessage(const BMessage& message)
     } else if (action == "collapse") { group->collapsed = !group->collapsed; TabGroupsChanged(); }
     else if (action == "newtab") NewTabInGroup(id);
     else if (action == "unload") UnloadTabGroup(id);
+    else if (action == "copy-links") CopyGroupLinks(id);
     else if (action == "ungroup") UngroupTabGroup(id);
     else if (action == "close") CloseTabGroup(id, true);
     else if (action == "put") PutTabGroup(id, message.GetInt64("into", 0));

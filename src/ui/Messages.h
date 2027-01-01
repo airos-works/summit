@@ -93,6 +93,7 @@ constexpr uint32 kOpenBookmarkFolder = 'obkf';
 constexpr uint32 kImportBookmarks = 'imbk';
 constexpr uint32 kExportBookmarks = 'exbk';
 constexpr uint32 kExportBookmarksChosen = 'exbc';
+constexpr uint32 kExportSpaces = 'exsp', kExportSpacesChosen = 'exsc'; // the same for File › Export spaces… (#1363)
 // The import window's worker is done: "message" (what to show), "error" (bool).
 constexpr uint32 kBookmarkImportDone = 'imdn';
 constexpr uint32 kClearHistory = 'clhi';

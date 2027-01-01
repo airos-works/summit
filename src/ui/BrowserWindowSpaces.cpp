@@ -330,6 +330,7 @@ void BrowserWindow::FillSpaceMenu(BMenu* menu, const std::string& id)
     menu->AddItem(earlier);
     menu->AddItem(later);
     menu->AddSeparatorItem();
+    menu->AddItem(action("Copy links", "copy-links"));
     auto* clear = action("Close unpinned tabs", "clear");
     clear->SetEnabled(!TabsToClear(HygieneTabs(), entry.id).empty());
     menu->AddItem(clear);
@@ -498,6 +499,7 @@ void BrowserWindow::SpaceMessage(BMessage* message)
                 return;
             }
             if (action == "clear") { ClearSpace(ResolveSpace(fSpaceList, id).id); return; }
+            if (action == "copy-links") { CopySpaceLinks(ResolveSpace(fSpaceList, id).id); return; }
             if (action == "edit-theme") {
                 const auto& entry = ResolveSpace(fSpaceList, id);
                 ShowSpaceThemeWindow(this, entry.id.empty() ? kDefaultSpaceID : entry.id, entry.space.name, entry.space.color, entry.space.theme);

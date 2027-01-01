@@ -201,7 +201,8 @@ pins or a tab group as a nested Markdown list, and **Export Spaces** writes the
 favorites and all spaces as an HTML file of bookmarks that browsers import.
 **Open All** on a folder asks before it opens more than ten pages. User names and
 passwords in addresses are left out, and so are locked spaces; the front end says
-that one was left out.
+that one was left out. On air/OS they are in the menus of a space, a folder and a
+group, and Export Spaces is in the File menu.
 
 ### Locked spaces (#1377)
 

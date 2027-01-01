@@ -2020,6 +2020,14 @@ private:
     std::vector<int64> LeftPins() const;
     void ReturnPins();
     void ClearSpace(const std::string& space);
+    // Links as a list or a file, and a folder's pins at once (#1363).
+    std::map<std::string, std::vector<PageRecord>> TabsOfSpaces();
+    void CopyLinks(const std::vector<BookmarkNode>& links);
+    void CopySpaceLinks(const std::string& space);
+    void CopyGroupLinks(int64 group);
+    void OpenPinsIn(const std::string& folder, bool asked);
+    void ExportSpaces();
+    void ExportSpacesTo(const BMessage& message);
     void GoToPlace(const std::string& id, bool folder);
     // The field shows the page's address again, and the page has the focus.
     void RevertAddress();
@@ -2713,7 +2721,7 @@ private:
     bool BookmarkPageRequest(Tab& tab, const std::string& source, const std::string& url);
     void ExportBookmarks();
     void ExportBookmarksTo(const BMessage& message);
-    std::unique_ptr<BFilePanel> fExportPanel;
+    std::unique_ptr<BFilePanel> fExportPanel, fSpacesPanel;
     void IconLoaded(const BMessage& message);
 #if SUMMIT_MODERN_WEBKIT
     void FullScreenRequested(const BMessage&);

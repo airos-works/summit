@@ -77,7 +77,7 @@ constexpr Binding kBindings[] = {
     {"space-4", kTabCommand, false, "space-4"}, {"space-5", kTabCommand, false, "space-5"}, {"space-6", kTabCommand, false, "space-6"},
     {"space-7", kTabCommand, false, "space-7"}, {"space-8", kTabCommand, false, "space-8"}, {"space-9", kTabCommand, false, "space-9"},
     {"pin-tab", kTabCommand, false, "pin-tab"}, {"favorite-tab", kTabCommand, false, "favorite-tab"}, {"back-to-pin", kTabCommand, false, "back-to-pin"},
-    {"return-pins", kTabCommand, false, "return-pins"}, {"new-pin-folder", kTabCommand, false, "new-pin-folder"}, {"unload-tab", kTabCommand, false, "unload-tab"},
+    {"return-pins", kTabCommand, false, "return-pins"}, {"copy-space-links", kTabCommand, false, "copy-space-links"}, {"export-spaces", kTabCommand, false, "export-spaces"}, {"new-pin-folder", kTabCommand, false, "new-pin-folder"}, {"unload-tab", kTabCommand, false, "unload-tab"},
     {"close-other-tabs", kTabCommand, false, "close-other-tabs"}, {"close-duplicate-tabs", kTabCommand, false, "close-duplicate-tabs"},
     {"sort-tabs-site", kTabCommand, false, "sort-tabs-site"}, {"sort-tabs-title", kTabCommand, false, "sort-tabs-title"},
     {"pane-left", kTabCommand, false, "pane-left"}, {"pane-right", kTabCommand, false, "pane-right"},

@@ -1734,6 +1734,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     AddItem(file, "Import bookmarks and history…", kImportBookmarks);
     AddItem(file, "Import from another browser…", kImportFromBrowser);
     AddItem(file, "Export bookmarks…", kExportBookmarks);
+#if SUMMIT_MODERN_WEBKIT
+    if (!fPrivate && !fSmall && fWebApp.empty()) AddItem(file, "Export spaces…", kExportSpaces);
+#endif
     file->AddSeparatorItem();
     AddItem(file, "Close window", kCloseWindow, 'W', B_SHIFT_KEY);
     AddItem(file, "Close tab", kCloseTab, 'W');
@@ -10479,6 +10482,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #endif
         case kExportBookmarks: ExportBookmarks(); break;
         case kExportBookmarksChosen: ExportBookmarksTo(*message); break;
+#if SUMMIT_MODERN_WEBKIT
+        case kExportSpaces: ExportSpaces(); break;
+        case kExportSpacesChosen: ExportSpacesTo(*message); break;
+#endif
         case kFileWorkDone:
             if (const char* error = message->GetString("error", nullptr)) {
 #if SUMMIT_MODERN_WEBKIT

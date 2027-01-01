@@ -71,7 +71,7 @@ bool BrowserWindow::TabCommandFits(const std::string& id)
     if (id == "favorite-tab") return PinsOn() && (!tab->offTheRecord || !tab->pinID.empty());
     if (!SpacesOn()) return false;
     if (const size_t space = SpaceNumber(id)) return space <= fSpaceList.size();
-    if (id == "new-space") return true;
+    if (id == "new-space" || id == "copy-space-links" || id == "export-spaces") return true;
     if (id == "move-to-space") return !tab->pinned || PinsOn();
     if (id == "clear-space") return !TabsToClear(HygieneTabs(), ActiveSpace().id).empty();
     return false;
@@ -207,6 +207,8 @@ void BrowserWindow::TabCommand(const std::string& id)
     else if (id == "return-pins") ReturnPins();
     else if (id == "new-space") PostMessage(kNewSpace);
     else if (id == "clear-space") ClearSpace(ActiveSpace().id);
+    else if (id == "copy-space-links") CopySpaceLinks(ActiveSpace().id);
+    else if (id == "export-spaces") ExportSpaces();
     else if (id == "move-to-space") {
         auto* spaces = new BPopUpMenu("spaces", false, false);
         FillMoveToSpaceMenu(spaces, fSelected);
