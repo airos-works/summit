@@ -23,7 +23,9 @@ gray, dark), the font (serif, sans serif, the system's), the text size from 70 %
 to 250 % and the width (narrow, normal, wide). One look for all articles, kept
 as `readerLook` in the profile and synced. A look that an older version of Summit
 doesn't know is carried along by it and not used. Articles that are open change
-at once. Which platforms have the controls is in the issue.
+at once. On air/OS the choices are in View › Reader Appearance, in the book
+button's menu and in Settings › General. Which other platforms have them is in
+the issue.
 
 ## Always use Reader on a site (#639)
 

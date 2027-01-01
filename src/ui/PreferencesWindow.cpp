@@ -322,6 +322,13 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     locationHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     ShowSitePermissions({ });
 
+#if SUMMIT_MODERN_WEBKIT
+    // How Reader shows articles (#1366).
+    auto readerLook = [&](const char* name, const char* label, const std::vector<ProfileMenuField::Choice>& choices, std::string ReaderLook::*part) {
+        return new ProfileMenuField(name, label, choices, state.profile, [part](const Profile& profile) { return profile.readerLook.*part; },
+            [part](Profile& profile, const std::string& value) { profile.readerLook.*part = value; });
+    };
+#endif
     auto* general = new BGroupView("General", B_VERTICAL, 10);
     BLayoutBuilder::Group<>(general)
         .SetInsets(18)
@@ -465,6 +472,17 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(new ProfileCheckBox("scroll-toolbar", "Hide the toolbar while scrolling down", state.profile,
                 [](const Profile& profile) { return profile.hideToolbarWhileScrolling; },
                 [](Profile& profile, bool on) { profile.hideToolbarWhileScrolling = on; }))
+            .AddStrut(2)
+            .Add(new BStringView("reader-look", "Reader appearance:"))
+            .AddGroup(B_HORIZONTAL, 0).AddGrid(B_USE_SMALL_SPACING, B_USE_SMALL_SPACING).SetInsets(B_USE_BIG_INSETS, 0, 0, 0)
+                .AddMenuField(readerLook("reader-theme", "Colors:", {{"Same as system", "auto"}, {"Light", "light"}, {"Sepia", "sepia"}, {"Gray", "gray"}, {"Dark", "dark"}}, &ReaderLook::theme), 0, 0)
+                .AddMenuField(readerLook("reader-font", "Font:", {{"Serif", "serif"}, {"Sans serif", "sans"}, {"System font", "system"}}, &ReaderLook::font), 0, 1)
+                .AddMenuField(new ProfileMenuField("reader-size", "Text size:", {{"70 %", "70"}, {"80 %", "80"}, {"90 %", "90"}, {"100 %", "100"},
+                        {"110 %", "110"}, {"125 %", "125"}, {"150 %", "150"}, {"175 %", "175"}, {"200 %", "200"}, {"250 %", "250"}}, state.profile,
+                    [](const Profile& profile) { return std::to_string(profile.readerLook.size); },
+                    [](Profile& profile, const std::string& size) { profile.readerLook.size = atoi(size.c_str()); }), 0, 2)
+                .AddMenuField(readerLook("reader-width", "Lines:", {{"Narrow", "narrow"}, {"Normal", "normal"}, {"Wide", "wide"}}, &ReaderLook::width), 0, 3)
+            .End().AddGlue().End()
             .AddStrut(2)
             .Add(fVpnButton)
             .Add(fVpnLock)

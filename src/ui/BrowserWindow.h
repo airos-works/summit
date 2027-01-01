@@ -729,6 +729,11 @@ private:
     void ShowCertificate();
     void ProbeReader(Tab&);
     void ToggleReader();
+    void FillReaderLookMenu(BMenu* menu);
+    void ReaderLookMessage(const BMessage& message);
+    void ReadReaderLook();
+    ReaderLook fReaderLook;
+    BMenu* fReaderLookMenu = nullptr;
     void ReaderResult(const BMessage&);
     void ReaderResource(const BMessage&);
     uint64 fReaderRequest = 0;

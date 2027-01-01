@@ -296,6 +296,7 @@ constexpr uint32 kOpenReadingListItem = 'rlop';
 constexpr uint32 kMarkReadingListItem = 'rlmk';
 constexpr uint32 kRemoveReadingListItem = 'rlrm';
 constexpr uint32 kShowReadingList = 'rlsh';
+constexpr uint32 kReaderLook = 'rdlk', kReaderLookMenu = 'rdlm'; // how Reader looks: "theme", "font", "size" or "width"; its menu, at "where" (#1366)
 constexpr uint32 kLoadLivePage = 'rllv';
 // A tab restored without its page (#728): its Load Page button ("tab").
 constexpr uint32 kLoadHeldPage = 'ldhp';

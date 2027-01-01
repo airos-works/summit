@@ -619,6 +619,7 @@ public:
         AddChild(fCertificate);
         fCertificate->Hide();
         fReader = new ToolButton("reader", "Enter Reader mode", Icon::Reader, kToggleReader);
+        fReader->SetMenuMessage(BMessage(kReaderLookMenu));
         AddChild(fReader);
         fReader->Hide();
         // Pages in another language (#334): its menu translates and sets
@@ -1848,6 +1849,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     AddShortcut('=', 0, new BMessage(kZoomIn));
 #if SUMMIT_MODERN_WEBKIT
     view->AddSeparatorItem();
+    view->AddItem(fReaderLookMenu = new BMenu("Reader appearance"));
     view->AddItem(fDarkPagesItem = new BMenuItem("Dark pages", new BMessage(kToggleDarkPages)));
     view->AddItem(fDarkSiteItem = new BMenuItem("Dark page on this site", new BMessage(kToggleDarkSite)));
     // This site's look (#637).
@@ -1867,6 +1869,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fAids = ReadAccessibilityAids(*fShared, fPrivate);
     ReadTabPreferences();
     ReadLookPreferences();
+    ReadReaderLook();
     fAppliedTweaks = WantedPageTweaks();
     fCaretBrowsingItem->SetMarked(fAids.caretBrowsing);
     aids->AddItem(fCaretBrowsingItem);
@@ -6786,6 +6789,7 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
         }
         // Website colours (#643) and Page Tweaks (#637).
         ReadLookPreferences();
+        ReadReaderLook();
         ApplyPageTweaks(nullptr);
 #endif
 #if SUMMIT_MODERN_WEBKIT
@@ -9612,6 +9616,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #if SUMMIT_MODERN_WEBKIT
         case kShowCertificate: ShowCertificate(); break;
         case kToggleReader: ToggleReader(); break;
+        case kReaderLook: case kReaderLookMenu: ReaderLookMessage(*message); break;
         case kTranslatePage: {
             auto* tab = message->HasInt64("tab") ? FindTabByID(message->GetInt64("tab", 0)) : ActiveTab();
             if (!tab) break;
@@ -12972,8 +12977,8 @@ void BrowserWindow::ReaderResource(const BMessage& message)
         headers.AddString("name", name);
         headers.AddString("value", value);
     }
-    BWebKitView::RespondToURLSchemeRequest(identifier, 200, "text/html; charset=utf-8", &headers,
-        tab->readerHTML.data(), tab->readerHTML.size());
+    const auto html = WithReaderLook(tab->readerHTML, fReaderLook);
+    BWebKitView::RespondToURLSchemeRequest(identifier, 200, "text/html; charset=utf-8", &headers, html.data(), html.size());
 }
 
 void BrowserWindow::ShowCertificate()
