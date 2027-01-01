@@ -314,7 +314,7 @@ class Browser private constructor(private val appContext: Context) {
   internal fun askingOffTheRecord(tab: Tab) = offTheRecord.asking(tab)
 
   /** The tab's site has answered, and no question stands in its place: only then do closed and archived tabs keep its address. */
-  internal fun answered(tab: Tab) = !tab.awaitingResponse && !offTheRecord.asking(tab)
+  internal fun answered(tab: Tab) = !tab.awaitingResponse && !tab.neverAnswered && !offTheRecord.asking(tab)
   private val backgroundDiscard = Runnable {
     pictures.clear()
     discardPages(keepSelected = false)
@@ -741,7 +741,8 @@ class Browser private constructor(private val appContext: Context) {
           it.pinned = t.optBoolean("pinned")
           it.pinTarget = t.optString("pinTarget")
           it.takeLabel(t)
-          t.optLong("lastUsed").let { used -> if (used > 0) it.lastUsed = used }
+          // No last use (saveSession): its site has not answered yet.
+          t.optLong("lastUsed").let { used -> if (used > 0) it.lastUsed = used else it.neverAnswered = it.url.startsWith("https://") }
           it.state = Tab.stateOf(t.opt("state"))
           if (!it.pinned) it.group = restored.getOrNull(t.optInt("group") - 1)
         }
@@ -794,7 +795,7 @@ class Browser private constructor(private val appContext: Context) {
         val url = if (tab.awaitingResponse) tab.lastCommittedUrl.ifEmpty { tab.url } else tab.url
         put(JSONObject().put("url", url).put("title", if (tab.awaitingResponse) "" else tab.title)
           .put("name", tab.name).put("icon", tab.emblem).put("group", grouped.indexOf(tab.group) + 1)
-          .put("lastUsed", tab.lastUsed)
+          .put("lastUsed", if (tab.neverAnswered || (tab.awaitingResponse && tab.lastCommittedUrl.isEmpty())) 0 else tab.lastUsed)
           .put("state", Tab.textOf(tab.sessionState()))
           .put("container", tab.container?.id ?: 0)
           .put("space", tab.space).put("pinId", tab.pinId)
@@ -1939,7 +1940,10 @@ class Browser private constructor(private val appContext: Context) {
         tab.postPending = false
         // Not for the page that stays after the no.
         if (tab.arriving == url) tab.formRefused = false
-        if (!tab.private && !offTheRecord.asking(tab)) tab.lastCommittedUrl = url
+        if (!tab.private && !offTheRecord.asking(tab)) {
+          tab.lastCommittedUrl = url
+          tab.neverAnswered = false
+        }
         if (tab.url != url) pictures.invalidate(tab)
         // Not for a navigation within the page.
         if (tab.arriving.isNotEmpty()) tab.connection = null

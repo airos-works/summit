@@ -31,6 +31,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   val recorded get() = !private && !tor && visit == null
   /** HTTPS can still ask for an off-the-record visit until the response commits. */
   var awaitingResponse = false
+  /** Restored before its site ever answered: until a page of it is there, it counts as one that still waits. */
+  internal var neverAnswered = false
   /** The previous page is still safe to restore if Android stops us during that load. */
   var lastCommittedUrl = ""
   internal var safetyWarning by mutableStateOf<SafeBrowsing.Warning?>(null)
