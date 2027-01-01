@@ -49,7 +49,7 @@ def main():
     parser.add_argument("--block", action="store_true", help="Tap Block; the page must then be refused")
     parser.add_argument("--certificate", action="store_true", help="Give the server's certificate first, as Netflix does")
     parser.add_argument("--seek", action="store_true", help="Seek near the end while playing")
-    parser.add_argument("--pssh", help="Widevine box in base64, for WebM files: from the manifest that Shaka Packager writes")
+    parser.add_argument("--pssh", help="Base64 Widevine PSSH from the manifest for WebM or MP4 without an embedded PSSH")
     parser.add_argument("--abort", action="store_true", help="Call abort() between two files of a kind, as dash.js does")
     parser.add_argument("--package", default="works.airos.summit")
     parser.add_argument("--license", default="https://proxy.uat.widevine.com/proxy")

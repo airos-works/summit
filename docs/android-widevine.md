@@ -127,7 +127,17 @@ again; that is a full build).
 
   A WebM file holds only the key ID, and the public test server gives no licence
   for that alone. `--pssh` hands the page the PSSH box that a player would take
-  from the manifest. `--abort` calls `abort()` between two files of a kind, as
+  from the manifest. For MP4, test both an embedded PSSH and a PSSH
+  supplied only in the manifest. For the latter, give Shaka Packager
+  `--mp4_include_pssh_in_stream=false` and pass the base64 Widevine
+  `cenc:pssh` value from the MPD to the page. The test fails if the MP4
+  supplies initialization data of its own.
+
+  ```sh
+  tools/android/test-widevine.py --certificate --pssh "$PSSH" --file audio.mp4 'audio/mp4; codecs="flac"' cenc
+  ```
+
+  `--abort` calls `abort()` between two files of a kind, as
   dash.js does when it changes the quality.
 
 For a site that refuses, `adb logcat -s GLib:I | grep Widevine` shows which
@@ -157,6 +167,14 @@ public test server:
   web process that waited for its first page had been given another page's
   settings, with encrypted media off (`updateRemoteWorkerPreferencesSummit()`).
 
-Not checked yet: a phone, whose hardware decoders and Widevine module
-differ, and the streaming services themselves, which need an account.
+On 1 January 2027, on a Poco running Android 16 and an Android 16
+x86_64 emulator, 12-second encrypted FLAC and AAC streams played to the end
+with the PSSH supplied separately. Before the fix, both failed with a usable
+key. Without an embedded PSSH, qtdemux leaves the protection system out of
+the stream description. GStreamer skipped the decoders because they required
+that field. They now accept its absence and still reject another system's ID.
+
+On the Poco, Tidal played encrypted FLAC with audible sound. On the emulator,
+FLAC and H.264 played together with the PSSH in the manifest (cbcs) and
+embedded in the MP4 (cenc).
 

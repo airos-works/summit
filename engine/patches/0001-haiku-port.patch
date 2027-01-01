@@ -92113,10 +92113,10 @@ index 0000000000000000000000000000000000000000..a21c27416b8c0edf1445e4f5050647d5
 +}
 diff --git a/Source/WebCore/platform/graphics/gstreamer/eme/WidevineDecoderAndroid.cpp b/Source/WebCore/platform/graphics/gstreamer/eme/WidevineDecoderAndroid.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..a7744c4461ddc62e8d3ba211e42de915d547e3c7
+index 0000000000000000000000000000000000000000..c1f0abf50c69b9e4b40e39a07b70d5616515aab3
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/gstreamer/eme/WidevineDecoderAndroid.cpp
-@@ -0,0 +1,724 @@
+@@ -0,0 +1,740 @@
 +// Copyright (c) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 +#include "config.h"
 +
@@ -92200,6 +92200,22 @@ index 0000000000000000000000000000000000000000..a7744c4461ddc62e8d3ba211e42de915
 +        return map && subsamples.parse(map.span<uint8_t>(), count, gst_buffer_get_size(input));
 +    }
 +};
++
++// DASH players can take the PSSH from the manifest. Without one in the
++// MP4, qtdemux leaves protection-system unset. decodebin3 requires a
++// subset match, so advertise both forms. Keep the UUID for qtdemux's
++// decryptor selection and reject any other explicit system here.
++#define WIDEVINE_SYSTEM "edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"
++#define WIDEVINE_CENC_CAPS(format) "application/x-cenc, original-media-type=(string)" format ", protection-system=(string)" WIDEVINE_SYSTEM "; " \
++    "application/x-cenc, original-media-type=(string)" format "; "
++
++static bool supportsProtectionSystem(const GstCaps* caps)
++{
++    auto* structure = gst_caps_get_structure(caps, 0);
++    return !gst_structure_has_name(structure, "application/x-cenc")
++        || !gst_structure_has_field(structure, GST_PROTECTION_SYSTEM_ID_CAPS_FIELD)
++        || !g_strcmp0(gst_structure_get_string(structure, GST_PROTECTION_SYSTEM_ID_CAPS_FIELD), WIDEVINE_SYSTEM);
++}
 +
 +static const char* originalType(const GstCaps* caps)
 +{
@@ -92578,7 +92594,7 @@ index 0000000000000000000000000000000000000000..a7744c4461ddc62e8d3ba211e42de915
 +    gst_element_class_set_static_metadata(element, "Android Widevine video", "Codec/Decoder/Video/Decryptor",
 +        "Decode encrypted video through Android MediaCrypto and MediaCodec", "air/OS");
 +    static GstStaticPadTemplate sink = GST_STATIC_PAD_TEMPLATE("sink", GST_PAD_SINK, GST_PAD_ALWAYS,
-+        GST_STATIC_CAPS("application/x-cenc, original-media-type=(string){ video/x-h264, video/x-h265, video/x-vp9, video/x-av1 }, protection-system=(string)edef8ba9-79d6-4ace-a3c8-27dcd51d21ed; "
++        GST_STATIC_CAPS(WIDEVINE_CENC_CAPS("{ video/x-h264, video/x-h265, video/x-vp9, video/x-av1 }")
 +            "application/x-webm-enc, original-media-type=(string){ video/x-vp8, video/x-vp9, video/x-av1 }"));
 +    static GstStaticPadTemplate src = GST_STATIC_PAD_TEMPLATE("src", GST_PAD_SRC, GST_PAD_ALWAYS,
 +        GST_STATIC_CAPS("video/x-raw, format=(string){ I420, NV12 }"));
@@ -92594,7 +92610,7 @@ index 0000000000000000000000000000000000000000..a7744c4461ddc62e8d3ba211e42de915
 +            GstCaps* caps = nullptr;
 +            gst_event_parse_caps(event, &caps);
 +            auto videoCaps = adoptGRef(gst_caps_copy(caps));
-+            if (!state(decoder).setType(originalType(caps))) {
++            if (!supportsProtectionSystem(caps) || !state(decoder).setType(originalType(caps))) {
 +                gst_event_unref(event);
 +                return FALSE;
 +            }
@@ -92794,8 +92810,8 @@ index 0000000000000000000000000000000000000000..a7744c4461ddc62e8d3ba211e42de915
 +    gst_element_class_set_static_metadata(element, "Android Widevine audio", "Codec/Decoder/Audio/Decryptor",
 +        "Decode encrypted audio through Android MediaCrypto and MediaCodec", "air/OS");
 +    static GstStaticPadTemplate sink = GST_STATIC_PAD_TEMPLATE("sink", GST_PAD_SINK, GST_PAD_ALWAYS,
-+        GST_STATIC_CAPS("application/x-cenc, original-media-type=(string)audio/mpeg, mpegversion=(int)4, protection-system=(string)edef8ba9-79d6-4ace-a3c8-27dcd51d21ed; "
-+            "application/x-cenc, original-media-type=(string){ audio/x-flac, audio/x-opus }, protection-system=(string)edef8ba9-79d6-4ace-a3c8-27dcd51d21ed; "
++        GST_STATIC_CAPS(WIDEVINE_CENC_CAPS("audio/mpeg, mpegversion=(int)4")
++            WIDEVINE_CENC_CAPS("{ audio/x-flac, audio/x-opus }")
 +            "application/x-webm-enc, original-media-type=(string)audio/x-opus"));
 +    static GstStaticPadTemplate src = GST_STATIC_PAD_TEMPLATE("src", GST_PAD_SRC, GST_PAD_ALWAYS,
 +        GST_STATIC_CAPS("audio/x-raw, format=(string)S16LE, layout=(string)interleaved, channels=(int)[1,8], rate=(int)[7350,192000]"));
@@ -92807,7 +92823,7 @@ index 0000000000000000000000000000000000000000..a7744c4461ddc62e8d3ba211e42de915
 +        auto& priv = state(decoder);
 +        drain(decoder, priv);
 +        priv.reset();
-+        return priv.setInput(caps);
++        return supportsProtectionSystem(caps) && priv.setInput(caps);
 +    };
 +    audio->handle_frame = [](GstAudioDecoder* decoder, GstBuffer* buffer) {
 +        auto& priv = state(decoder);
