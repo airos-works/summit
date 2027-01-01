@@ -3399,9 +3399,13 @@ void Extensions::onEvent(const json& event)
         else if (what == kPrivacyChanged) {
             summit::SetExtensionPrivacyValues(Text(fields, "regular"), Text(fields, "private"));
             fBrowser.settings();
-        } else if (what == kContainersChanged)
-            fBrowser.containersChanged(Text(fields, "event"), static_cast<uint32_t>(std::max<int64_t>(0, Integer(fields, "container", 0))));
-        else if (what == kExternalNavigationRequested) {
+        } else if (what == kContainersChanged) {
+            const auto container = static_cast<uint32_t>(std::max<int64_t>(0, Integer(fields, "container", 0)));
+            // Nothing of an older one that had its number.
+            if (Text(fields, "event") == "created")
+                fBrowser.sinceLastVisit().forgetContainer(container);
+            fBrowser.containersChanged(Text(fields, "event"), container);
+        } else if (what == kExternalNavigationRequested) {
             // A page made for an extension went to a web page: a normal page shows it.
             uint64_t page = Unsigned(fields, "page_identifier");
             auto url = Text(fields, "url");

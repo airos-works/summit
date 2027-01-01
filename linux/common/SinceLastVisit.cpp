@@ -48,7 +48,14 @@ SinceLastVisit::SinceLastVisit(Browser& browser)
     // The tracked pages are read at once (the page menus ask whether a page
     // is tracked); those not visited for longer than the setting go a while
     // after start.
-    post([this] { fStore.Load(); });
+    // Those of containers that are gone go at once. Read before the engine
+    // opens the list.
+    auto containers = browser.fProfileWritable ? sincelastvisit::ReadContainerList(browser.dataDirectory() / "containers" / "containers.json") : std::nullopt;
+    post([this, containers = std::move(containers)] {
+        fStore.Load();
+        if (containers)
+            fStore.ForgetGoneContainers(*containers);
+    });
     fPruneSource = g_timeout_add_seconds(20, [](gpointer data) -> gboolean {
         auto* self = static_cast<SinceLastVisit*>(data);
         self->fPruneSource = 0;
@@ -189,6 +196,11 @@ void SinceLastVisit::forgetSince(int64_t since)
 void SinceLastVisit::forgetSite(const std::string& site)
 {
     post([this, site] { fStore.ForgetSite(site); });
+}
+
+void SinceLastVisit::forgetContainer(uint32_t container)
+{
+    post([this, container] { fStore.ForgetContainer(container); });
 }
 
 void SinceLastVisit::forgetSiteData(std::vector<std::string> sites, int64_t since, std::vector<std::string> kept)

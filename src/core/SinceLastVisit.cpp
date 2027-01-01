@@ -6,9 +6,11 @@
 #include <iterator>
 #include <limits>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
+#include <sstream>
 #include <system_error>
 
 namespace summit::sincelastvisit {
@@ -399,6 +401,41 @@ size_t Store::ForgetContainer(uint64_t container)
 {
     const auto partition = ContainerPartition(container);
     return partition.empty() ? 0 : ForgetIf([&](const Entry& entry) { return entry.key != KeyPage(entry.key) && entry.key == StoreKey(partition, std::string(KeyPage(entry.key))); });
+}
+
+std::optional<ContainerList> ReadContainerList(const fs::path& file)
+{
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return std::nullopt;
+    // Unlike an iterator, << does not throw where reading fails.
+    std::ostringstream text;
+    if (!(text << in.rdbuf())) return std::nullopt;
+    const auto list = json::parse(text.str(), nullptr, false);
+    const auto number = [](const json& object, const char* name) -> uint64_t {
+        return object.is_object() && object.contains(name) && object[name].is_number_unsigned() ? object[name].get<uint64_t>() : 0;
+    };
+    ContainerList result;
+    result.next = number(list, "next");
+    if (number(list, "version") != 1 || !result.next || !list.contains("identities") || !list["identities"].is_array()) return std::nullopt;
+    for (const auto& entry : list["identities"]) {
+        const auto id = number(entry, "id");
+        if (!id) return std::nullopt;
+        result.containers.insert(id);
+    }
+    return result;
+}
+
+size_t Store::ForgetGoneContainers(const ContainerList& list)
+{
+    return ForgetIf([&](const Entry& entry) {
+        constexpr std::string_view kPrefix = "container-";
+        const std::string_view key = entry.key;
+        uint64_t id = 0;
+        if (!key.starts_with(kPrefix)) return false;
+        const auto* end = key.data() + key.size();
+        const auto [after, error] = std::from_chars(key.data() + kPrefix.size(), end, id);
+        return error == std::errc() && after != end && *after == ' ' && id && id < list.next && !list.containers.contains(id);
+    });
 }
 
 size_t Store::ForgetVisitedBetween(int64_t start, int64_t end)

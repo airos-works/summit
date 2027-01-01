@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <string>
 static int failures = 0;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); ++failures; } } while (0)
@@ -251,6 +252,37 @@ int main()
     saved.erase("sinceLastVisit");
     CHECK(summit::Profile::FromJSON(saved, error).sinceLastVisit == summit::SinceLastVisitPreferences() && error.empty());
     CHECK(summit::SinceLastVisitPreferences().keepDays == 0);
+
+    // Containers: one that is deleted, and those an older version deleted.
+    {
+        const auto folder = directory / "containers-test";
+        const auto file = folder / "containers.json";
+        std::filesystem::create_directories(folder);
+        const auto write = [&](const std::string& text) { std::ofstream(file) << text; };
+        const auto keys = [](const Store& pages) {
+            std::set<std::string> result;
+            for (const auto& page : pages.Pages()) result.insert(page.key);
+            return result;
+        };
+        Store pages(folder / "pages");
+        const std::string url = "https://a.example/";
+        const std::set<std::string> all { url, "container-1 " + url, "container-3 " + url, "container-30 " + url, "container-31 " + url };
+        for (const auto& each : all) CHECK(pages.Track(each, { 1 }, t0));
+        CHECK(!ReadContainerList(file) && !ReadContainerList(folder));
+        const std::string whole = R"({"version":1,"next":31,"identities":[{"id":1,"name":"Personal"}],"removed":[]})";
+        for (const auto& bad : { std::string(), whole.substr(0, 50), std::string("[]"), std::string(R"({"version":2,"next":31,"identities":[{"id":1}]})"),
+                 std::string(R"({"next":31,"identities":[]})"), std::string(R"({"version":1,"identities":[]})"), std::string(R"({"version":1,"next":31})"),
+                 std::string(R"({"version":1,"next":31,"identities":[{"id":1},{"id":"3"}]})") }) {
+            write(bad);
+            CHECK(!ReadContainerList(file));
+        }
+        write(whole);
+        const auto list = ReadContainerList(file);
+        CHECK(list && list->next == 31 && list->containers == std::set<uint64_t> { 1 });
+        // 31 was made after the list was read.
+        CHECK(list && pages.ForgetGoneContainers(*list) == 2 && keys(pages) == std::set<std::string>({ url, "container-1 " + url, "container-31 " + url }));
+        CHECK(pages.ForgetContainer(1) == 1 && !pages.ForgetContainer(0) && keys(pages) == std::set<std::string>({ url, "container-31 " + url }));
+    }
 
     std::filesystem::remove_all(directory);
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);

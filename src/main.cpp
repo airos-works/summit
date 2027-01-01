@@ -1015,6 +1015,8 @@ public:
             if (fWebKitContext && !fQuitting) summit::Containers::Shared().Sync(fWebKitContext);
             // A removed container's rules, and the choice of it for new tabs, go (#634, #635).
             if (!strcmp(message->GetString("event", ""), "removed")) ForgetContainer(message->GetUInt32("container", 0));
+            // Nothing of an older one that had its number.
+            else if (!strcmp(message->GetString("event", ""), "created")) fShared->SinceLastVisit().ForgetContainer(message->GetUInt32("container", 0));
             ResolveContainerRules();
             SendPreferencesState();
             BMessage changed(summit::kContainersChanged);
@@ -4046,6 +4048,7 @@ private:
         if (!container) return;
         fTemporaryMade.erase(container);
         fShared->ForgetContainerHistory(container);
+        fShared->SinceLastVisit().ForgetContainer(container);
         std::vector<summit::ContainerRule> rules;
         std::set<uint32> temporary;
         fShared->Change([&](summit::Profile& profile) -> uint32 {

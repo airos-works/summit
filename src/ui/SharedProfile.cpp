@@ -72,8 +72,12 @@ SharedProfile::SharedProfile(std::filesystem::path path) : fPath(std::move(path)
     if (fWritable) {
         const int keepDays = fProfile.sinceLastVisit.keepDays;
         const bool enabled = fProfile.sinceLastVisit.enabled;
-        std::thread([store = fSinceLastVisit.get(), keepDays, enabled] {
+        // Those of containers that are gone go at once. Read before the engine
+        // opens the list.
+        auto containers = sincelastvisit::ReadContainerList(fPath.parent_path() / "WebKit" / "Containers" / "containers.json");
+        std::thread([store = fSinceLastVisit.get(), keepDays, enabled, containers = std::move(containers)] {
             store->Load();
+            if (containers) store->ForgetGoneContainers(*containers);
             std::this_thread::sleep_for(std::chrono::seconds(20));
             if (enabled) store->Prune(sincelastvisit::Now(), keepDays);
             else store->ForgetAll();

@@ -176,6 +176,7 @@ void Browser::forgetContainer(uint32_t id)
     changed |= std::erase(fProfile.temporaryContainers, id) > 0;
     if (fContainerHistories)
         fContainerHistories->Removed(id);
+    fSinceLastVisit->forgetContainer(id);
     fTemporaryMade.erase(id);
     // Its closed tabs would reopen outside it.
     if (temporary)

@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -67,6 +68,15 @@ std::string_view KeyPage(std::string_view key);
 std::filesystem::path PageFile(const std::filesystem::path& directory, const std::string& key);
 std::filesystem::path WatchFile(const std::filesystem::path& directory, const std::string& key);
 
+// The engine's list of containers (containers.json).
+struct ContainerList {
+    std::set<uint64_t> containers;
+    uint64_t next = 0; // the number the next one gets: no older one is this or above
+};
+// Nothing unless the whole list was read: not for one that is missing, damaged
+// or a newer version's.
+std::optional<ContainerList> ReadContainerList(const std::filesystem::path& file);
+
 // The tracked pages' hashes, one small file per page under a folder of the
 // profile's (the file's name is a hash of the page's address, so the folder
 // does not list addresses). Safe to use from several threads.
@@ -111,8 +121,13 @@ public:
     // pages not visited for keepDays (0: kept), and the oldest beyond maxPages.
     void ForgetAll();
     size_t ForgetSite(const std::string& site);
-    // Those of a container that is deleted.
+    // Those of a container that is deleted; also of a new one, as its number
+    // can have been another's before the engine's list was lost.
     size_t ForgetContainer(uint64_t container);
+    // At start: those of containers that the engine's list no longer has, as an
+    // older version leaves them. The list must be read before the engine opens
+    // it, which makes a new one in place of a damaged one.
+    size_t ForgetGoneContainers(const ContainerList& containers);
     size_t ForgetVisitedBetween(int64_t start, int64_t end);
     // Pages whose address (PageKey(), whatever their partition) and last
     // visit (ms) match.

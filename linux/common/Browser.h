@@ -2781,6 +2781,7 @@ private:
     friend class Downloads;
     friend class Pages;
     friend class Feeds;
+    friend class SinceLastVisit;
     friend class LiveFolders;
     friend class SiteForgetting;
     friend class Translation;
