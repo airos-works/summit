@@ -135,7 +135,7 @@ int main()
     const std::set<std::string> perSite = { "history", "typedRedirects", "siteZoom", "trustedCertificates", "sitePermissions", "crossSiteCookieSites",
         "contentBlockingOff", "siteShields", "fingerprintingOff", "protocolHandlers", "declinedProtocolHandlers", "passwordNever",
         "translation", "sinceLastVisit", "externalApplications", "closedSessions", "containerRules", "recentlyCleaned", "archivedTabs", "neverSuggest", "tabPreferences", "energySaver", "pageTweaks", "pageTweakLooks", "localPageScripts",
-        "mutedSites", "autoPictureInPicture", "darkPages", "darkPageSites", "startPages", "linkRouting", "liveFolders", "sentTabs" };
+        "mutedSites", "autoPictureInPicture", "darkPages", "darkPageSites", "startPages", "linkRouting", "liveFolders", "feedFolders", "liveFolderDrafts", "sentTabs" };
     const std::set<std::string> notPerSite = { "version", "windows", "tabs", "selected", "bookmarks", "bookmarkTree", "readingList", "homeURL",
         "showBookmarksBar", "verticalTabs", "verticalTabsCollapsed", "verticalTabsWidth", "extensionSidebarWidth", "addressInSidebar", "pins", "pinsJoined", "spaces", "spaceThemes", "spaceThemesLost", "spaceHours", "readerLook", "lostSettings", "spaceContainers", "spaceLocks", "sidebarSide", "compactMode", "showVpnButton", "spellingLanguage", "zoomTextOnly", "caretBrowsing", "reduceMotion", "increaseContrast",
         "minimumFontSize", "overrideColors", "useWebsiteColors", "unloadWhenMemoryIsLow", "freezeHiddenTabs", "restoreSession", "recentTabOrder", "backgroundNotifications", "interfaceStyle",

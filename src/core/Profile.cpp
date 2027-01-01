@@ -1151,7 +1151,10 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             for (const auto& host : *muted)
                 if (host.is_string() && !host.get_ref<const std::string&>().empty() && host.get_ref<const std::string&>().size() < 256) profile.mutedSites.insert(host.get<std::string>());
         if (auto rules = j.find("linkRouting"); rules != j.end()) profile.linkRouting = routing::FromJson(*rules);
-        if (auto folders = j.find("liveFolders"); folders != j.end()) profile.liveFolders = live::FromJson(*folders);
+        {
+            const auto part = [&](const char* name) { auto found = j.find(name); return found == j.end() ? json() : *found; };
+            profile.liveFolders = live::FromJson(part("liveFolders"), part("feedFolders"), part("liveFolderDrafts"));
+        }
         if (auto sent = j.find("sentTabs"); sent != j.end() && sent->is_object()) {
             if (auto done = sent->find("done"); done != sent->end() && done->is_array())
                 for (const auto& id : *done)
@@ -2749,7 +2752,8 @@ std::string Profile::Serialize(uint64_t count) const
             {"startUnloaded", startUnloaded}, {"startPages", startPages},
             {"closeWarnings", {{"window", closeWarnings.window}, {"group", closeWarnings.group}, {"downloads", closeWarnings.downloads}}},
             {"blockNotificationRequests", blockNotificationRequests}, {"mutedSites", mutedSites},
-            {"linkRouting", routing::ToJson(linkRouting)}, {"liveFolders", live::ToJson(liveFolders)},
+            {"linkRouting", routing::ToJson(linkRouting)}, {"liveFolders", live::ToJson(liveFolders)}, {"feedFolders", live::FeedFoldersJson(liveFolders)},
+            {"liveFolderDrafts", live::HiddenDraftsJson(liveFolders)},
             {"sentTabs", {{"waiting", sentTabs}, {"done", doneSentTabs}}}, {"mouse", mouse::ToJson(mouse)}, {"memorySaver", memorySaver},
             {"recentlyCleaned", Encode({ recentlyCleaned.end() - std::min(recentlyCleaned.size(), kOlderCleaned), recentlyCleaned.end() }, EncodeTab)},
             {"archivedTabs", EncodeArchive(recentlyCleaned, history)},

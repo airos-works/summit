@@ -1,6 +1,7 @@
 #include "LiveFolders.h"
 
 #include "Address.h"
+#include "Feeds.h"
 #include "HTMLCharacterReferences.h"
 #include "PageScriptText.h"
 #include "TabOrganizer.h"
@@ -49,6 +50,7 @@ std::string Host(const Folder& folder) { return folder.service == Service::GitHu
 struct QueryFlags {
     bool choosesState = false;
     bool needsSignIn = false;
+    bool choosesDrafts = false;
 };
 
 // Only inspect qualifiers that affect our defaults. Leave the search text
@@ -75,6 +77,7 @@ QueryFlags GitHubFlags(std::string query)
         if (value.size() >= 2 && value.front() == '"' && value.back() == '"')
             value = value.substr(1, value.size() - 2);
         if (value.empty()) continue;
+        if (key == "draft") flags.choosesDrafts = true;
         if (key == "state" || key == "closed" || key == "merged" || key == "reason"
             || (key == "is" && (value == "open" || value == "closed" || value == "merged" || value == "unmerged")))
             flags.choosesState = true;
@@ -85,9 +88,16 @@ QueryFlags GitHubFlags(std::string query)
     return flags;
 }
 
+// A search that says "draft:true" itself means it.
+bool HidesDrafts(const Folder& folder)
+{
+    return folder.hideDrafts && folder.kind == Kind::Pulls && !(folder.service == Service::GitHub && folder.list == List::Query && GitHubFlags(folder.query).choosesDrafts);
+}
+
 std::string Search(const Folder& folder)
 {
-    const std::string kind = folder.kind == Kind::Pulls ? "is:pr " : "is:issue ";
+    std::string kind = folder.kind == Kind::Pulls ? "is:pr " : "is:issue ";
+    if (HidesDrafts(folder)) kind += "draft:false ";
     switch (folder.list) {
     case List::Mine: return kind + "is:open archived:false author:@me";
     case List::Reviews: return kind + "is:open archived:false review-requested:@me";
@@ -237,6 +247,7 @@ const char* StateName(Row::State state)
     case Row::State::Draft: return "Draft";
     case Row::State::Merged: return "Merged";
     case Row::State::Closed: return "Closed";
+    case Row::State::Post: return "";
     case Row::State::Open: break;
     }
     return "Open";
@@ -244,6 +255,7 @@ const char* StateName(Row::State state)
 
 std::string DefaultName(const Folder& folder)
 {
+    if (folder.service == Service::Feed) return "Feed";
     const bool pulls = folder.kind == Kind::Pulls;
     const std::string things = !pulls ? "Issues" : folder.service == Service::GitHub ? "Pull Requests" : "Merge Requests";
     switch (folder.list) {
@@ -260,6 +272,12 @@ Folder Cleaned(Folder folder)
     folder.name = CleanTabName(folder.name);
     folder.query = Trim(folder.query);
     folder.host = Trim(folder.host);
+    if (folder.service == Service::Feed) {
+        folder.kind = Kind::Issues;
+        folder.list = List::Query;
+        folder.host.clear();
+    }
+    if (folder.kind != Kind::Pulls) folder.hideDrafts = false;
     for (auto& c : folder.host) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (folder.host.starts_with("https://")) folder.host.erase(0, 8);
     folder.host = folder.host.substr(0, folder.host.find('/'));
@@ -280,7 +298,9 @@ std::string Problem(const Folder& typed)
     if (folder.id.empty() || folder.id.size() > 32 || !std::all_of(folder.id.begin(), folder.id.end(), [](unsigned char c) { return c < 0x80 && std::isalnum(c); })) return "The folder has no name of its own.";
     if (!folder.host.empty() && !HostName(folder.host)) return "Type the server's name, such as gitlab.example.com.";
     if (folder.list != List::Query) return {};
+    if (folder.service == Service::Feed && folder.query.empty()) return "Choose a feed.";
     if (folder.query.empty() || folder.query.size() > 256) return "Type what to list, at most 256 characters.";
+    if (folder.service == Service::Feed && folder.query.find_first_not_of("0123456789abcdef") != std::string::npos) return "Choose a feed.";
     if (folder.service == Service::GitLab) {
         size_t start = 0, parts = 0;
         for (size_t slash; start <= folder.query.size(); start = slash + 1, ++parts) {
@@ -294,11 +314,12 @@ std::string Problem(const Folder& typed)
 
 std::string RequestURL(const Folder& folder)
 {
+    if (folder.service == Service::Feed) return {};
     if (folder.service == Service::GitHub)
         return "https://github.com/search?type=" + std::string(folder.kind == Kind::Pulls ? "pullrequests" : "issues") + "&s=updated&o=desc&q=" + Encode(Search(folder));
     const std::string things = folder.kind == Kind::Pulls ? "merge_requests" : "issues";
     const std::string base = "https://" + Host(folder) + "/api/v4/";
-    const std::string rest = "state=opened&order_by=updated_at&per_page=" + std::to_string(kMaxRows);
+    const std::string rest = "state=opened&order_by=updated_at&per_page=" + std::to_string(kMaxRows) + (HidesDrafts(folder) ? "&wip=no" : "");
     switch (folder.list) {
     case List::Mine: return base + things + "?scope=created_by_me&" + rest;
     case List::Reviews: return base + things + "?scope=reviews_for_me&" + rest;
@@ -310,6 +331,7 @@ std::string RequestURL(const Folder& folder)
 
 std::string PageURL(const Folder& folder)
 {
+    if (folder.service == Service::Feed) return "summit:feeds";
     if (folder.service == Service::GitHub) return RequestURL(folder);
     const std::string things = folder.kind == Kind::Pulls ? "merge_requests" : "issues";
     const std::string base = "https://" + Host(folder) + "/";
@@ -318,6 +340,7 @@ std::string PageURL(const Folder& folder)
 
 std::string Message(const Folder& folder, const State& state)
 {
+    if (folder.service == Service::Feed && state.status == State::Status::Failed) return "You don’t follow this feed any more.";
     switch (state.status) {
     case State::Status::Never: return "Loading\xE2\x80\xA6";
     case State::Status::SignedOut: return "Sign in to " + Host(folder) + " to see this list.";
@@ -362,14 +385,59 @@ void Read(const Folder& folder, State& state, int status, std::string_view body,
     const auto answer = status == 200 && body.size() <= 2 * 1024 * 1024 ? json::parse(body, nullptr, false) : json(json::value_t::discarded);
     if (answer.is_discarded() || !(folder.service == Service::GitHub ? ReadGitHub(folder, state, answer) : ReadGitLab(folder, state, answer))) return Failed(state, now);
     if (state.status == State::Status::SignedOut) return signedOut();
+    // A server that doesn't know the filter.
+    if (HidesDrafts(folder)) std::erase_if(state.rows, [](const Row& row) { return row.state == Row::State::Draft; });
     state.asked = now;
     state.failures = 0;
+}
+
+void ReadFeed(const Folder& folder, State& state, const FeedStore& store)
+{
+    state = {};
+    if (!store.Find(folder.query)) {
+        state.status = State::Status::Failed;
+        return;
+    }
+    state.status = State::Status::Listed;
+    auto posts = store.Posts(folder.query);
+    const auto when = [](const FeedPost& post) { return post.published ? post.published : post.received; };
+    std::stable_sort(posts.begin(), posts.end(), [&](const FeedPost& a, const FeedPost& b) { return when(a) > when(b); });
+    std::set<std::string> seen;
+    for (const auto& post : posts) {
+        Row row;
+        row.url = WebActionURL(post.link);
+        if (row.url.empty() || !seen.insert(row.url).second) continue;
+        if (state.rows.size() >= kMaxRows) { ++state.more; continue; }
+        row.title = CleanTabName(post.title);
+        if (row.title.empty()) row.title = row.url;
+        row.author = CleanTabName(post.author);
+        row.state = Row::State::Post;
+        state.rows.push_back(std::move(row));
+    }
+}
+
+Folder FeedFolder(const std::string& id, const std::string& feed)
+{
+    Folder folder;
+    folder.id = id;
+    folder.service = Service::Feed;
+    folder.query = feed;
+    return Cleaned(std::move(folder));
+}
+
+std::string FolderName(const Folder& folder, const FeedStore* store)
+{
+    if (!folder.name.empty()) return folder.name;
+    if (folder.service == Service::Feed && store)
+        if (const auto feed = store->Find(folder.query); feed && !feed->title.empty()) return CleanTabName(feed->title);
+    return DefaultName(folder);
 }
 
 json ToJson(const std::vector<Folder>& folders)
 {
     json list = json::array();
     for (const auto& folder : folders) {
+        if (folder.service == Service::Feed) continue;
         json item = { { "id", folder.id }, { "service", folder.service == Service::GitHub ? "github" : "gitlab" }, { "kind", folder.kind == Kind::Pulls ? "pulls" : "issues" }, { "list", ListName(folder.list) } };
         for (const auto& [key, value] : { std::pair<const char*, const std::string&>("name", folder.name), { "host", folder.host }, { "query", folder.query }, { "space", folder.space } })
             if (!value.empty()) item[key] = value;
@@ -379,27 +447,60 @@ json ToJson(const std::vector<Folder>& folders)
     return list;
 }
 
-std::vector<Folder> FromJson(const json& list)
+// With the place among all folders. Only the feed's id, so that nothing here
+// names a site that an older version forgets.
+json FeedFoldersJson(const std::vector<Folder>& folders)
+{
+    json list = json::array();
+    for (size_t at = 0; at < folders.size(); ++at) {
+        const auto& folder = folders[at];
+        if (folder.service != Service::Feed) continue;
+        json item = { { "id", folder.id }, { "feed", folder.query }, { "at", at } };
+        if (!folder.name.empty()) item["name"] = folder.name;
+        if (!folder.space.empty()) item["space"] = folder.space;
+        if (folder.collapsed) item["collapsed"] = true;
+        list.push_back(std::move(item));
+    }
+    return list;
+}
+
+json HiddenDraftsJson(const std::vector<Folder>& folders)
+{
+    json list = json::array();
+    for (const auto& folder : folders) if (folder.hideDrafts) list.push_back(folder.id);
+    return list;
+}
+
+std::vector<Folder> FromJson(const json& list, const json& feeds, const json& drafts)
 {
     std::vector<Folder> folders;
-    if (!list.is_array()) return folders;
-    for (const auto& item : list) {
-        if (!item.is_object() || folders.size() >= kMaxFolders) continue;
-        Folder folder;
+    const auto add = [&](const json& item, Folder folder, size_t at) {
         folder.id = Text(item, { "id" });
         folder.name = Text(item, { "name" });
-        folder.service = Text(item, { "service" }) == "gitlab" ? Service::GitLab : Service::GitHub;
-        folder.host = Text(item, { "host" });
-        folder.kind = Text(item, { "kind" }) == "issues" ? Kind::Issues : Kind::Pulls;
-        const auto name = Text(item, { "list" });
-        for (auto choice : { List::Reviews, List::Assigned, List::Query }) if (name == ListName(choice)) folder.list = choice;
-        folder.query = Text(item, { "query" });
         folder.space = Text(item, { "space" }).substr(0, 32);
         const auto* collapsed = At(item, { "collapsed" });
         folder.collapsed = collapsed && collapsed->is_boolean() && collapsed->get<bool>();
+        folder.hideDrafts = drafts.is_array() && std::find(drafts.begin(), drafts.end(), folder.id) != drafts.end();
         folder = Cleaned(std::move(folder));
-        if (Problem(folder).empty() && std::none_of(folders.begin(), folders.end(), [&](const Folder& other) { return other.id == folder.id; })) folders.push_back(std::move(folder));
-    }
+        if (Problem(folder).empty() && std::none_of(folders.begin(), folders.end(), [&](const Folder& other) { return other.id == folder.id; }))
+            folders.insert(folders.begin() + std::min(at, folders.size()), std::move(folder));
+    };
+    if (list.is_array())
+        for (const auto& item : list) {
+            if (!item.is_object() || folders.size() >= kMaxFolders) continue;
+            Folder folder;
+            folder.service = Text(item, { "service" }) == "gitlab" ? Service::GitLab : Service::GitHub;
+            folder.host = Text(item, { "host" });
+            folder.kind = Text(item, { "kind" }) == "issues" ? Kind::Issues : Kind::Pulls;
+            const auto name = Text(item, { "list" });
+            for (auto choice : { List::Reviews, List::Assigned, List::Query }) if (name == ListName(choice)) folder.list = choice;
+            folder.query = Text(item, { "query" });
+            add(item, std::move(folder), folders.size());
+        }
+    // An older version can have added some meanwhile: none goes for that.
+    if (feeds.is_array())
+        for (size_t i = 0; i < std::min(feeds.size(), kMaxFolders); ++i)
+            if (feeds[i].is_object()) add(feeds[i], FeedFolder({}, Text(feeds[i], { "feed" })), size_t(std::clamp<int64_t>(Number(feeds[i], { "at" }), 0, 2 * kMaxFolders)));
     return folders;
 }
 

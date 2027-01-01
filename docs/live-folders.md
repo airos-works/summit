@@ -23,6 +23,14 @@ On Windows they are in the same place; see [windows.md](windows.md#live-folders)
 - **GitLab** (gitlab.com or your own server): yours, reviews, assigned, or the
   open ones of one project (`group/name`).
 
+- **A feed** that Summit follows (#1368): its newest posts, from the feeds kept on
+  this device. The folder asks nothing of the site; the feed is refreshed as
+  before ([feeds.md](feeds.md)). If you stop following it, the folder says so.
+
+Folders of pull requests have **Hide Drafts**. An older version of Summit shows
+no feed folders and shows drafts; it keeps both for this one. The profile has
+only the feed's id, not its address.
+
 At most 20 folders, 50 rows each; "more" counts the rest where the site says
 how many there are. Newest change first.
 
