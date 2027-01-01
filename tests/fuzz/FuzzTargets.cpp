@@ -236,6 +236,8 @@ void PrintPaper(std::string_view input)
 
 void URLs(std::string_view input)
 {
+    if (auto bytes = linkprivacy::Base64Decode(input); bytes && linkprivacy::Base64Decode(Base64(*bytes)) != bytes)
+        Broken("decoded bytes must survive canonical base64 encoding");
     auto cleaned = linkprivacy::ForSharing(nullptr, input);
     if (linkprivacy::RemoveParameters(cleaned, { "utm_*", "fbclid" }) && !linkprivacy::HostOf(input).empty())
         Broken("a clean web link has no campaign or click identifiers");

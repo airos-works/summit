@@ -59,6 +59,7 @@ endif()
 # Single-process allocation measurements. Only the standalone benchmark
 # replaces operator new, never the browser or the test suite.
 add_executable(summit_core_memory EXCLUDE_FROM_ALL tools/bench/core-memory.cpp)
+target_include_directories(summit_core_memory PRIVATE tests)
 target_link_libraries(summit_core_memory PRIVATE summit_core)
 enable_testing()
 add_executable(summit_software_frame_damage_tests tests/SoftwareFrameDamageTests.cpp)

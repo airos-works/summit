@@ -1,4 +1,5 @@
 #include "core/LinkPrivacy.h"
+#include "core/Favicon.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -55,6 +56,16 @@ int main(int argc, char** argv)
     Expect(QueryValue("https://r.example/c?url=https%3A%2F%2Fshop.example%2F&x=1", "url") == std::optional<std::string>("https://shop.example/"),
         "query value is decoded");
     Expect(Base64Decode("aHR0cHM6Ly9zaG9wLmV4YW1wbGUv") == std::optional<std::string>("https://shop.example/"), "base64");
+    ExpectEqual(Base64Decode("YQ"), "a", "unpadded byte");
+    ExpectEqual(Base64Decode("Y\rW\nI="), "ab", "wrapped pair");
+    ExpectEqual(Base64Decode("-_8="), std::string("\xfb\xff", 2), "URL alphabet");
+    ExpectEqual(Base64Decode(std::string(4096, '=') + "YQ==\r\n"), "a", "ignored padding");
+    Expect(!Base64Decode("YWJj ") && !Base64Decode(std::string("YWJj\0", 5)) && !Base64Decode("\xff"), "invalid input byte");
+    std::string bytes;
+    for (int i = 0; i < 256; ++i) {
+        bytes += char(i);
+        ExpectEqual(Base64Decode(summit::Base64(bytes)), bytes, "all byte values and tail lengths");
+    }
 
     Rules rules;
     Expect(rules.AddQueryFilter(R"([{"include":["*://*/*"],"exclude":[],"params":["fbclid","gclid"]},

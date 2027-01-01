@@ -3,7 +3,9 @@
 #include "core/ContentBlocker.h"
 #include "core/InternalPages.h"
 #include "core/Profile.h"
+#include "TestPosix.h"
 #include <algorithm>
+#include <fstream>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -56,7 +58,7 @@ void operator delete(void* pointer, size_t) noexcept
 namespace {
 using namespace summit;
 
-void Sessions(size_t bytes)
+void Sessions(size_t bytes, const std::filesystem::path& path)
 {
     Profile profile;
     auto& window = profile.windows.emplace_back();
@@ -70,6 +72,18 @@ void Sessions(size_t bytes)
     const auto data = profile.Serialize();
     Report("Serialize including output");
     std::printf("Profile file: %zu bytes\n", data.size());
+    {
+        std::ofstream(path, std::ios::binary) << data;
+        std::string error;
+        Start();
+        const auto loaded = Profile::Load(path, error);
+        Report("Load including restored windows");
+        if (!error.empty() || loaded.windows.size() != 1 || loaded.windows.front().tabs.size() != 100)
+            throw std::runtime_error("Session load failed: " + error);
+        size_t capacity = 0;
+        for (const auto& tab : loaded.windows.front().tabs) capacity += tab.sessionState.capacity();
+        std::printf("Restored lists: %zu bytes of string capacity including inline storage\n", capacity);
+    }
     profile.RecordClosedSession(std::move(window.tabs), true, 0);
     profile.windows.clear();
     size_t retained = 0;
@@ -115,8 +129,11 @@ void PageRules()
 
 int main()
 {
-    Sessions(4096);
-    Sessions(summit::kMaxTabSessionState);
+    const std::filesystem::path directory = summit::MakeTestFolder("summit-memory");
+    if (directory.empty()) return 1;
+    Sessions(4096, directory / "profile.json");
+    Sessions(summit::kMaxTabSessionState, directory / "profile.json");
+    std::filesystem::remove_all(directory);
     History();
     PageRules();
 }

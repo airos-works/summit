@@ -1,5 +1,30 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 1 January 2027 — Restoring a session
+
+Summit can drop the profile file's input buffer as soon as it has
+parsed the JSON. It sizes the buffer from the file when possible and
+reserves space for the page records within each list's existing limit.
+The Base64 decoder counts valid symbols first, so each restored tab
+keeps a string sized for its back and forward list. Padding and line
+breaks do not count toward the size.
+
+The [core allocation probe](../tools/bench/core-memory.cpp) loads two
+100-tab files in this order. The second reaches the 4 MiB limit on
+saved lists after 16 tabs. The table compares ordinary C++ allocations
+in bytes above the prepared inputs, including the restored session,
+on Linux x86-64 with GCC 15.2 and libstdc++. The first load also pays
+for one-time setup. These counts exclude allocator overhead and WebKit.
+
+| List per tab before saving | Peak before | Peak after | Retained before | Retained after |
+| --- | ---: | ---: | ---: | ---: |
+| 4 KiB | 2,525,240 | 1,228,520 | 821,445 | 454,533 |
+| 256 KiB | 22,225,276 | 12,309,548 | 7,906,742 | 4,228,214 |
+
+Another run added 2,000 history entries with 60 earlier visits each to
+the larger session. Peak requests fell from 26,967,825 to 17,069,776
+bytes. Saving the restored profile reproduced the original file.
+
 ## 1 January 2027 — Whole-page blocking rules
 
 The [document index](../src/core/ContentBlocker.cpp) now keeps each

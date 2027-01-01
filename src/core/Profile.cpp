@@ -379,8 +379,8 @@ static void DecodeTabStates(const json& value, std::vector<PageRecord>& tabs)
 static thread_local size_t leftOutNow = 0;
 static PageRecord DecodePage(const json& item)
 {
-    auto url = item.at("url").get<std::string>();
-    auto title = item.at("title").get<std::string>();
+    const auto& url = item.at("url").get_ref<const std::string&>();
+    const auto& title = item.at("title").get_ref<const std::string&>();
     if (!Storable(url, title)) throw std::runtime_error("Invalid profile text");
     PageRecord page{url, title};
     if (auto visited = item.find("visited"); visited != item.end()) page.visited = visited->get<int64_t>();
@@ -428,6 +428,7 @@ static std::vector<PageRecord> Decode(const json& value, size_t limit, bool tabs
 {
     if (!value.is_array()) throw std::runtime_error("Invalid profile list");
     std::vector<PageRecord> pages;
+    pages.reserve(std::min(value.size(), limit));
     for (const auto& item : value) {
         if (pages.size() >= limit) {
             ++leftOutNow;
@@ -644,6 +645,13 @@ static void DecodeBookmarks(const json& value, BookmarkNode& folder, size_t dept
 static std::optional<std::string> ReadProfileFile(const std::filesystem::path& path, size_t limit)
 {
     std::string data;
+    // The size is only a hint. The file may be replaced or grow before
+    // we finish reading it. CanRead passes zero and needs no allocation hint.
+    if (limit) {
+        std::error_code error;
+        const auto size = std::filesystem::file_size(path, error);
+        if (!error && size <= limit) data.reserve(static_cast<size_t>(size));
+    }
     char part[65536];
 #ifdef _WIN32
     HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
@@ -681,11 +689,15 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
     error.clear();
     try {
         if (!Present(path)) return {};
-        constexpr size_t limit = kMaxProfileFile;
-        const auto data = ReadProfileFile(path, limit);
-        if (!data) throw std::runtime_error(kUnreadable);
-        if (data->size() > limit) throw std::runtime_error("Profile is too large");
-        return FromJSON(json::parse(*data), error);
+        json document;
+        {
+            const auto data = ReadProfileFile(path, kMaxProfileFile);
+            if (!data) throw std::runtime_error(kUnreadable);
+            if (data->size() > kMaxProfileFile) throw std::runtime_error("Profile is too large");
+            document = json::parse(*data);
+        }
+        // Release the file buffer before decoding tabs and their session state.
+        return FromJSON(document, error);
     } catch (const std::exception& e) { error = e.what(); return {}; }
 }
 

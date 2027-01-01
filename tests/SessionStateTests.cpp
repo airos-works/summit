@@ -192,6 +192,23 @@ int main()
         // The open tab keeps it.
         CHECK(profile.windows[0].tabs[0].url == signedIn.url);
     }
+    {
+        // Complete files ending at and on either side of a read boundary.
+        Profile profile;
+        auto& tab = profile.windows.emplace_back().tabs.emplace_back();
+        tab.url = "https://example.test/";
+        tab.sessionState = Blob(32001, 17);
+        const auto text = profile.Serialize();
+        for (size_t size : {65535, 65536, 65537}) {
+            CHECK(text.size() < size);
+            if (text.size() >= size) continue;
+            std::ofstream(path, std::ios::binary) << text << std::string(size - text.size(), ' ');
+            auto loaded = Profile::Load(path, error);
+            CHECK(error.empty() && loaded.windows.size() == 1 && loaded.windows[0].tabs == profile.windows[0].tabs);
+        }
+        std::ofstream(path, std::ios::binary) << text.substr(0, text.size() - 1);
+        CHECK(Profile::Load(path, error).windows.empty() && !error.empty());
+    }
     std::filesystem::remove_all(directory);
     std::cout << checks << " checks, " << failures << " failures\n";
     return failures ? 1 : 0;
