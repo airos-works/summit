@@ -25,9 +25,10 @@ function measure(name, count, operation) {
     results[name] = times.sort((a, b) => a - b)[4];
 }
 
-// Change the first text node to prevent reuse of a previously parsed prefix.
+// Change both ends. Otherwise WebCore can clone an unchanged prefix or
+// suffix of the previous fragment and skip parsing most rows.
 function parse(name, count, markup) {
-    measure(name, count, () => { host.innerHTML = (++sequence) + markup; });
+    measure(name, count, () => { host.innerHTML = (++sequence) + markup + sequence; });
 }
 
 parse("repeated", 12, rows('<li class="entry"><div class="view"><input type="checkbox" class="check"><label title="mark &amp; read">Item %</label><button class="remove"></button></div></li>'));
@@ -35,6 +36,12 @@ parse("wide", 24, rows('<p class="item" data-name="π &amp; 音"><span class="na
 parse("unique", 32, rows('<div data-id="item-%" class="row-%"><span title="Item %">%</span></div>'));
 parse("bare", 32, rows('<div><span>Text %</span><b>Bold %</b></div>'));
 parse("short", 12000, '<span class="item">One</span>');
+
+parse("same-prefix", 24, rows('<span class="badge-new" data-tag="1">New %</span><span class="badge-visited" data-tag="2">Read %</span>'));
+parse("striped", 16, rows('<p class="row odd" aria-label="Audio &amp; video">Song %</p><p class="row even" aria-label="Video &amp; audio">Clip %</p>'));
+parse("checked", 9, rows('<li class="" data-key="%" data-name="Track %"><div class="shell"><input class="control" type="checkbox"><label>Track %</label><button class="save"></button></div><input class="name" value="Item %"></li>'));
+parse("mixed", 16, rows('<div class="headline article" data-kind="news">%</div><div class="headline event" data-kind="event">%</div><div data-key="entry-%">%</div>'));
+parse("varied", 16, rows('<div class="record"><p class="item">Item %</p><span class="folder">Folder</span><span class="file">File</span><p class="number">%</p></div>'));
 
 document.querySelector("pre").textContent = Object.entries(results)
     .map(([name, ms]) => name + "  " + ms.toFixed(2) + " ms").join("\n");

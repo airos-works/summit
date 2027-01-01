@@ -1,5 +1,44 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 1 January 2027 — Parsing alternating HTML rows
+
+The fragment parser can try two slots when repeated attribute lists
+compete for the same cache location. It keeps eight slots in total and
+still checks the complete source through the closing `>`. After a
+successful attribute it can consume that delimiter directly. The
+[web test](../tests/engine/web/repeated-fragment-attributes.html)
+compares alternating rows to the full HTML parser. A separate run of
+2,400 generated fragments also matched, including input states.
+
+The [benchmark](../tools/bench/pages/fragment-attributes.html) now
+changes both ends on each assignment to `innerHTML`. Changing only
+the start let WebCore clone a matching suffix and skip parsing most
+rows. Both builds used the corrected page. A local copy marked each
+batch for main-thread CPU timing.
+
+These are mean per-browser medians in milliseconds, nine batches per
+browser, 48 alternating pairs of fresh Linux WPE browsers on x86-64.
+The last column is the standard error of the paired differences.
+
+| Fragment | Before | After | Paired SE |
+| --- | ---: | ---: | ---: |
+| Repeated attributes | 15.47 | 13.89 | 0.24 |
+| Repeated attributes with Unicode | 17.77 | 15.58 | 0.12 |
+| Same class prefix | 16.13 | 12.59 | 0.08 |
+| Alternating rows with entities | 12.28 | 8.68 | 0.06 |
+| Mixed repeating and unique | 16.64 | 14.15 | 0.05 |
+| Varied tags | 17.58 | 16.08 | 0.05 |
+| Checkboxes | 17.40 | 17.03 | 0.25 |
+| Unique attributes | 20.12 | 20.17 | 0.08 |
+| No attributes | 15.34 | 15.50 | 0.22 |
+| Short fragment | 27.04 | 26.48 | 0.32 |
+
+In 24 pairs of instrumented Speedometer 3.1 runs limited to TodoMVC-jQuery,
+average main-thread CPU per iteration was 326.51 vs 325.37 ms over ten
+iterations. The paired standard error of 1.94 ms exceeds the difference.
+The gains on the fragment page did not translate into a clear gain
+for the full jQuery workload.
+
 ## 1 January 2027 — Host indexes for filter lists
 
 The indexes for explaining a block and blocking a whole page now
