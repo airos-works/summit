@@ -286,6 +286,12 @@ void Format(std::string_view input)
         Broken("valid UTF-8 stays as it is");
 }
 
+void Disposition(std::string_view input)
+{
+    if (IsAttachmentDisposition(input) && input.substr(0, input.find(';')).size() < 10)
+        Broken("Attachment disposition requires a complete token");
+}
+
 void SourceMaps(std::string_view input)
 {
     devtools::SourceMap map;
@@ -297,14 +303,11 @@ void SourceMaps(std::string_view input)
 const std::vector<Target>& Targets()
 {
     static const std::vector<Target> targets {
+        { "detail-messages", DetailMessages }, { "disposition", Disposition },
         { "bookmarks", Bookmarks }, { "sessions", Sessions }, { "filter-list", FilterList }, { "feed", FeedDocument },
         { "character-references", CharacterReferences }, { "feed-html", FeedHTML }, { "zip", Zip }, { "extension-manifest", ExtensionManifest }, { "icon", Icon },
         { "svg", Svg }, { "web-app", WebApp }, { "urls", URLs }, { "print-paper", PrintPaper }, { "mcp", McpRequest }, { "signed", Signed },
-        { "detail-messages", DetailMessages }, { "sync-record", SyncRecord }, { "translation-models", Models }, { "format", Format }, { "source-map", SourceMaps },
-        { "disposition", [](std::string_view input) {
-            if (IsAttachmentDisposition(input) && input.substr(0, input.find(';')).size() < 10)
-                Broken("Attachment disposition requires a complete token");
-        } },
+        { "sync-record", SyncRecord }, { "translation-models", Models }, { "format", Format }, { "source-map", SourceMaps },
         { "updates", Updates }, { "live-folder", LiveFolder }, { "calculator", Calculator },
     };
     return targets;
