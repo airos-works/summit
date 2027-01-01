@@ -1167,7 +1167,10 @@ private:
     bool HoldPage(Tab&);
     void ShowUnloadedPage(Tab&);
     void RemoveUnloadedPage(Tab&);
-    void LoadHeldPage(int64 id);
+    void LoadHeldPage(int64 id, bool withoutContainer = false);
+    // Before a load in a tab whose container is missing: another address is a
+    // page of no container; false for its own, which has its question.
+    bool LeaveMissingContainer(Tab&, const std::string& url);
     void NoteHeldPageLoad(Tab&);
     // The engine context for a tab of container (0: the window's own); null
     // when that container is gone.

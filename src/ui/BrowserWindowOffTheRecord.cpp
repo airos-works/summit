@@ -107,7 +107,7 @@ bool BrowserWindow::LeavesNoRecord(const Tab& tab) const
 TabRecord BrowserWindow::MayRecord(const Tab& tab) const
 {
     const bool asking = !tab.offTheRecordPending.empty() || tab.safetyReason.starts_with("request-otr");
-    return RecordOf(Unrecorded(tab), asking || Unanswered(tab), true, fShared->HasOwnHistory(tab.container), tab.url);
+    return RecordOf(Unrecorded(tab), asking || Unanswered(tab) || GoneContainer(tab.container), true, fShared->HasOwnHistory(tab.container), tab.url);
 }
 
 std::optional<PageRecord> BrowserWindow::ListedPage(const Tab& tab) const

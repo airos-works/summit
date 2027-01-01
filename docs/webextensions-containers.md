@@ -54,6 +54,15 @@ outside the container it was in. The same is done at start for containers that a
 older version deleted, when the whole list of containers could be read and none
 that was lost lies beside it (`containers.json.bad`).
 
+An open tab whose container is not in the list any more, because the list was
+lost or an older version deleted the container, is restored with its address and
+title, but is not loaded: that would use the profile's cookies. Showing it asks
+whether to open the page without a container or close the tab. Typing another
+address in it opens that without a container. Until the answer the session keeps
+the container's number, so a tab is right again when a lost list comes back, and
+the tab is neither synced nor cleaned up. Older versions open the same session,
+such a tab without its container. (A container that is deleted closes its tabs.)
+
 With a deleted container also go: the history of its own if it has one, its
 website rules, its choice for new tabs and for a space's new tabs (none then),
 the pages it tracked for Since Last Visit, its proxy with its sign-in (air/OS),

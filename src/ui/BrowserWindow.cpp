@@ -2427,9 +2427,11 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
             for (size_t i = 0; i < options.session.tabs.size(); ++i) {
                 const auto& page = options.session.tabs[i];
                 fRestoringTitle = page.title;
-                // A tab of a container that is gone opens without one.
                 uint32 container = i < options.session.containers.size() ? options.session.containers[i] : 0;
-                if (container && !summit::Containers::Shared().Context(container)) container = 0;
+                // A web page whose container is missing keeps its number, and
+                // is not loaded unasked (HoldPage).
+                const uint32 missing = GoneContainer(container) && !WebActionURL(page.url).empty() ? container : 0;
+                if (GoneContainer(container)) container = 0;
                 const size_t before = fTabs.size();
                 if (PinsOn() && i < options.session.pinned && i < options.session.pinIDs.size() && !options.session.pinIDs[i].empty()
                     && summit::IsExtensionPageURL(page.url)) fRestoredPins.push_back({ int32(before), options.session.pinIDs[i] });
@@ -2438,6 +2440,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
                 CreateTab(page.url, false, nullptr, -1, 0, 0, 0, container);
                 restoredIDs.push_back(fTabs.size() > before ? fTabs.back().id : 0);
                 if (fTabs.size() > before) {
+                    if (missing) fTabs.back().container = missing;
                     fTabs.back().name = page.tabName;
                     fTabs.back().icon = page.tabIcon;
                 }
@@ -3307,6 +3310,7 @@ void BrowserWindow::ForgetWaysBack()
 
 void BrowserWindow::LoadDeferredTab(Tab& tab)
 {
+    if (GoneContainer(tab.container)) return; // Its question is not answered.
     RemoveUnloadedPage(tab);
     tab.imported = 0;
     // Wanted soon after Memory Saver unloaded it: it stays longer (#735).
@@ -4572,6 +4576,9 @@ void BrowserWindow::Navigate(const std::string& text, bool resolved)
                 NavigationTraceBegin(0, "navigation");
             NavigationTrace("LoadURL %s", LoadableURL(address.url).c_str());
         }
+#if SUMMIT_MODERN_WEBKIT
+        if (!LeaveMissingContainer(*tab, address.url)) return;
+#endif
         if (keyword && keyword->post) {
 #if SUMMIT_MODERN_WEBKIT
             if (AskBeforeContact(*tab, address.url)) return;
@@ -5214,6 +5221,7 @@ void BrowserWindow::RespondToCommand(uint64 identifier, status_t status, const s
 
 void BrowserWindow::LoadForPage(Tab& tab, const std::string& url)
 {
+    if (!LeaveMissingContainer(tab, url)) return;
     if (AskBeforeContact(tab, url)) return;
     if (!tab.deferredURL.empty()) {
         // Instead of the page that waited in the tab.
@@ -9474,6 +9482,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 if (target->errorView) { RetryFailedLoad(*target); break; }
                 if (!PrepareTabNavigation(*target)) break;
                 if (!target->deferredURL.empty()) {
+                    if (GoneContainer(target->container)) break;
                     LoadDeferredTab(*target);
                     fWebKitContext->SetBrowserTabDiscarded(target->view, false);
                     break;
@@ -9954,7 +9963,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kTabHover: case kTabCardTimer: case kTabCardClosed: case kShowTabCard: case kTabSwitcherTimer: case kTabSwitcherPick:
         case kTabCardRefresh: case kTakeLeftPicture: case kPagePicture: TabCardMessage(*message); break;
         case kReopenClosedWindow: be_app->PostMessage(message); break;
-        case kLoadHeldPage: LoadHeldPage(message->GetInt64("tab", 0)); break;
+        case kLoadHeldPage: LoadHeldPage(message->GetInt64("tab", 0), message->GetBool("no_container", false)); break;
         case kCloseGroupAnswer:
             fCloseQuestion = BMessenger();
             if (message->GetBool("stop", false)) fShared->Change([](Profile& profile) -> uint32 {

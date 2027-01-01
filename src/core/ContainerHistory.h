@@ -31,6 +31,14 @@ namespace summit {
 // The switch's second sentence, under what is kept apart.
 constexpr const char* kOwnHistoryShared = "Closed tabs and downloads stay in the shared lists. Not synced, and neither are its open tabs.";
 
+// Instead of the page of an open tab whose container is not in the list any
+// more (lost, or deleted by another version): it is never loaded with the
+// profile's cookies unasked. Until the answer the tab keeps its container's
+// number, and is neither synced nor cleaned up.
+constexpr const char* kMissingContainer = "This tab's container is missing: open the page without a container, or close the tab?";
+constexpr const char* kOpenWithoutContainer = "Open Without Container";
+constexpr const char* kCloseContainerTab = "Close Tab";
+
 // What the question before a container is deleted says; also for the one in
 // docs/webextensions-containers.md, which lists what stays.
 std::string DeleteContainerText(bool ownHistory);

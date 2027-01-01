@@ -259,6 +259,7 @@ bool BrowserWindow::AskBeforeContact(Tab& tab, const std::string& url)
 
 void BrowserWindow::LoadIn(Tab& tab, const std::string& url)
 {
+    if (!LeaveMissingContainer(tab, url)) return;
     if (!AskBeforeContact(tab, url)) tab.view->LoadURL(LoadableURL(url).c_str());
 }
 

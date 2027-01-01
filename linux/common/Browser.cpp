@@ -432,10 +432,12 @@ Tab& Window::newTab(const std::string& url, bool select, Tab* after, uint64_t op
         tab->fState = webkit_web_view_session_state_new(bytes);
         g_bytes_unref(bytes);
     }
-    // Private and Tor windows have no containers (#528), nor do containers
-    // that are gone.
-    tab->fContainer = !fPrivate && fBrowser->findContainer(container) ? container : 0;
     tab->fUrl = url.empty() ? (fTor ? Browser::kTorPageURL : fBrowser->homeUrl()) : url;
+    // Private and Tor windows have no containers (#528). A web page whose
+    // container is missing keeps its number and is not loaded unasked.
+    tab->fContainer = fPrivate ? 0 : container;
+    if (fBrowser->containerGone(tab->fContainer) && !tab->containerMissing())
+        tab->fContainer = 0;
     // A restored background tab has no page to supply a title until selected.
     tab->fTitle = savedTitle;
     tab->fAwaitsAnswer = sessionState.empty(); // else it is opened again
@@ -3932,7 +3934,9 @@ void Browser::saveSession()
             session.tabs.push_back(page);
             session.containers.push_back(tab->fContainer);
             // 0: no page has come from that address yet.
-            session.lastUsed.push_back(tab->answered() && tab->closedURL() == tab->restorableURL() ? tab->fLastUsed : 0);
+            // A missing container's tab is as it was: it can come back.
+            session.lastUsed.push_back(tab->containerMissing() ? (tab->fAwaitsAnswer ? 0 : tab->fLastUsed)
+                    : tab->answered() && tab->closedURL() == tab->restorableURL() ? tab->fLastUsed : 0);
             if (row.get() == window->selected())
                 session.selected = session.tabs.size() - 1;
             if (tab->fPinned) {
@@ -4620,7 +4624,7 @@ summit::TabRecord Tab::mayRecord() const
 bool Tab::answered() const
 {
     const bool web = !g_ascii_strncasecmp(fUrl.c_str(), "http://", 7) || !g_ascii_strncasecmp(fUrl.c_str(), "https://", 8);
-    return fOtrPrompt.empty() && (!fAwaitsAnswer || !web);
+    return fOtrPrompt.empty() && (!fAwaitsAnswer || !web) && !containerMissing();
 }
 
 const std::string& Tab::closedURL() const
@@ -4727,6 +4731,19 @@ void Browser::navigate(Tab& tab, const std::string& url, bool entered)
     if (url.empty())
         return;
     fTypedRedirects.Closed(static_cast<int64_t>(tab.fId));
+    // Another address is a page of no container; the same one has its question.
+    bool asked = false;
+    if (tab.containerMissing()) {
+        if (url == tab.fUrl) {
+            reload(tab);
+            return;
+        }
+        asked = tab.fView;
+        destroyPage(tab, false);
+        tab.fSafetyToken.clear();
+        tab.fSafetyURL.clear();
+        tab.fContainer = 0;
+    }
     // The privacy self-test (#473): its server's first page in place of the
     // address, as on air/OS (a redirect would give the test a referrer).
     if (url == summit::privacytest::kPage) {
@@ -4772,7 +4789,7 @@ void Browser::navigate(Tab& tab, const std::string& url, bool entered)
         // An extension's page and a web page need pages made for them.
         destroyPage(tab, false);
         createPage(tab);
-    } else if (&tab == tab.window().selected())
+    } else if (asked || &tab == tab.window().selected())
         ensurePage(tab);
     changed(tab, AddressChanged);
 }
@@ -5763,6 +5780,11 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
     applyZoom(tab);
     if (related)
         return;
+    if (tab.containerMissing()) {
+        askAboutContainer(tab);
+        tabsChanged();
+        return;
+    }
     if (tab.fState) {
         webkit_web_view_restore_session_state(view, tab.fState);
         webkit_web_view_session_state_unref(tab.fState);
@@ -5807,7 +5829,7 @@ void Browser::destroyPage(Tab& tab, bool keepState)
     if (!view)
         return;
     dropFormQuestion(tab);
-    if (keepState)
+    if (keepState && !tab.containerMissing()) // (Its own is still there.)
         tab.fState = tab.fUnsentForm ? webkit_web_view_session_state_ref(tab.fUnsentForm.get()) : webkit_web_view_get_session_state(view);
     tab.fUnsentForm = nullptr;
     tab.fFormRefused = tab.fUnsentFormComes = false;
@@ -5847,7 +5869,7 @@ std::string Tab::sessionState() const
     if (unrecorded())
         return {};
     WebKitWebViewSessionState* state = fView && fUnsentForm ? webkit_web_view_session_state_ref(fUnsentForm.get())
-        : fView ? webkit_web_view_get_session_state(fView)
+        : fView && !containerMissing() ? webkit_web_view_get_session_state(fView)
         : fState ? webkit_web_view_session_state_ref(fState) : nullptr;
     if (!state)
         return {};
@@ -6409,6 +6431,10 @@ void Browser::reload(Tab& tab, bool bypassCache, summit::LoadStart start)
 {
     if (!tab.fView) {
         ensurePage(tab);
+        return;
+    }
+    if (tab.containerMissing()) {
+        askAboutContainer(tab);
         return;
     }
     tab.fLoadStart = start;
@@ -8445,6 +8471,10 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
         openInTorWindow(std::exchange(tab.fBlockedOnion, std::string()));
         if (webkit_web_view_can_go_back(tab.fView))
             StepIn(tab.fAddress, [&] { webkit_web_view_go_back(tab.fView); });
+    } else if (action == "container-open" && tab.containerMissing()) {
+        openWithoutContainer(tab);
+    } else if (action == "container-close" && tab.containerMissing()) {
+        tab.window().closeTabs({ tab.id() });
     } else if (action == "otr-visit" && tab.fOtrPrompt == url) {
         // Off the record (#345): the page in a session of its own.
         startOffTheRecord(tab, url);

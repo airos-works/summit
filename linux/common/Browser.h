@@ -193,6 +193,8 @@ public:
     // stands in its place. Until then its address is not among the closed or
     // cleaned-up tabs nor those other devices see; Undo has it in memory.
     bool answered() const;
+    // It shows a question (askAboutContainer) instead of its page.
+    bool containerMissing() const;
     const std::string& title() const { return fTitle; }
     // What lists of tabs show (#632): a pinned tab's own name (Edit Pin…),
     // else the title without its unread count (shown as a badge), else for
@@ -2970,6 +2972,8 @@ private:
     // The prompt (in the tab, before the request; reason "list" or "header").
     void askOffTheRecord(Tab&, const std::string& url, const char* reason);
     void startOffTheRecord(Tab&, const std::string& url);
+    void askAboutContainer(Tab&);
+    void openWithoutContainer(Tab&);
     void moveTabToVisit(Tab&, std::shared_ptr<OffTheRecordVisit>, const std::string& url);
     // Parts of a page (data: and blob:) about to be downloaded; true: ask where.
     std::map<std::string, bool> fPagePartDownloads;
