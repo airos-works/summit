@@ -350,6 +350,27 @@ CSP modifications, DNS uncloaking and generic selector lookup require engine
 support. The iOS smoke test checks a real third-party script block alongside
 first-party and third-party controls on a local server.
 
+### Spaces on Mac, iPhone and iPad
+
+Open **Spaces** from the browser menu or click the current space in the
+vertical sidebar. Select a mark at the bottom to switch spaces. Use the
+plus button to create one. On Mac use **View → Spaces**, ⌘⌥← and ⌘⌥→,
+or swipe sideways over the vertical tab list. Switching returns to the
+last selected regular tab in that space, preferring its own tabs to shared
+favorites. A space with no regular tabs opens a new one.
+
+Use a space’s options to change its name, icon, position or color.
+**Theme** previews a sidebar gradient with up to three colors in light
+and dark mode. Adjust the angle, strength and grain. Summit limits the
+strength to preserve contrast and hides themes with Increase Contrast.
+Choose **No Theme** or a preset color to clear the gradient.
+
+Choose **Move Tab to Space** from a regular tab’s menu or the Mac
+**Window** menu. A tab keeps its document, Back list, group and container.
+It leaves its split. Undoing a regular tab move also restores the split
+if the other panes are still open. Moving a favorite makes it a pin in
+the destination space. Deleting a space clears tab layout undo history.
+
 Spaces keep tabs together across launches and can give new tabs a separate
 persistent container. In a regular tab, use the page menu to assign a site
 and its subdomains to a container or turn off Summit's blocking lists for

@@ -43,7 +43,16 @@ extension Browser {
     }
 
     func restoreLayout(redo: Bool) {
-        layout.restoreChange(redo)
+        let changes = layout.restoreChange(redo)
+        if !changes.isEmpty {
+            #if os(macOS)
+            setHighlights([])
+            #endif
+            for (id, space) in changes {
+                tabByID(id.int64Value)?.space = core.resolvedSpace(space)
+            }
+            syncSpaces()
+        }
         activatePanes()
         layoutChanged()
     }
@@ -88,7 +97,7 @@ extension Browser {
     }
 
     func groupMembers(_ group: Int64) -> [Tab] {
-        layout.members(group).compactMap { tabByID($0.int64Value) }
+        layout.members(group).compactMap { tabByID($0.int64Value) }.filter { $0.space == active.space }
     }
 
     func selectPane(previous: Bool) {
@@ -566,7 +575,7 @@ struct VerticalTabs<Header: View>: View {
                     .help(folded ? "Expand Sidebar" : "Collapse Sidebar")
                     .accessibilityLabel(folded ? "Expand Sidebar" : "Collapse Sidebar")
                     if !collapsed {
-                        Button(browser.activeSpace.name) { browser.panel = .spaces }.lineLimit(1)
+                        if browser.showsSpaces { Button(browser.activeSpace.name) { browser.panel = .spaces }.lineLimit(1) }
                         Spacer(minLength: 0)
                         Button("New Tab", systemImage: "plus") { browser.newBlankTab(hidden: browser.active.hidden) }
                             .labelStyle(.iconOnly)
@@ -585,15 +594,23 @@ struct VerticalTabs<Header: View>: View {
                     }
                     .onAppear { proxy.scrollTo(browser.active.number) }
                     .onChange(of: browser.active.number) { _, number in proxy.scrollTo(number) }
+                    #if os(macOS)
+                    .background {
+                        if browser.showsSpaces && browser.core.spaces.count > 1 {
+                            SpaceScroll(browser: browser)
+                        }
+                    }
+                    #endif
                 }
                 Divider()
                 Button { browser.panel = .tabs } label: {
                     if collapsed { Image(systemName: "square.on.square") }
                     else { Label("Manage Tabs", systemImage: "square.on.square") }
                 }.padding(.vertical, 5).accessibilityLabel("Manage Tabs")
+                if browser.showsSpaces { SpaceFoot(browser: browser, collapsed: collapsed) }
             }.padding(6)
             .frame(width: collapsed ? 46 : limited(actual))
-            .background(.quaternary.opacity(0.45))
+            .modifier(SpaceBackground(space: browser.showsSpaces ? browser.activeSpace : nil))
             Rectangle().fill(Color.secondary.opacity(0.18))
                 #if os(macOS)
                 .frame(width: 4)

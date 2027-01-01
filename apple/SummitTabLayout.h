@@ -3,6 +3,13 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+@interface SummitSpaceSwipe : NSObject
+- (NSInteger)moveX:(double)x y:(double)y precise:(BOOL)precise milliseconds:(int64_t)milliseconds
+    NS_SWIFT_NAME(move(x:y:precise:milliseconds:));
+@property(nonatomic, readonly) BOOL sideways;
+- (void)end;
+@end
+
 @interface SummitTabRow : NSObject
 @property(nonatomic) int64_t number;
 @property(nonatomic) BOOL header;
@@ -37,6 +44,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)sync:(NSArray<NSNumber *> *)tabs pins:(NSArray<NSNumber *> *)pins;
 - (void)opened:(int64_t)child from:(int64_t)opener;
 - (void)selected:(int64_t)tab;
+- (int64_t)preferredTab:(NSArray<NSNumber *> *)candidates favorites:(NSArray<NSNumber *> *)favorites;
 - (int64_t)openerAfterClosing:(int64_t)tab enabled:(BOOL)enabled NS_SWIFT_NAME(opener(afterClosing:enabled:));
 @property(nonatomic, readonly) NSArray<NSNumber *> *order;
 @property(nonatomic, readonly) uint64_t arrangementVersion;
@@ -45,7 +53,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) NSString *undoName;
 @property(nonatomic, readonly) NSString *redoName;
 - (void)noteChange:(NSString *)name;
-- (void)restoreChange:(BOOL)redo;
+@property(nonatomic, copy) NSDictionary<NSNumber *, NSString *> *tabSpaces;
+- (NSDictionary<NSNumber *, NSString *> *)restoreChange:(BOOL)redo;
+- (void)leaveSplitForSpace:(int64_t)tab NS_SWIFT_NAME(leaveSplitForSpace(_:));
 - (void)clearChanges;
 - (BOOL)transfer:(NSArray<NSNumber *> *)numbers to:(SummitTabLayout *)destination
     unpin:(NSArray<NSNumber *> *)unpin keepGroups:(BOOL)keepGroups;

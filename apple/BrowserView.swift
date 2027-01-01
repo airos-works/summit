@@ -117,6 +117,7 @@ struct BrowserView: View {
                     .keyboardShortcut(.defaultAction)
                 Button(request.question.confirm, role: .destructive) { request.answer(true) }
             } message: { request in Text(request.question.message) }
+            .modifier(SpaceDialogs(browser: browser))
             .sheet(item: $browser.groupEditor) { GroupForm(browser: browser, edit: $0) }
             .confirmationDialog("Close all tabs in this group?", isPresented: Binding(
                 get: { browser.closingGroup != nil }, set: { if !$0 { browser.closingGroup = nil } }),
@@ -184,7 +185,6 @@ extension Browser {
         if !smallWindow {
             available += ["vertical-tabs", "rename-tab", "tab-icon", "tidy-tabs", "compact-mode", "focus-mode", "bookmarks-bar"]
             if !peers(for: tab).isEmpty { available.append("merge-windows") }
-            if core.spaces.count > 1 { available += ["next-space", "previous-space"] }
         }
         #else
         available += ["rename-tab", "tab-icon", "tidy-tabs"]
@@ -193,6 +193,7 @@ extension Browser {
             if verticalTabs { available.append("bookmarks-bar") }
         }
         #endif
+        if showsSpaces && core.spaces.count > 1 { available += ["next-space", "previous-space"] }
         if let page = tab.page, !SummitCore.isSyncAuthorization(page.address) {
             available += ["reload", "reader", "find", "zoom-in", "zoom-out", "actual-size", "share",
                           "duplicate-tab", "add-reading-list", "copy-address", "copy-clean-link", "copy-markdown"]
@@ -443,7 +444,7 @@ private struct Chrome: View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
-                    Button(browser.activeSpace.name, systemImage: "square.stack.3d.up") { browser.panel = .spaces }
+                    if browser.showsSpaces { Button(browser.activeSpace.name, systemImage: "square.stack.3d.up") { browser.panel = .spaces } }
                     StripEntries(browser: browser, vertical: false)
                     tool("New Tab", "plus") { browser.newBlankTab(hidden: tab.hidden) }
                 }.padding(.horizontal, 8).padding(.top, 5)
@@ -614,7 +615,6 @@ private struct Chrome: View {
         case "print": printPage(tab.view)
         case "scroll-top": tab.view.scrollToBeginningOfDocument(nil)
         case "scroll-bottom": tab.view.scrollToEndOfDocument(nil)
-        case "next-space", "previous-space": browser.cycleSpace(previous: command.identifier == "previous-space")
         #else
         case "new-private-window": browser.newBlankTab(hidden: true)
         case "print", "save-pdf": MobilePrintJob.begin(tab, save: command.identifier == "save-pdf")
@@ -624,6 +624,7 @@ private struct Chrome: View {
                 sharedAddress = SharedAddress(url: url)
             }
         #endif
+        case "next-space", "previous-space": browser.cycleSpace(previous: command.identifier == "previous-space")
         case "close-tab": browser.userClose(tab)
         case "clear-history": browser.confirmHistoryClear = true
         case "preferences": browser.panel = .settings
@@ -823,7 +824,7 @@ private struct Chrome: View {
                 ExtensionActions(extensions: browser.extensions, tab: tab)
             }
             ForEach(Panel.allCases.filter {
-                $0 != .tabs && (!browser.smallWindow || $0 != .spaces) && (!tab.hidden || ($0 != .sync && $0 != .savedDetails))
+                $0 != .tabs && (browser.showsSpaces || $0 != .spaces) && (!tab.hidden || ($0 != .sync && $0 != .savedDetails))
             }) { panel in
                 Button(panel.rawValue, systemImage: panel.icon) { browser.panel = panel }
             }
@@ -1026,6 +1027,7 @@ struct TabActions: View {
         Divider()
         #endif
         TabGroupMenu(browser: browser, tab: item)
+        MoveToSpace(browser: browser, tab: item)
         #if os(macOS)
         if item.hidden == browser.active.hidden {
             Button("Show Tab Details", systemImage: "info.circle") {
@@ -1097,6 +1099,7 @@ struct TabActions: View {
 }
 
 struct TabChip: View {
+    @Environment(\.spaceSecondary) private var spaceSecondary
     @ObservedObject var browser: Browser
     @ObservedObject var item: Tab
     let selected: Bool
@@ -1155,7 +1158,7 @@ struct TabChip: View {
             }
         }
         .buttonStyle(.plain)
-        .foregroundStyle(selected ? .primary : .secondary)
+        .foregroundStyle(selected ? Color.primary : spaceSecondary ?? Color.secondary)
         .padding(.horizontal, collapsed ? 3 : 8).padding(.vertical, 4)
         .frame(width: vertical ? nil : 186)
         .background(selected ? Color.accentColor.opacity(0.20) : browser.stripSelection(item) ? Color.accentColor.opacity(0.10) : .clear,
@@ -1317,7 +1320,7 @@ private struct LibraryPanel: View {
         List {
             Button("New Tab", systemImage: "plus") { browser.newBlankTab() }
             Button("New Private Tab", systemImage: "theatermasks") { browser.newBlankTab(hidden: true) }
-            Button(browser.activeSpace.name, systemImage: "square.stack.3d.up") { browser.panel = .spaces }
+            if browser.showsSpaces { Button(browser.activeSpace.name, systemImage: "square.stack.3d.up") { browser.panel = .spaces } }
             Menu(tab.hidden ? "Sort Private Tabs" : "Sort Regular Tabs") {
                 Button("By Website") { browser.sortTabs(byTitle: false) }
                 Button("By Title") { browser.sortTabs(byTitle: true) }
@@ -1654,6 +1657,7 @@ struct BrowserCommands: Commands {
             if let browser, browser.smallWindow {
                 Toggle("Keep Above Other Windows", isOn: Binding(get: { browser.keptAbove }, set: { browser.keptAbove = $0 }))
             } else if let browser {
+                if browser.showsSpaces { Menu("Spaces") { SpaceMenuItems(browser: browser) } }
                 Toggle("Vertical Tabs", isOn: Binding(get: { browser.verticalTabs }, set: { browser.verticalTabs = $0 }))
                     .keyboardShortcut("v", modifiers: [.command, .option])
                 Button(browser.core.verticalTabsCollapsed ? "Expand Sidebar" : "Collapse Sidebar") {
@@ -1691,6 +1695,7 @@ struct BrowserCommands: Commands {
         }
         CommandGroup(after: .windowArrangement) {
             if let browser, !browser.smallWindow {
+                MoveToSpace(browser: browser, tab: browser.active)
                 MoveTabActions(browser: browser, tab: browser.active)
                 Button("Merge All Windows") { browser.mergeWindows() }
                     .disabled(browser.peers(for: browser.active).isEmpty)
@@ -1750,63 +1755,4 @@ struct BrowserCommands: Commands {
         }
     }
     #endif
-}
-
-private struct SpacePanel: View {
-    @ObservedObject var browser: Browser
-    @State private var name = ""
-    @State private var separate = false
-    @State private var editing: String?
-    @State private var removing: SummitSpace?
-
-    var body: some View {
-        Form {
-            Section("Spaces") {
-                ForEach(browser.core.spaces, id: \.identifier) { space in
-                    HStack {
-                        Button { browser.showSpace(space) } label: {
-                            Label(space.name, systemImage: space.container == 0 ? "square.stack.3d.up" : "shippingbox")
-                        }
-                        if browser.active.space == space.identifier { Image(systemName: "checkmark") }
-                        Spacer()
-                        if !space.identifier.isEmpty {
-                            Button("Rename") { editing = space.identifier; name = space.name }
-                            if browser.core.spaces.count > 1 {
-                                Button("Delete", role: .destructive) { removing = space }
-                            }
-                        }
-                    }.buttonStyle(.borderless)
-                }
-            }
-            Section(editing == nil ? "New Space" : "Rename Space") {
-                TextField("Name", text: $name)
-                if editing == nil {
-                    Toggle("Open new tabs in a separate container", isOn: $separate)
-                    Text("A container separates website data and sign-ins. History and bookmarks are shared.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Button(editing == nil ? "Create" : "Save") {
-                    if let editing {
-                        if browser.core.renameSpace(editing, name: name) { browser.objectWillChange.send() }
-                        self.editing = nil
-                        name = ""
-                    } else {
-                        browser.addSpace(name, separate: separate)
-                    }
-                }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                if editing != nil { Button("Cancel") { editing = nil; name = "" } }
-            }
-        }.formStyle(.grouped)
-        .confirmationDialog("Delete this space?", isPresented: Binding(
-            get: { removing != nil }, set: { if !$0 { removing = nil } }
-        ), presenting: removing) { space in
-            Button("Delete Space", role: .destructive) {
-                browser.deleteSpace(space)
-                editing = nil
-                name = ""
-            }
-        } message: { _ in
-            Text("Its tabs move to the first remaining space and keep their containers. Website data stays until cleared in Settings.")
-        }
-    }
 }

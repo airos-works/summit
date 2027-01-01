@@ -2,9 +2,9 @@
 import WebKit
 import PDFKit
 import CryptoKit
+import SwiftUI
 #if os(macOS)
 import Combine
-import SwiftUI
 
 // Locate a control without assuming a sidebar width, title bar height
 // or screen scale. Leave events to the actual control or page.
@@ -1921,6 +1921,123 @@ extension Browser {
         print("Bookmark drops, duplicate editing, private Open All in Tabs, folder removal and undo passed")
     }
 
+    private func checkSpaceTheme(_ space: SummitSpace) throws {
+        let choice = SummitSpaceTheme(colors: [0xff0000, 0x0000ff], angle: 90, strength: 80, grain: 30)
+        guard core.changeSpaceTheme(space.identifier, theme: choice),
+              let theme = core.spaces.first(where: { $0.identifier == space.identifier })?.theme else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        spacesChanged()
+        for dark in [false, true] {
+            let paint = theme.paint(dark: dark, accent: 0x0088cc)
+            let renderer = ImageRenderer(content: SidebarGradient(paint: paint).frame(width: 160, height: 90))
+            var pixels = [UInt8](repeating: 0, count: 8)
+            guard let image = renderer.cgImage, pixels.withUnsafeMutableBytes({ buffer -> Bool in
+                guard let context = CGContext(data: buffer.baseAddress, width: 2, height: 1, bitsPerComponent: 8,
+                        bytesPerRow: 8, space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                context.interpolationQuality = .high
+                context.draw(image, in: CGRect(x: 0, y: 0, width: 2, height: 1))
+                return true
+            }), pixels[0] > pixels[2], pixels[6] > pixels[4] else {
+                print("Unexpected sidebar gradient in dark mode=\(dark) \(pixels)")
+                throw CocoaError(.fileReadCorruptFile)
+            }
+        }
+        print("Sidebar gradient rendered in light and dark modes")
+    }
+
+    private func checkSpaces(port: UInt16) async throws {
+        let start = active!
+        let original = Set(tabs)
+        let saved = Set(core.spaces.map(\.identifier))
+        var pinID = ""
+        defer {
+            select(start)
+            for tab in tabs where !original.contains(tab) { close(tab) }
+            if !pinID.isEmpty { pinChanged(core.unpin(pinID)) }
+            for space in core.spaces where !saved.contains(space.identifier) && space.identifier != "home" {
+                deleteSpace(space)
+            }
+            clearHistory()
+        }
+        let page = newTab()
+        let web = page.view
+        let store = web.configuration.websiteDataStore
+        let container = page.container
+        for index in 1...2 {
+            page.open("http://127.0.0.1:\(port)/history/\(index)")
+            for _ in 0..<300 {
+                if !web.isLoading && web.title == "History \(index)" && !page.loading { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            guard web.title == "History \(index)" else { throw CocoaError(.fileReadUnknown) }
+        }
+        _ = try await web.evaluateJavaScript("document.querySelector('textarea').value='work in progress'")
+        let document = page.document
+        let other = newTab()
+        add([page, other], to: 0, title: "Projects")
+        let group = layout.groupOf(page.number)
+        tile([page, other], as: "side-by-side")
+        select(page)
+        layout.clearChanges()
+        addSpace("Study", separate: true, icon: "S", moving: page)
+        guard let study = core.spaces.first(where: { $0.name == "Study" }),
+              study.container != 0, study.mark == "S", active !== page, active.space == start.space,
+              page.space == study.identifier, !visibleTabs.contains(page), layout.tiles(page.number).isEmpty,
+              groupMembers(group) == [other], layout.undoName == "Move Tab to Space" else {
+            print("Space move did not keep the source visible or leave the split")
+            throw CocoaError(.fileReadUnknown)
+        }
+        let home = activeSpace
+        restoreLayout(redo: false)
+        guard page.space == home.identifier, layout.tiles(page.number) == [page, other].numbers,
+              groupMembers(group) == [page, other] else { throw CocoaError(.fileReadCorruptFile) }
+        restoreLayout(redo: true)
+        guard page.space == study.identifier, layout.tiles(page.number).isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        showSpace(study)
+        guard active === page, web === page.existingView, page.document == document, web.canGoBack,
+              page.container == container, web.configuration.websiteDataStore === store,
+              try await web.evaluateJavaScript("document.querySelector('textarea').value") as? String == "work in progress"
+            else { throw CocoaError(.fileReadCorruptFile) }
+        try checkSpaceTheme(study)
+        let local = newTab()
+        guard local.container == study.container, local.view.configuration.websiteDataStore !== store else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        // Last selection wins, even if a different tab was opened later in
+        // the background. Switching spaces never reveals a private page.
+        let background = newTab(background: true)
+        let secret = newTab(hidden: true)
+        move(secret, toSpace: home.identifier)
+        guard secret.space == study.identifier else { throw CocoaError(.fileReadNoPermission) }
+        showSpace(home)
+        cycleSpace(previous: false)
+        guard active === local, !active.hidden else { throw CocoaError(.fileReadNoPermission) }
+        close(secret)
+        move(background, toSpace: home.identifier)
+        guard active === local, background.space == home.identifier, !visibleTabs.contains(background) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        select(page)
+        pin(page, favorite: true)
+        pinID = page.pinID
+        guard !pinID.isEmpty else { throw CocoaError(.fileWriteUnknown) }
+        showSpace(home)
+        showSpace(study)
+        guard active === local else { throw CocoaError(.fileReadUnknown) }
+        move(page, toSpace: home.identifier)
+        guard page.space == home.identifier, page.document == document,
+              core.pins.contains(where: { $0.page.pinID == pinID && !$0.favorite && $0.page.space == home.identifier }),
+              core.windows.contains(where: { window in window.tabs.contains {
+                  $0.pinID == pinID && $0.space == home.identifier && $0.container == container
+              } }) else { throw CocoaError(.fileReadCorruptFile) }
+        deleteSpace(study)
+        guard local.space == home.identifier, local.container == study.container,
+              background.container == study.container, page.document == document else { throw CocoaError(.fileReadNoPermission) }
+        print("Spaces verified live draft, Back history, isolated stores, selection, privacy, group, split undo, pins and deletion")
+    }
+
     // Verify the actual web views in the scene, not just the layout model.
     private func checkTabLayouts(port: UInt16) async throws {
         #if os(iOS)
@@ -2664,6 +2781,7 @@ extension Browser {
             try await checkFormResend(port: port)
             try await checkOpenLinks(port: port)
             try await checkMemorySaver(port: port)
+            try await checkSpaces(port: port)
             try await checkTabLayouts(port: port)
             #if os(macOS)
             try await checkWindowTransfers(port: port)

@@ -25,6 +25,17 @@ int main()
     Check(list.size() == 1 && list[0].id.empty() && list[0].space.name == kDefaultSpaceName, "default space");
     Check(TabInSpace(list, "", "", false, 0) && TabInSpace(list, "gone", "other", false, 7), "everything in the only space");
     Check(NeighbourSpace(list, "", 1).empty(), "one space: no neighbour");
+    Check(!PreferredSpaceTab({}), "empty space needs a new tab");
+    Check(PreferredSpaceTab({{7, 0, false}, {2, 0, false}}) == 7, "first when no tab has been selected");
+    Check(PreferredSpaceTab({{7, 5, false}, {2, 9, false}, {3, 10, true}}) == 2, "last selected local tab before favourites");
+    Check(PreferredSpaceTab({{7, 5, true}, {2, 9, true}}) == 2, "most recent shared tab as fallback");
+    SpaceMap palette;
+    for (unsigned i = 0; i < 9; ++i) {
+        auto color = UnusedSpaceColor(palette);
+        Check(ValidSpaceColor(color) && !palette.contains(color), "a different colour on creation");
+        palette[color].color = color;
+    }
+    Check(UnusedSpaceColor(palette).empty(), "no tint when all colours are in use");
 
     // The first space added makes Home real first, so open tabs stay in it.
     std::string home;

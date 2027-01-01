@@ -68,6 +68,16 @@ bool TabInSpace(const std::vector<SpaceEntry>&, const std::string& active, const
 // The space before or after one (direction -1 or 1), wrapping around.
 std::string NeighbourSpace(const std::vector<SpaceEntry>&, const std::string& from, int direction);
 
+// The window supplies eligible tabs in strip order. Selection order is
+// independent of background navigation, sound and memory-saver activity.
+struct SpaceCandidate {
+    int64_t id;
+    uint64_t selectionOrder;
+    bool shared;
+};
+int64_t PreferredSpaceTab(const std::vector<SpaceCandidate>&);
+std::string UnusedSpaceColor(const SpaceMap&);
+
 // Editing the profile's list. A profile without spaces gets its default
 // one as a real space first, so that the tabs already open stay together
 // in it: AddSpace returns the new space's id and, through home, that one's

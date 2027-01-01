@@ -109,6 +109,25 @@ std::string NeighbourSpace(const std::vector<SpaceEntry>& spaces, const std::str
     return spaces[(index + count + (direction < 0 ? count - 1 : 1)) % count].id;
 }
 
+int64_t PreferredSpaceTab(const std::vector<SpaceCandidate>& tabs)
+{
+    const SpaceCandidate* best = nullptr;
+    for (const auto& tab : tabs) {
+        if (!best || (best->shared && !tab.shared)
+            || (best->shared == tab.shared && tab.selectionOrder > best->selectionOrder))
+            best = &tab;
+    }
+    return best ? best->id : 0;
+}
+
+std::string UnusedSpaceColor(const SpaceMap& spaces)
+{
+    for (const char* name : {"blue", "green", "purple", "orange", "red", "cyan", "pink", "yellow", "grey"})
+        if (std::none_of(spaces.begin(), spaces.end(), [&](const auto& entry) { return entry.second.color == name; }))
+            return name;
+    return {};
+}
+
 std::string AddSpace(SpaceMap& spaces, const std::string& name, const std::string& color, const std::string& icon,
     std::string* home)
 {

@@ -88,8 +88,11 @@ final class BrowserProfile {
         let delay = core.nextSyncMilliseconds()
         if changed {
             browsers.first?.updateRules()
-            let ids = Set(core.pins.map { $0.page.pinID })
-            for browser in browsers { browser.reconcilePins(ids) }
+            let pins = Dictionary(uniqueKeysWithValues: core.pins.map { ($0.page.pinID, $0) })
+            for browser in browsers {
+                browser.resolveSpaces()
+                browser.reconcilePins(pins)
+            }
         }
         if changed || owner != nil || delay != 0 {
             for browser in browsers { browser.objectWillChange.send() }
@@ -320,7 +323,7 @@ final class Browser: NSObject, ObservableObject {
         })
     }
 
-    private func setHighlights(_ ids: Set<Int64>) {
+    func setHighlights(_ ids: Set<Int64>) {
         guard highlighted != ids else { return }
         let before = highlighted
         highlighted = ids
@@ -386,6 +389,8 @@ final class Browser: NSObject, ObservableObject {
         didSet { syncStrip() }
     }
     @Published var groupEditor: GroupEditor?
+    @Published var spaceEditor: SpaceDraft?
+    @Published var removingSpace: SummitSpace?
     @Published var bookmarkEditor: BookmarkDraft?
     @Published var deletingBookmark: SummitBookmark?
     func bookmarksChanged() {
@@ -496,9 +501,20 @@ final class Browser: NSObject, ObservableObject {
     var activeSpace: SummitSpace { core.spaces.first { $0.identifier == active.space } ?? core.spaces[0] }
     @Published var unloading: Tab?
 
-    fileprivate func reconcilePins(_ ids: Set<String>) {
+    fileprivate func reconcilePins(_ pins: [String: SummitPin]) {
         if let batch = recentClose, batch.pins != tabs.filter({ !$0.pinID.isEmpty }).numbers { recentClose = nil }
-        for item in tabs where !item.pinID.isEmpty && !ids.contains(item.pinID) { item.pinID = "" }
+        let before = active?.space
+        for item in tabs where !item.pinID.isEmpty {
+            guard let pin = pins[item.pinID] else { item.pinID = ""; continue }
+            // A pin (or its enclosing folder) can move in another window.
+            guard !pin.favorite, pin.page.space != item.space else { continue }
+            layout.untile(item.number, all: false)
+            layout.clearChanges()
+            item.space = pin.page.space
+        }
+        if let before, active?.space != before, let next = tabs.first(where: { !$0.hidden && $0.space == before }) {
+            select(next)
+        }
         syncStrip()
         applyOrder()
         objectWillChange.send()
@@ -510,8 +526,8 @@ final class Browser: NSObject, ObservableObject {
             notice = "Could not change the pinned tabs. Check the name, folder and container."
             return
         }
-        let ids = Set(core.pins.map { $0.page.pinID })
-        for window in profile.browsers { window.reconcilePins(ids) }
+        let pins = Dictionary(uniqueKeysWithValues: core.pins.map { ($0.page.pinID, $0) })
+        for window in profile.browsers { window.reconcilePins(pins) }
         save()
     }
 
@@ -538,6 +554,7 @@ final class Browser: NSObject, ObservableObject {
                 layout.clearChanges()
             }
             existing.space = page.space
+            syncSpaces()
             if reset { existing.open(page.address) }
             select(existing)
         } else {
@@ -549,41 +566,99 @@ final class Browser: NSObject, ObservableObject {
         }
     }
 
+    var showsSpaces: Bool { !privateWindow && !smallWindow }
+
     func showSpace(_ space: SummitSpace) {
-        if let tab = tabs.first(where: { $0.space == space.identifier }) { select(tab) }
-        else { newTab(in: space) }
+        guard showsSpaces, let current = core.spaces.first(where: { $0.identifier == space.identifier }) else { return }
+        panel = nil
+        if active.space == current.identifier { return }
+        let candidates = tabs.filter { !$0.hidden && $0.space == current.identifier }
+        let shared = Set(core.pins.filter(\.favorite).map { $0.page.pinID })
+        let favorites = candidates.filter { shared.contains($0.pinID) }
+        let number = layout.preferredTab(candidates.numbers, favorites: favorites.numbers)
+        if let tab = tabByID(number) { select(tab) }
+        else { newTab(in: current) }
     }
 
-    func addSpace(_ name: String, separate: Bool) {
+    func cycleSpace(previous: Bool) {
+        let id = core.neighborSpace(active.space, previous: previous)
+        if let target = core.spaces.first(where: { $0.identifier == id }) { showSpace(target) }
+    }
+
+    func canMoveToSpace(_ tab: Tab) -> Bool {
+        showsSpaces && !tab.hidden && tabs.contains(tab) && tab.browser === self
+    }
+
+    func move(_ tab: Tab, toSpace id: String) {
+        guard canMoveToSpace(tab), core.spaces.contains(where: { $0.identifier == id }) else { return }
+        if !tab.pinID.isEmpty {
+            guard let pin = core.pins.first(where: { $0.page.pinID == tab.pinID }),
+                  pin.favorite || pin.page.space != id else { return }
+            pinChanged(core.movePin(tab.pinID, space: id, favorite: false, parent: ""))
+            return
+        }
+        let source = tab.space
+        guard source != id else { return }
+        #if os(macOS)
+        setHighlights([])
+        #endif
+        // Move the live view. Its store, navigation list and group still
+        // belong to it. A split can't span two spaces.
+        layout.leaveSplitForSpace(tab.number)
+        tab.space = id
+        syncSpaces()
+        if tab === active, let next = tabs.first(where: { !$0.hidden && $0.space == source }) {
+            select(next)
+        } else {
+            activatePanes()
+            objectWillChange.send()
+            save()
+        }
+    }
+
+    func addSpace(_ name: String, separate: Bool, icon: String = "", moving tab: Tab? = nil) {
+        guard showsSpaces else { return }
+        if let tab, !canMoveToSpace(tab) { return }
         let used = Set(core.spaces.map(\.container) + profile.browsers.flatMap { $0.tabs.map(\.container) })
         var container: UInt32 = 0
         if separate {
             repeat { container = .random(in: 1...UInt32.max) } while used.contains(container)
         }
-        guard let id = core.addSpace(name, container: container),
+        guard let id = core.addSpace(name, container: container, icon: icon),
               let space = core.spaces.first(where: { $0.identifier == id }) else {
             panel = nil
-            notice = "Enter a space name. You can have up to 32 spaces."
+            notice = "Couldn’t create a space. Enter a name and check the limit of 32 spaces."
             return
         }
-        for window in profile.browsers {
-            for tab in window.tabs { tab.space = core.resolvedSpace(tab.space) }
-            window.objectWillChange.send()
+        spacesChanged()
+        if let tab { move(tab, toSpace: id) }
+        else { showSpace(space) }
+    }
+
+    fileprivate func resolveSpaces() {
+        let valid = Set(core.spaces.map(\.identifier))
+        for tab in tabs where !valid.contains(tab.space) {
+            tab.space = core.resolvedSpace(tab.space)
+            recentClose = nil
         }
-        showSpace(space)
+        syncSpaces()
+        objectWillChange.send()
+    }
+
+    func spacesChanged() {
+        for window in profile.browsers { window.resolveSpaces() }
+        save()
     }
 
     func deleteSpace(_ space: SummitSpace) {
-        guard core.removeSpace(space.identifier) else { return }
+        guard showsSpaces, core.removeSpace(space.identifier) else { return }
         // Deleting a space moves its tabs. Keep the original container
         // attached through navigation, reopening and session restore.
         for window in profile.browsers {
             window.recentClose = nil
-            for tab in window.tabs { tab.space = core.resolvedSpace(tab.space) }
-            window.objectWillChange.send()
+            window.layout.clearChanges()
         }
-        save()
-        objectWillChange.send()
+        spacesChanged()
     }
 
     private var closed: [SummitPage] = []
@@ -690,6 +765,7 @@ final class Browser: NSObject, ObservableObject {
             tabs = layout.order.compactMap { byID[$0.int64Value] }
         }
         syncStrip()
+        layout.selected(active.number)
         #if os(macOS)
         cards.selected(active)
         #endif
@@ -744,8 +820,8 @@ final class Browser: NSObject, ObservableObject {
             for pane in paneTabs { pane.use.lastUsed = now }
             tab.use.selected(now)
         }
-        #if os(macOS)
         layout.selected(tab.number)
+        #if os(macOS)
         if previous !== tab {
             lastBackgroundLink = nil
             clearBackgroundMessage()
@@ -905,7 +981,12 @@ final class Browser: NSObject, ObservableObject {
         return tab
     }
 
+    func syncSpaces() {
+        layout.tabSpaces = Dictionary(uniqueKeysWithValues: tabs.map { (NSNumber(value: $0.number), $0.space) })
+    }
+
     func syncStrip() {
+        syncSpaces()
         layout.sync(tabs.numbers, pins: tabs.filter { !$0.pinID.isEmpty }.numbers)
     }
 
@@ -1482,12 +1563,6 @@ extension Browser {
         guard tabs.count > 1, tabs.contains(page) else { return }
         panel = nil
         requestWindow?(WindowRequest(tab: page.dragID, hidden: page.hidden))
-    }
-
-    func cycleSpace(previous: Bool) {
-        let spaces = core.spaces
-        guard let index = spaces.firstIndex(where: { $0.identifier == active.space }) else { return }
-        showSpace(spaces[(index + (previous ? spaces.count - 1 : 1)) % spaces.count])
     }
 
     func mergeWindows() {

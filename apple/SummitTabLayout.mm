@@ -3,11 +3,18 @@
 #include "core/ChangeStack.h"
 #include "core/TabSelection.h"
 #include "core/TabHygiene.h"
+#include "core/Spaces.h"
+#include "core/SpaceSwipe.h"
 #include <chrono>
 
 using namespace summit;
 
 namespace {
+struct Arrangement {
+    WindowTabs tabs;
+    NSDictionary<NSNumber *, NSString *> *spaces;
+};
+
 std::vector<int64_t> Numbers(NSArray<NSNumber *> *values)
 {
     std::vector<int64_t> result;
@@ -25,6 +32,17 @@ NSArray<NSNumber *> *Array(const std::vector<int64_t>& ids)
 TileRect Area(CGSize size) { return { 0, 0, float(size.width) - 1, float(size.height) - 1 }; }
 CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height()); }
 }
+
+@implementation SummitSpaceSwipe {
+    SpaceSwipe _swipe;
+}
+- (NSInteger)moveX:(double)x y:(double)y precise:(BOOL)precise milliseconds:(int64_t)milliseconds
+{
+    return _swipe.Moved(x, y, precise, milliseconds);
+}
+- (BOOL)sideways { return _swipe.Sideways(); }
+- (void)end { _swipe.Ended(); }
+@end
 
 @implementation SummitTabRow
 @end
@@ -51,7 +69,9 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
 @implementation SummitTabLayout {
     WindowTabs _model;
     uint64_t _arrangementVersion;
-    ChangeStack<WindowTabs> _changes;
+    ChangeStack<Arrangement> _changes;
+    std::map<int64_t, uint64_t> _selected;
+    uint64_t _selectionOrder;
     RecentTabCycle<int64_t> _cycle;
     OpenerReturn _opener;
 }
@@ -99,13 +119,27 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
     for (auto& [id, unused] : old) {
         _model.Untile(id);
         _opener.Forget(id);
+        _selected.erase(id);
     }
     std::stable_partition(strip.tabs.begin(), strip.tabs.end(), [](const auto& item) { return item.pinned; });
     strip.Normalize();
 }
 
 - (void)opened:(int64_t)child from:(int64_t)opener { _opener.Opened(child, opener); }
-- (void)selected:(int64_t)tab { _opener.Selected(tab); }
+- (void)selected:(int64_t)tab
+{
+    _opener.Selected(tab);
+    _selected[tab] = ++_selectionOrder;
+}
+- (int64_t)preferredTab:(NSArray<NSNumber *> *)candidates favorites:(NSArray<NSNumber *> *)favorites
+{
+    std::vector<SpaceCandidate> choices;
+    for (NSNumber *number in candidates) {
+        auto it = _selected.find(number.longLongValue);
+        choices.push_back({number.longLongValue, it == _selected.end() ? 0 : it->second, bool([favorites containsObject:number])});
+    }
+    return PreferredSpaceTab(choices);
+}
 - (int64_t)openerAfterClosing:(int64_t)tab enabled:(BOOL)enabled { return _opener.AfterClose(tab, enabled); }
 
 - (NSString *)undoName { return @(_changes.UndoName().c_str()); }
@@ -114,15 +148,29 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
 {
     ++_arrangementVersion;
     using namespace std::chrono;
-    _changes.Changed(_model, name.UTF8String, duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+    _changes.Changed({_model, _tabSpaces}, name.UTF8String, duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
 }
-- (void)restoreChange:(BOOL)redo
+- (NSDictionary<NSNumber *, NSString *> *)restoreChange:(BOOL)redo
 {
-    auto target = redo ? _changes.Redo(_model) : _changes.Undo(_model);
-    if (target) {
-        ++_arrangementVersion;
-        _model.RestoreArrangement(std::move(*target));
+    auto target = redo ? _changes.Redo({_model, _tabSpaces}) : _changes.Undo({_model, _tabSpaces});
+    if (!target) return @{};
+    ++_arrangementVersion;
+    _model.RestoreArrangement(std::move(target->tabs));
+    // Do not resurrect closed tabs or roll profile-owned pins back to
+    // their former spaces. The window resolves deleted destinations.
+    auto moves = [NSMutableDictionary<NSNumber *, NSString *> dictionary];
+    for (NSNumber *number in target->spaces) {
+        auto* tab = _model.strip.Find(number.longLongValue);
+        NSString *space = target->spaces[number];
+        if (tab && !tab->pinned && _tabSpaces[number] && ![space isEqual:_tabSpaces[number]])
+            moves[number] = space;
     }
+    return moves;
+}
+- (void)leaveSplitForSpace:(int64_t)tab
+{
+    [self noteChange:@"Move Tab to Space"];
+    _model.Untile(tab);
 }
 - (void)clearChanges { ++_arrangementVersion; _changes.Clear(); }
 - (BOOL)transfer:(NSArray<NSNumber *> *)numbers to:(SummitTabLayout *)destination
@@ -131,7 +179,10 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
     if (!_model.TransferTo(destination->_model, Numbers(numbers), Numbers(unpin), keepGroups)) return NO;
     ++_arrangementVersion;
     ++destination->_arrangementVersion;
-    for (NSNumber *number in numbers) _opener.Forget(number.longLongValue);
+    for (NSNumber *number in numbers) {
+        _opener.Forget(number.longLongValue);
+        _selected.erase(number.longLongValue);
+    }
     _cycle.Cancel();
     destination->_cycle.Cancel();
     return YES;
@@ -227,8 +278,12 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
     auto result = [NSMutableArray<SummitTabRow *> array];
     for (auto& group : _model.strip.groups) {
         auto members = _model.strip.Members(group.id);
-        if (!members.empty() && std::all_of(members.begin(), members.end(), [&](auto id) { return kept.contains(id); }))
-            [result addObject:[self row:group.id header:YES]];
+        auto count = std::count_if(members.begin(), members.end(), [&](auto id) { return kept.contains(id); });
+        if (count) {
+            auto row = [self row:group.id header:YES];
+            row.count = count;
+            [result addObject:row];
+        }
     }
     return result;
 }

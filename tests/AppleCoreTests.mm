@@ -26,6 +26,37 @@ int main()
         }
 #endif
         @autoreleasepool {
+            auto swipe = [SummitSpaceSwipe new];
+            CHECK(![swipe moveX:25 y:0 precise:YES milliseconds:1000] && swipe.sideways);
+            CHECK([swipe moveX:20 y:1 precise:YES milliseconds:1020] == 1);
+            CHECK(![swipe moveX:60 y:0 precise:YES milliseconds:1050]);
+            [swipe end];
+            CHECK(![swipe moveX:2 y:25 precise:YES milliseconds:1090] && !swipe.sideways);
+            CHECK(![swipe moveX:80 y:2 precise:YES milliseconds:1100] && !swipe.sideways);
+            [swipe end];
+            CHECK([swipe moveX:-1 y:0 precise:NO milliseconds:1600] == -1);
+            auto layout = [SummitTabLayout new];
+            NSArray *ids = @[@7, @8, @9];
+            [layout sync:ids pins:@[@7]];
+            layout.tabSpaces = @{@7:@"home", @8:@"home", @9:@"home"};
+            [layout selected:9];
+            [layout selected:7];
+            CHECK([layout preferredTab:ids favorites:@[@7]] == 9);
+            CHECK([layout preferredTab:@[] favorites:@[]] == 0);
+            [layout groupTabs:@[@8, @9] into:0 title:@"Related" parent:0];
+            CHECK([layout groups:@[@9]].firstObject.count == 1);
+            CHECK(([layout tile:@[@8, @9] arrangement:@"side-by-side"]));
+            [layout clearChanges];
+            [layout leaveSplitForSpace:9];
+            layout.tabSpaces = @{@7:@"home", @8:@"home", @9:@"work"};
+            CHECK(![layout tiles:8].count && [layout.undoName isEqual:@"Move Tab to Space"]);
+            CHECK(([[layout restoreChange:NO] isEqual:@{@9:@"home"}] && [layout tiles:8].count == 2));
+            layout.tabSpaces = @{@7:@"home", @8:@"home", @9:@"home"};
+            CHECK(([[layout restoreChange:YES] isEqual:@{@9:@"work"}] && ![layout tiles:8].count));
+            [layout sync:@[@7, @8] pins:@[@7]];
+            CHECK(![layout restoreChange:NO].count && ![layout tiles:8].count);
+        }
+        @autoreleasepool {
             auto selection = [SummitTabLayout highlight:@[@2] active:2 target:1 selected:YES];
             CHECK([selection isEqualToArray:(@[@2, @1])]);
             selection = [SummitTabLayout highlight:selection active:2 target:2 selected:NO];
@@ -422,7 +453,27 @@ int main()
             CHECK([core adjustZoom:page.address current:1 direction:1 remember:YES] > 1);
             CHECK(core.spaces.count == 1);
             CHECK(![core addSpace:@"  " container:0]);
+            CHECK(![core editSpace:@"" name:@"  " icon:@"H"] && !core.spaces[0].identifier.length);
+            CHECK([core editSpace:@"" name:@"Home" icon:@"🏠"]);
+            CHECK([core.spaces[0].identifier isEqual:@"home"] && [core.spaces[0].mark isEqual:@"🏠"]);
+            CHECK([core changeSpaceColor:@"home" color:@"blue"] && ![core changeSpaceColor:@"home" color:@"unknown"]);
             second.space = [core addSpace:@"Work" container:123];
+            CHECK([core.spaces[1].color isEqual:@"green"] && [core.spaces[1].mark isEqual:@"W"]);
+            CHECK([core moveSpace:second.space earlier:YES] && [core.spaces[0].identifier isEqual:second.space]);
+            CHECK([[core neighborSpace:second.space previous:YES] isEqual:@"home"] && [[core resolvedSpace:@""] isEqual:@"home"]);
+            CHECK([core moveSpace:second.space earlier:NO]);
+            CHECK(![core editSpace:@"missing" name:@"Home" icon:@""] && [core.spaces[0].mark isEqual:@"🏠"]);
+            auto theme = [[SummitSpaceTheme alloc] initWithColors:@[@0, @0xffffff, @0x2474ba, @0xdeadbe]
+                angle:450 strength:150 grain:75];
+            CHECK(theme.angle == 90 && theme.colors.count == 3 && theme.strength == 100 && theme.grain == 75);
+            auto light = [theme paintDark:NO accent:0x357ace];
+            auto dark = [theme paintDark:YES accent:0x357ace];
+            CHECK(light.stops.count == 3 && dark.stops.count == 3 && ![light.stops isEqual:dark.stops]);
+            CHECK(light.grain > 0 && light.grain <= 0.09 && light.secondary >= 0.67 && dark.lowered);
+            CHECK(SummitSidebarPaint.grainTile.length == 2 * SummitSidebarPaint.grainSize * SummitSidebarPaint.grainSize);
+            auto line = [light lineInSize:CGSizeMake(200, 300)];
+            CHECK(line[0].integerValue == 0 && line[2].integerValue == 200);
+            CHECK([core changeSpaceTheme:second.space theme:theme] && ![core changeSpaceTheme:@"missing" theme:theme]);
             CHECK([[core ruleSite:@"https://www.example.com/news"] isEqual:@"example.com"]);
             CHECK(![core assignSite:@"file:///test" container:123]);
             CHECK(![core assignSite:second.address container:999]);
@@ -445,6 +496,8 @@ int main()
             SummitCore *core = [[SummitCore alloc] initWithFolder:folder];
             CHECK(!core.warning.length);
             NSString *origin = [SummitCore permissionOrigin:page.address];
+            CHECK(core.spaces[1].theme.colors.count == 3 && core.spaces[1].theme.angle == 90);
+            CHECK([core changeSpaceTheme:second.space theme:nil] && !core.spaces[1].theme);
             CHECK([[core answer:@"camera" origin:origin privateMode:NO] isEqual:@YES]);
             [core remember:@"camera" origin:origin answer:nil];
             CHECK(![core answer:@"camera" origin:origin privateMode:NO]);

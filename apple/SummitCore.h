@@ -97,9 +97,34 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 @property(nonatomic) BOOL preferred;
 @end
 
+@interface SummitSidebarPaint : NSObject
+@property(nonatomic, readonly) NSArray<NSNumber *> *stops;
+@property(nonatomic, readonly) double grain;
+@property(nonatomic, readonly) double secondary;
+@property(nonatomic, readonly) BOOL lowered;
+@property(class, nonatomic, readonly) NSData *grainTile;
+@property(class, nonatomic, readonly) NSInteger grainSize;
+- (NSArray<NSNumber *> *)lineInSize:(CGSize)size NS_SWIFT_NAME(line(in:));
+@end
+
+@interface SummitSpaceTheme : NSObject
+@property(nonatomic, readonly) NSArray<NSNumber *> *colors;
+@property(nonatomic, readonly) NSInteger angle;
+@property(nonatomic, readonly) NSInteger strength;
+@property(nonatomic, readonly) NSInteger grain;
+- (instancetype)initWithColors:(NSArray<NSNumber *> *)colors angle:(NSInteger)angle
+    strength:(NSInteger)strength grain:(NSInteger)grain;
+- (SummitSidebarPaint *)paintDark:(BOOL)dark accent:(uint32_t)accent NS_SWIFT_NAME(paint(dark:accent:));
+@end
+
 @interface SummitSpace : NSObject
 @property(nonatomic, readonly) NSString *identifier;
 @property(nonatomic, readonly) NSString *name;
+@property(nonatomic, readonly) NSString *icon;
+@property(nonatomic, readonly) NSString *mark;
+@property(nonatomic, readonly) NSString *color;
+@property(nonatomic, readonly) uint32_t rgb;
+@property(nonatomic, readonly, nullable) SummitSpaceTheme *theme;
 @property(nonatomic, readonly) uint32_t container;
 @end
 
@@ -266,8 +291,14 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 - (BOOL)movePin:(NSString *)identifier space:(NSString *)space favorite:(BOOL)favorite parent:(NSString *)parent;
 - (BOOL)unpin:(NSString *)identifier;
 - (nullable NSString *)addSpace:(NSString *)name container:(uint32_t)container;
+- (nullable NSString *)addSpace:(NSString *)name container:(uint32_t)container icon:(NSString *)icon;
 - (NSString *)resolvedSpace:(NSString *)identifier;
 - (BOOL)renameSpace:(NSString *)identifier name:(NSString *)name;
+- (BOOL)editSpace:(NSString *)identifier name:(NSString *)name icon:(NSString *)icon;
+- (BOOL)changeSpaceColor:(NSString *)identifier color:(NSString *)color;
+- (BOOL)changeSpaceTheme:(NSString *)identifier theme:(nullable SummitSpaceTheme *)theme;
+- (BOOL)moveSpace:(NSString *)identifier earlier:(BOOL)earlier;
+- (NSString *)neighborSpace:(NSString *)identifier previous:(BOOL)previous;
 - (BOOL)removeSpace:(NSString *)identifier;
 + (NSString *)permissionOrigin:(NSString *)address;
 // nil asks through WebKit. Private tabs only inherit saved refusals.

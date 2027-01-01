@@ -282,12 +282,84 @@ template<class Pages> NSArray<SummitPage *> *Rows(const Pages& pages)
 }
 @end
 
+@implementation SummitSidebarPaint {
+    int _angle;
+}
+- (instancetype)initWithTheme:(const SpaceTheme&)theme dark:(BOOL)dark accent:(uint32_t)accent
+{
+    if (!(self = [super init])) return nil;
+    _angle = theme.angle;
+    uint32_t ink = dark ? 0xffffff : 0;
+    ThemeSurface surface { dark ? 0x242426u : 0xf4f4f6u, {
+        { ink }, { ink, 1, accent, 0.20 }, { ink, 1, ink, 0.13 },
+        { ink, 0.67 }, { ink, 0.67, accent, 0.10 }, { ink, 0.67, ink, 0.05 }
+    } };
+    for (auto& text : surface.texts) text.alpha = ReadableFade(text, surface.background);
+    const auto paint = PaintTheme(theme, surface);
+    auto values = [NSMutableArray<NSNumber *> array];
+    for (auto color : paint.stops) [values addObject:@(color)];
+    _stops = values;
+    _secondary = *std::max_element(paint.alphas.begin() + 3, paint.alphas.end());
+    _grain = paint.grain;
+    _lowered = paint.lowered;
+    return self;
+}
++ (NSData *)grainTile
+{
+    const auto& tile = GrainTile();
+    return [NSData dataWithBytes:tile.data() length:tile.size()];
+}
++ (NSInteger)grainSize { return kGrainSize; }
+- (NSArray<NSNumber *> *)lineInSize:(CGSize)size
+{
+    auto line = ThemeLine(_angle, size.width, size.height);
+    return @[@(line[0]), @(line[1]), @(line[2]), @(line[3])];
+}
+@end
+
+@implementation SummitSpaceTheme {
+    SpaceTheme _value;
+}
+- (instancetype)initWithTheme:(const SpaceTheme&)theme
+{
+    if (!(self = [super init])) return nil;
+    _value = CleanTheme(theme);
+    _angle = _value.angle;
+    _strength = _value.strength;
+    _grain = _value.grain;
+    auto values = [NSMutableArray<NSNumber *> array];
+    for (auto color : _value.colors) [values addObject:@(color)];
+    _colors = values;
+    return self;
+}
+- (instancetype)initWithColors:(NSArray<NSNumber *> *)colors angle:(NSInteger)angle
+    strength:(NSInteger)strength grain:(NSInteger)grain
+{
+    SpaceTheme theme;
+    for (NSNumber *value in colors) theme.colors.push_back(value.unsignedIntValue);
+    theme.angle = int(angle);
+    theme.strength = int(strength);
+    theme.grain = int(grain);
+    return [self initWithTheme:theme];
+}
+- (const SpaceTheme&)value { return _value; }
+- (SummitSidebarPaint *)paintDark:(BOOL)dark accent:(uint32_t)accent
+{
+    return [[SummitSidebarPaint alloc] initWithTheme:_value dark:dark accent:accent];
+}
+@end
+
 @implementation SummitSpace
 - (instancetype)initWithEntry:(const SpaceEntry&)entry
 {
     if ((self = [super init])) {
         _identifier = String(entry.id);
         _name = String(entry.space.name);
+        _icon = String(entry.space.icon);
+        _mark = String(SpaceMark(entry.space));
+        _color = String(entry.space.color);
+        _rgb = FindGroupColor(entry.space.color).rgb;
+        if (entry.space.theme) _theme = [[SummitSpaceTheme alloc] initWithTheme:*entry.space.theme];
         _container = entry.container;
     }
     return self;
@@ -1380,7 +1452,13 @@ return true;
 
 - (NSString *)addSpace:(NSString *)name container:(uint32_t)container
 {
-    auto identifier = AddSpace(_profile.spaces, Native(name), "blue", "");
+    return [self addSpace:name container:container icon:@""];
+}
+
+- (NSString *)addSpace:(NSString *)name container:(uint32_t)container icon:(NSString *)icon
+{
+    if (!_writable) return nil;
+    auto identifier = AddSpace(_profile.spaces, Native(name), UnusedSpaceColor(_profile.spaces), Native(icon));
     if (identifier.empty()) return nil;
     if (container) _profile.spaceContainers[identifier] = container;
     [self save];
@@ -1389,10 +1467,32 @@ return true;
 
 - (BOOL)renameSpace:(NSString *)identifier name:(NSString *)name
 {
-    auto id = Native(identifier);
     auto spaces = OrderedSpaces(_profile.spaces, _profile.spaceContainers);
-    const auto& previous = ResolveSpace(spaces, id);
-    if (!RenameSpace(_profile.spaces, id, Native(name))) return NO;
+    return [self editSpace:identifier name:name icon:String(ResolveSpace(spaces, Native(identifier)).space.icon)];
+}
+
+// Home is implicit until the first edit or creation of a second space.
+static std::string SpaceToEdit(SpaceMap& spaces, NSString *identifier)
+{
+    auto id = Native(identifier);
+    if (spaces.empty() && id.empty()) {
+        id = kDefaultSpaceID;
+        spaces.emplace(id, Space { kDefaultSpaceName });
+    }
+    return id;
+}
+
+- (BOOL)editSpace:(NSString *)identifier name:(NSString *)name icon:(NSString *)icon
+{
+    if (!_writable || ![name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) return NO;
+    auto spaces = OrderedSpaces(_profile.spaces, _profile.spaceContainers);
+    const auto& previous = ResolveSpace(spaces, Native(identifier));
+    auto updated = _profile.spaces;
+    auto id = SpaceToEdit(updated, identifier);
+    bool changed = RenameSpace(updated, id, Native(name));
+    changed |= SetSpaceIcon(updated, id, Native(icon));
+    if (!changed) return NO;
+    _profile.spaces = std::move(updated);
     if (previous.container && std::count_if(spaces.begin(), spaces.end(), [&](const auto& space) {
         return space.container && space.space.name == previous.space.name;
     }) == 1) {
@@ -1404,9 +1504,43 @@ return true;
     return YES;
 }
 
+- (BOOL)changeSpaceColor:(NSString *)identifier color:(NSString *)color
+{
+    if (!_writable) return NO;
+    auto updated = _profile.spaces;
+    auto id = SpaceToEdit(updated, identifier);
+    if (!SetSpaceColor(updated, id, Native(color))) return NO;
+    _profile.spaces = std::move(updated);
+    [self save];
+    return YES;
+}
+
+- (BOOL)changeSpaceTheme:(NSString *)identifier theme:(SummitSpaceTheme *)theme
+{
+    if (!_writable) return NO;
+    auto updated = _profile.spaces;
+    auto id = SpaceToEdit(updated, identifier);
+    if (!SetSpaceTheme(updated, id, theme ? [theme value] : SpaceTheme { })) return NO;
+    _profile.spaces = std::move(updated);
+    [self save];
+    return YES;
+}
+
+- (BOOL)moveSpace:(NSString *)identifier earlier:(BOOL)earlier
+{
+    if (!_writable || !MoveSpace(_profile.spaces, Native(identifier), earlier ? -1 : 1)) return NO;
+    [self save];
+    return YES;
+}
+
+- (NSString *)neighborSpace:(NSString *)identifier previous:(BOOL)previous
+{
+    return String(NeighbourSpace(OrderedSpaces(_profile.spaces, _profile.spaceContainers), Native(identifier), previous ? -1 : 1));
+}
+
 - (BOOL)removeSpace:(NSString *)identifier
 {
-    if (!RemoveSpace(_profile.spaces, _profile.spaceContainers, Native(identifier))) return NO;
+    if (!_writable || !RemoveSpace(_profile.spaces, _profile.spaceContainers, Native(identifier))) return NO;
     std::set<uint32_t> remaining;
     for (SummitSpace *space in self.spaces) remaining.insert(space.container);
     PruneContainerRules(_profile.containerRules, remaining);
