@@ -879,7 +879,7 @@ void BrowserWindow::ShareTabs(SharedTabs& strip, const std::vector<BrowserWindow
     }
 }
 
-void BrowserWindow::DetachTab(int64 id, const BMessenger& target, int32 index, uint64 command)
+void BrowserWindow::DetachTab(int64 id, const BMessenger& target, int32 index, uint64 command, const std::string& space)
 {
     if (id == fPreview.source) FinishLinkPreview(fPreview.page, false);
     auto found = std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.id == id; });
@@ -928,6 +928,7 @@ void BrowserWindow::DetachTab(int64 id, const BMessenger& target, int32 index, u
     moved->messenger = BMessenger();
     adopt.AddPointer("tab", moved);
     adopt.AddInt32("index", index);
+    if (!space.empty()) adopt.AddString("space", space.c_str());
     if (fMovingTabGroup && fMovingTabGroup->tabs.contains(id)) AddGroupsTo(adopt, fMovingTabGroup->groups, fMovingTabGroup->tabs[id]);
     else if (fMergingAway && moved->group) AddGroupsTo(adopt, fTabGroups, moved->group);
     if (const auto* folder = fMergingAway && moved->pinned ? FindPinFolder(moved->pinFolder) : nullptr) {
@@ -1018,6 +1019,8 @@ void BrowserWindow::AdoptTab(BMessage& message)
     tab->devTools = BMessenger();
     // From another window: into this one's space (#629).
     tab->space = ActiveSpace().id;
+    // Or the one chosen for it (#1371).
+    if (const std::string space = message.GetString("space", ""); !space.empty() && SpacesOn()) tab->space = ResolveSpace(fSpaceList, space).id;
     if (tab->pinned && !tab->offTheRecord && PinsOn()) {
         // The same pin's tab here (#1030), if it has none.
         const bool taken = std::any_of(fTabs.begin(), fTabs.end(), [&](const Tab& other) { return other.pinID == tab->pinID; });

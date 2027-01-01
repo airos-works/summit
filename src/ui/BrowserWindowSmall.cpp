@@ -5,6 +5,9 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "FeatureMessages.h"
 #include "Messages.h"
+#include "SharedProfile.h"
+#include "core/Spaces.h"
+#include "core/TabHygiene.h"
 #include <Application.h>
 #include <Button.h>
 #include <Menu.h>
@@ -38,7 +41,7 @@ void BrowserWindow::OpenSmallWindow(const std::string& url)
     be_app->PostMessage(&request);
 }
 
-void BrowserWindow::SmallWindowCommand()
+void BrowserWindow::SmallWindowCommand(const std::string& space)
 {
     auto* tab = ActiveTab();
     if (!fSmall) {
@@ -54,7 +57,68 @@ void BrowserWindow::SmallWindowCommand()
     transfer.AddBool("private", fPrivate);
     transfer.AddBool("tor", fTor);
     transfer.AddBool("main", true);
+    if (!space.empty()) transfer.AddString("space", space.c_str());
     be_app->PostMessage(&transfer);
+}
+
+// Open in Main Window, in one of the spaces.
+void BrowserWindow::FillSmallWindowSpaces(BMenu* menu)
+{
+    menu->RemoveItems(0, menu->CountItems(), true);
+    for (const auto& entry : fShared->Read([](const Profile& profile) { return OrderedSpaces(profile.spaces, profile.spaceContainers); })) {
+        auto* message = new BMessage(kSmallWindow);
+        message->AddString("space", entry.id.empty() ? kDefaultSpaceID : entry.id.c_str());
+        menu->AddItem(new BMenuItem((SpaceMark(entry.space) + "  " + entry.space.name).c_str(), message));
+    }
+    menu->SetTargetForItems(this);
+}
+
+// An ordinary small window offers them, in its menu and beside its button.
+void BrowserWindow::RefreshSmallWindowSpaces()
+{
+    if (!fOpenInSpaceMenu) return;
+    FillSmallWindowSpaces(fOpenInSpaceMenu);
+    const bool several = fOpenInSpaceMenu->CountItems() > 1;
+    fOpenInSpaceMenu->SetEnabled(several);
+    fOpenInMainButton->SetBehavior(several ? BButton::B_POP_UP_BEHAVIOR : BButton::B_BUTTON_BEHAVIOR);
+    fOpenInMainButton->SetPopUpMessage(several ? new BMessage(kSmallWindowSpaces) : nullptr);
+    fOpenInMainButton->InvalidateLayout();
+    fOpenInMainButton->Invalidate();
+}
+
+void BrowserWindow::LookAtSmallWindow()
+{
+    fSmallRunner.reset();
+    const int64 now = TabUseNow();
+    const int hours = SmallWindowHours(fShared->Read([](const Profile& profile) { return profile.smallWindowHours; }));
+    // The time it last had the focus; the one in front is in use.
+    if (IsActive() || !fSmallUsed) fSmallUsed = now;
+    const auto* tab = ActiveTab();
+    if (!hours || IsActive() || !tab || fClosingWindow) return;
+    HygieneTab window;
+    window.record = MayRecord(*tab);
+    window.id = 1;
+    window.lastUsed = fSmallUsed;
+    window.audible = tab->playingAudio;
+    window.capturing = tab->capturingCamera || tab->capturingMicrophone || tab->capturingScreen;
+    window.shown = tab->closeQueued || tab->closeRequested || tab->closeApproved;
+    if (!SmallWindowsToClose({ window }, now, hours).empty()) {
+        // Recently Cleaned takes no private page.
+        if (const auto page = ListedPage(*tab); page && !page->url.starts_with("summit:"))
+            fShared->Change([&](Profile& profile) {
+                std::vector<CleanedTab> pages;
+                pages.emplace_back(page->url, page->title, tab->space, window.record);
+                profile.RecordCleanedTabs(std::move(pages), now);
+                return SharedProfile::kClosedSessionsChanged;
+            });
+        BeginWindowClose();
+        return;
+    }
+    // One that plays is looked at again in an hour.
+    const auto due = NextSmallWindowClose({ window }, hours);
+    BMessage look(kSmallWindowIdle);
+    fSmallRunner = std::make_unique<BMessageRunner>(BMessenger(this), &look,
+        bigtime_t(due > now ? CleanUpDelay(due, now) : 3600) * 1000000, 1);
 }
 
 bool BrowserWindow::OpenInMainWindow(const std::string& url, bool background, uint32 container)

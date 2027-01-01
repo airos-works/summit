@@ -352,6 +352,11 @@ below (#1358). The rules are shared in `src/core/TabHygiene.*` and `src/core/Lin
 - The pin's name and page and the tabs' last use survive restarts
   (`WindowSession::pinTitles`, `lastUsed` in the profile).
 
+**New tabs (#1372, air/OS).** Preferences › General › Tabs has where they open:
+at the end, next to the current tab, or at the top, below the pins. They can
+open in the group of the current tab too. A tab that a page opens stays beside
+that page (`BrowserWindow::NewTabIndex`, `JoinGroup`).
+
 **Tab clean-up (#633).**
 
 - Preferences › Tabs › **Close tabs not used for**: Never (the default),

@@ -1707,8 +1707,10 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     if (fWebApp.empty() && !fTor) AddItem(file, "Install as app…", kInstallWebApp);
     else AddItem(file, "Open in Summit", kOpenInBrowser);
     if (fWebApp.empty()) {
-        if (fSmall) AddItem(file, "Open in main window", kSmallWindow, 'N', B_OPTION_KEY);
-        else {
+        if (fSmall) {
+            AddItem(file, "Open in main window", kSmallWindow, 'N', B_OPTION_KEY);
+            if (!fPrivate && !fTor) file->AddItem(fOpenInSpaceMenu = new BMenu("Open in space"));
+        } else {
             AddItem(file, "New small window", kNewSmallWindow, 'N', B_OPTION_KEY);
             AddItem(file, "Open in small window", kSmallWindow);
         }
@@ -2263,7 +2265,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
 #if SUMMIT_MODERN_WEBKIT
     if (fSmall) {
         homeButton->Hide();
-        fToolbar->GroupLayout()->AddView(new BButton("open-in-main-window", "Open in main window", new BMessage(kSmallWindow)));
+        fOpenInMainButton = new BButton("open-in-main-window", "Open in main window", new BMessage(kSmallWindow));
+        fToolbar->GroupLayout()->AddView(fOpenInMainButton);
+        RefreshSmallWindowSpaces();
         fKeepAboveButton = new ToolButton("keep-above", "Keep above other windows", Icon::Pin, kKeepAbove);
         fToolbar->GroupLayout()->AddView(fKeepAboveButton);
         if (fShared->Read([](const Profile& profile) { return profile.smallWindowsAbove; })) SetKeptAbove(true);
@@ -6354,6 +6358,7 @@ void BrowserWindow::WindowActivated(bool active)
     BrowserWindowBase::WindowActivated(active);
     UpdatePulse();
 #if SUMMIT_MODERN_WEBKIT
+    if (fSmall) LookAtSmallWindow();
     if (fShareJoined) {
         if (auto* tab = FindTabByID(fSelected)) {
             if (active && tab->mirror) fTakeShared = tab->sharedID;
@@ -6735,6 +6740,10 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
 #if SUMMIT_MODERN_WEBKIT
         // Tab preferences (#632, #633, #645): badges, the clean-up timer, link clicks.
         if (const auto before = fTabPrefs; (ReadTabPreferences(), fTabPrefs != before)) RefreshChrome();
+        if (fSmall) {
+            RefreshSmallWindowSpaces();
+            LookAtSmallWindow();
+        }
         // Website colours (#643) and Page Tweaks (#637).
         ReadLookPreferences();
         ApplyPageTweaks(nullptr);
@@ -9243,8 +9252,14 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 break;
             }
 #endif
+#if SUMMIT_MODERN_WEBKIT
+            const int64 group = NewTabGroup();
+#endif
             CreateTab(message->FindString("url", &url) == B_OK ? url : NewTabAddress(), true, nullptr, NewTabIndex(), 0, 0, 0,
                 message->GetUInt32("container", 0));
+#if SUMMIT_MODERN_WEBKIT
+            if (fNextID > before) JoinGroup(before, group);
+#endif
             NoteOpener(before, opener);
             // Bring the provider page in front of Preferences and let its
             // redirects update the address without selecting the callback URL.
@@ -9830,7 +9845,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         }
         case kDetachTab: {
             BMessenger target;
-            if (message->FindMessenger("target", &target) == B_OK) DetachTab(message->GetInt64("id", 0), target);
+            if (message->FindMessenger("target", &target) == B_OK) DetachTab(message->GetInt64("id", 0), target, -1, 0, message->GetString("space", ""));
             break;
         }
         case kAdoptTab: AdoptTab(*message); break;
@@ -10136,8 +10151,16 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kSearchSuggestionsAnswer: SearchSuggestionsCame(*message); break;
         case kSmallWindow:
             if (const char* link = message->GetString("url", nullptr); link && *link) OpenSmallWindow(link);
-            else SmallWindowCommand();
+            else SmallWindowCommand(message->GetString("space", ""));
             break;
+        case kSmallWindowSpaces: {
+            auto* spaces = new BPopUpMenu("spaces", false, false);
+            FillSmallWindowSpaces(spaces);
+            spaces->SetAsyncAutoDestruct(true);
+            spaces->Go(fOpenInMainButton->ConvertToScreen(fOpenInMainButton->Bounds().LeftBottom()), true, true, true);
+            break;
+        }
+        case kSmallWindowIdle: LookAtSmallWindow(); break;
         case kOpenInBrowser:
             if (tab) {
                 RequestNewWindow({ tab->url }, fPrivate, fTor);

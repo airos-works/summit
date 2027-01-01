@@ -58,6 +58,10 @@ constexpr uint32 kCollapseVerticalTabs = 'tcvt';
 constexpr uint32 kVerticalTabsWidth = 'tvtw';
 // The sidebar to the "side" ("left" or "right"), or to the other one.
 constexpr uint32 kSidebarSide = 'tsbs';
+// A small window (#1371): the menu of the spaces for Open in Main Window, and
+// the time to look whether it was left alone long enough to close.
+constexpr uint32 kSmallWindowSpaces = 'tsws';
+constexpr uint32 kSmallWindowIdle = 'tswi';
 // View › Compact Mode and Focus Mode (#630); the timer of their edge
 // rests and of their checks while the chrome is revealed.
 constexpr uint32 kToggleCompactMode = 'cmpm';

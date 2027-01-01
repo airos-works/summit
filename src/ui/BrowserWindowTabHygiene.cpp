@@ -508,9 +508,36 @@ void BrowserWindow::NoteOpener(int64 nextIDBefore, int64 opener)
     if (opener && fNextID > nextIDBefore && FindTabByID(fNextID - 1)) fOpenerReturn.Opened(fNextID - 1, opener);
 }
 
+int64 BrowserWindow::NewTabGroup() const
+{
+    if (!fTabPrefs.newTabsInGroup) return 0;
+    for (const auto& tab : fTabs) if (tab.id == fSelected) return tab.group;
+    return 0;
+}
+
+void BrowserWindow::JoinGroup(int64 id, int64 group)
+{
+    auto* tab = group && FindTabGroup(group) ? FindTabByID(id) : nullptr;
+    if (!tab || tab->pinned) return;
+    tab->group = group;
+    ExpandGroupsOf(*tab);
+    TabGroupsChanged();
+}
+
 int32 BrowserWindow::NewTabIndex() const
 {
-    if (!fTabPrefs.newTabsNextToCurrent) return -1;
+    using Place = Profile::TabPreferences::Place;
+    const auto place = fTabPrefs.NewTabPlace();
+    if (place != Place::Next) {
+        // With its group, at the group's end or start.
+        const int64 group = NewTabGroup();
+        if (!group && place == Place::End) return -1;
+        size_t first = 0;
+        while (first < fTabs.size() && (fTabs[first].pinned || (group && !InGroup(fTabs[first], group)))) ++first;
+        size_t end = first;
+        while (place == Place::End && end < fTabs.size() && InGroup(fTabs[end], group)) ++end;
+        return int32(end);
+    }
     const int64 current = SelectedTabID();
     size_t index = 0;
     while (index < fTabs.size() && fTabs[index].id != current) ++index;

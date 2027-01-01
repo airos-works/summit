@@ -1244,11 +1244,19 @@ private:
     void UnloadTabGroup(int64 group);
     // The small window (#716). OpenInMainWindow: false when this is no small
     // window and the page may open here.
-    void SmallWindowCommand();
     void SetKeptAbove(bool above);
     void LookAbove();
     void OpenSmallWindow(const std::string& url);
     bool OpenInMainWindow(const std::string& url, bool background, uint32 container);
+    void SmallWindowCommand(const std::string& space);
+    void FillSmallWindowSpaces(BMenu*);
+    void RefreshSmallWindowSpaces();
+    // Closes a small window that nobody used for the hours of the setting.
+    void LookAtSmallWindow();
+    BButton* fOpenInMainButton = nullptr;
+    BMenu* fOpenInSpaceMenu = nullptr;
+    int64 fSmallUsed = 0;
+    std::unique_ptr<BMessageRunner> fSmallRunner;
     // Dark Pages (#739) and automatic Picture in Picture (#719).
     darkpages::Verdicts DarkVerdicts() const;
     void CountPrivateWindow(bool opened);
@@ -1699,6 +1707,9 @@ private:
     void RefreshRecentlyCleanedMenu();
     void NoteOpener(int64 nextIDBefore, int64 opener);
     int32 NewTabIndex() const;
+    // The group a new tab joins: the current tab's, 0 for none (#1372).
+    int64 NewTabGroup() const;
+    void JoinGroup(int64 tab, int64 group);
     summit::Profile::TabPreferences fTabPrefs;
     summit::OpenerReturn fOpenerReturn;
     struct ClosedForUndo {
@@ -2176,7 +2187,7 @@ private:
     // Hands tab id to target (another window), which adopts its live view.
     // command: an extension's tabs.move, answered by the window that takes
     // the tab once it is there (at index; -1 after the last).
-    void DetachTab(int64 id, const BMessenger& target, int32 index = -1, uint64 command = 0);
+    void DetachTab(int64 id, const BMessenger& target, int32 index = -1, uint64 command = 0, const std::string& space = {});
     void AdoptTab(BMessage& message);
     void TabTaken(bool late);
     void TabDraggedOut(int64 id, BPoint where);

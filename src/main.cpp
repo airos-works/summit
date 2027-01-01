@@ -1784,11 +1784,10 @@ public:
                     changed = true;
                 }
                 // Tabs (#632, #633, #645).
-                if (message->HasBool("tabs_next_to_current")) {
+                if (message->HasBool("tabs_return_to_opener")) {
                     auto& tabs = profile.tabPreferences;
                     const auto before = tabs;
                     tabs.shareAcrossWindows = message->GetBool("share_tabs", tabs.shareAcrossWindows);
-                    tabs.newTabsNextToCurrent = message->GetBool("tabs_next_to_current", false);
                     tabs.returnToOpener = message->GetBool("tabs_return_to_opener", false);
                     tabs.hoverCards = message->GetBool("tabs_hover_cards", tabs.hoverCards);
                     tabs.switcherCards = message->GetBool("tabs_switcher_cards", tabs.switcherCards);
@@ -6090,6 +6089,7 @@ private:
         BMessage detach(summit::kDetachTab);
         detach.AddInt64("id", id);
         detach.AddMessenger("target", target);
+        if (const std::string space = message.GetString("space", ""); !space.empty()) detach.AddString("space", space.c_str());
         source.SendMessage(&detach);
     }
 #endif
@@ -6230,7 +6230,6 @@ private:
         {
             const auto tabs = fShared->Read([](const summit::Profile& profile) { return profile.tabPreferences; });
             state.shareAcrossWindows = tabs.shareAcrossWindows;
-            state.newTabsNextToCurrent = tabs.newTabsNextToCurrent;
             state.returnToOpener = tabs.returnToOpener;
             state.unreadBadges = tabs.unreadBadges;
             state.closeUnusedHours = tabs.closeUnusedHours;
@@ -6346,7 +6345,6 @@ private:
             state.AddBool("restore_session", profile.restoreSession);
             state.AddBool("recent_tab_order", profile.recentTabOrder);
             state.AddBool("share_tabs", profile.tabPreferences.shareAcrossWindows);
-            state.AddBool("tabs_next_to_current", profile.tabPreferences.newTabsNextToCurrent);
             state.AddBool("tabs_return_to_opener", profile.tabPreferences.returnToOpener);
             state.AddBool("tabs_unread_badges", profile.tabPreferences.unreadBadges);
             state.AddInt32("tabs_close_unused_hours", profile.tabPreferences.closeUnusedHours);

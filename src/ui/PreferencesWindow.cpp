@@ -43,6 +43,7 @@
 #include "core/Address.h"
 #include "core/OwnConnections.h"
 #include "core/Profile.h"
+#include "core/TabHygiene.h"
 #include "core/UserAgent.h"
 #if SUMMIT_MODERN_WEBKIT
 #include <WebKit/WebKitEmbedding.h>
@@ -169,8 +170,6 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     // Tabs (#632, #633, #645).
     fShareTabs = new BCheckBox("tabs-shared", "Show the same tabs in every window", new BMessage(tabPreferenceChanged));
     fShareTabs->SetValue(state.shareAcrossWindows ? B_CONTROL_ON : B_CONTROL_OFF);
-    fTabsNextToCurrent = new BCheckBox("tabs-next", "Open new tabs next to the current tab", new BMessage(tabPreferenceChanged));
-    fTabsNextToCurrent->SetValue(state.newTabsNextToCurrent ? B_CONTROL_ON : B_CONTROL_OFF);
     fReturnToOpener = new BCheckBox("tabs-opener", "Closing a tab goes back to the tab that opened it",
         new BMessage(tabPreferenceChanged));
     fReturnToOpener->SetValue(state.returnToOpener ? B_CONTROL_ON : B_CONTROL_OFF);
@@ -382,7 +381,6 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fHoverCards)
             .Add(fSwitcherCards)
             .Add(fShareTabs)
-            .Add(fTabsNextToCurrent)
             .Add(fReturnToOpener)
 #if SUMMIT_MODERN_WEBKIT
             .Add(new ProfileCheckBox("auto-picture", "Move playing videos to picture in picture when leaving their tab", state.profile,
@@ -395,6 +393,23 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
                 [](const Profile& profile) { return profile.smallWindowsAbove; },
                 [](Profile& profile, bool on) { profile.smallWindowsAbove = on; }))
 #endif
+            .Add(new ProfileCheckBox("new-tabs-in-group", "Open new tabs in the group of the current tab", state.profile,
+                [](const Profile& profile) { return profile.tabPreferences.newTabsInGroup; },
+                [](Profile& profile, bool on) { profile.tabPreferences.newTabsInGroup = on; }))
+            .AddGroup(B_HORIZONTAL, 0)
+                .Add(new ProfileMenuField("new-tab-place", "Where new tabs open:", {{"At the end", "end"}, {"Next to the current tab", "next"}, {"At the top, below the pins", "top"}},
+                    state.profile,
+                    [](const Profile& profile) -> std::string {
+                        using Place = Profile::TabPreferences::Place;
+                        const auto place = profile.tabPreferences.NewTabPlace();
+                        return place == Place::Next ? "next" : place == Place::Top ? "top" : "end";
+                    },
+                    [](Profile& profile, const std::string& place) {
+                        using Place = Profile::TabPreferences::Place;
+                        profile.tabPreferences.SetNewTabPlace(place == "next" ? Place::Next : place == "top" ? Place::Top : Place::End);
+                    }))
+                .AddGlue()
+            .End()
             .AddGroup(B_HORIZONTAL, 0)
                 .Add(switchToOpenField)
                 .AddGlue()
@@ -404,6 +419,13 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
                 .AddGlue()
             .End()
             .Add(tabsHint)
+            .AddGroup(B_HORIZONTAL, 0)
+                .Add(new ProfileMenuField("small-window-hours", "Close small windows not used for:", {{"Never", "0"}, {"6 hours", "6"}, {"12 hours", "12"}, {"1 day", "24"}},
+                    state.profile,
+                    [](const Profile& profile) { return std::to_string(SmallWindowHours(profile.smallWindowHours)); },
+                    [](Profile& profile, const std::string& hours) { profile.smallWindowHours = atoi(hours.c_str()); }))
+                .AddGlue()
+            .End()
             .AddGroup(B_HORIZONTAL, 0)
                 .Add(pinnedCloseField)
                 .AddGlue()
@@ -2021,7 +2043,6 @@ void PreferencesWindow::SendTabPreferences()
     };
     BMessage changed(kPreferencesChanged);
     changed.AddBool("share_tabs", fShareTabs->Value() == B_CONTROL_ON);
-    changed.AddBool("tabs_next_to_current", fTabsNextToCurrent->Value() == B_CONTROL_ON);
     changed.AddBool("tabs_return_to_opener", fReturnToOpener->Value() == B_CONTROL_ON);
     changed.AddBool("tabs_unread_badges", fUnreadBadges->Value() == B_CONTROL_ON);
     changed.AddInt32("tabs_close_unused_hours", atoi(marked(fCloseUnused)));
@@ -2041,7 +2062,6 @@ void PreferencesWindow::ShowTabPreferences(const BMessage& message)
     };
     bool flag = false;
     if (message.FindBool("share_tabs", &flag) == B_OK) fShareTabs->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
-    if (message.FindBool("tabs_next_to_current", &flag) == B_OK) fTabsNextToCurrent->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
     if (message.FindBool("tabs_return_to_opener", &flag) == B_OK) fReturnToOpener->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
     if (message.FindBool("tabs_unread_badges", &flag) == B_OK) fUnreadBadges->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
     if (message.FindBool("tabs_hover_cards", &flag) == B_OK) fHoverCards->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
