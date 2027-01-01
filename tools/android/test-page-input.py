@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Check pull to reload and video calls in an installed Summit on a disposable emulator."""
+"""Check pull to reload, viewport restoration and video calls in an installed Summit on a disposable emulator."""
 import argparse
 import http.server
+import json
 import os
 import queue
 import re
@@ -48,16 +49,46 @@ requestAnimationFrame(() => report('load'));
 </script>"""
 
 
+FORM = b"""<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>form[method=POST] {margin:1500px 0}</style>
+<form method="%s" action="http://localhost:%d/result">
+<button style="width:95vw;height:80vh">Submit</button></form>
+<script>
+if (document.forms[0].method === "post") document.forms[0].scrollIntoView();
+addEventListener('pageshow', event => requestAnimationFrame(() => {
+    const state = {cached:event.persisted, width:innerWidth, scale:visualViewport.scale, scrollY};
+    fetch('/report', {method:'POST', body:JSON.stringify(state)});
+}));
+</script>"""
+RESULT = b"""<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+<p>Submitted</p>
+<script>onpageshow = () => fetch('/report', {method:'POST', body:'submitted'});</script>"""
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path in ("/GET", "/POST"):
+            self.send_page(FORM % (self.path[1:].encode(), self.server.server_port))
+            return
+        if self.path.split("?")[0] == "/result":
+            self.send_page(RESULT)
+            return
         page = (FIXTURES / "android-video-call.html").read_bytes() if self.path == "/call?report" else PAGE
+        self.send_page(page, cache=False)
+
+    def send_page(self, page, cache=True):
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(page)))
+        if not cache:
+            self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(page)
 
     def do_POST(self):
+        if self.path == "/result":
+            self.send_page(RESULT)
+            return
         self.server.events.put(self.rfile.read(int(self.headers["Content-Length"])).decode())
         self.send_response(204)
         self.end_headers()
@@ -75,8 +106,30 @@ def check(server, package, test):
         url = f"http://127.0.0.1:{server.server_port}/{path}"
         adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, package)
 
-    if test in ("pull", "all"):
+    if test in ("back", "pull", "all"):
         width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
+
+    if test in ("back", "all"):
+        # Tap a real submit button across sites (127.0.0.1 to localhost).
+        # A scripted submit or a plain link misses the regression (#1379).
+        for method in ("GET", "POST"):
+            visit(method)
+            before = json.loads(server.events.get(timeout=35))
+            if before.pop("cached") or (method == "POST" and not before["scrollY"]):
+                raise RuntimeError(f"Unexpected initial {method} viewport: {before}")
+            time.sleep(1)
+            adb("shell", "input", "tap", str(width // 2), str(height // 2))
+            if server.events.get(timeout=35) != "submitted":
+                raise RuntimeError(f"{method} did not submit")
+            time.sleep(1)
+            adb("shell", "input", "keyevent", "BACK")
+            after = json.loads(server.events.get(timeout=35))
+            cached = after.pop("cached")
+            print(method, "before", before, "after", after, "cached", cached, flush=True)
+            if not cached or after != before:
+                raise RuntimeError(f"{method} did not restore the cached viewport")
+
+    if test in ("pull", "all"):
         for mode in ("short", "map", "draw", "custom", "touch", "prevent", "contain", "scrolled", "inner-scrolled",
                      "inner-none", "inner", "ordinary"):
             visit(mode)
@@ -135,7 +188,7 @@ def check(server, package, test):
 if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--package", default="works.airos.summit")
-    args.add_argument("--test", default="all", choices=("call", "pull", "all"))
+    args.add_argument("--test", default="all", choices=("back", "call", "pull", "all"))
     options = args.parse_args()
     if not re.fullmatch(r"emulator-\d+", os.environ.get("ANDROID_SERIAL", "")):
         args.error("Set ANDROID_SERIAL to the disposable emulator")

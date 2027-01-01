@@ -160,11 +160,14 @@ this patch has; when a later patch becomes necessary, change it in both.
 
 Run `ANDROID_SERIAL=emulator-5554 tools/android/test-page-input.py` on a
 disposable emulator with Summit installed, the screen unlocked and pull to
-reload enabled. It uses adb reverse and opens local pages. Use `--test pull`
-for the thirteen gesture and form cases or `--test call` for the loopback calls. The
-latter sends a canvas, checks the negotiated codec and frame counts with
-`getStats()`, and samples the decoded colour at six sizes per call (#811,
-#1028). No camera permission or signalling service is needed.
+reload enabled. It uses adb reverse and opens local pages. Use `--test back`
+to submit GET and POST forms across sites and press Back. The cached page
+must return at its original width, scale and scroll position (#1379).
+Use `--test pull` for the thirteen gesture and form cases or `--test call`
+for the loopback calls. The call test sends a canvas, checks the negotiated
+codec and frame counts with `getStats()`, and samples the decoded colour
+at six sizes per call (#811, #1028). No camera permission or signalling
+service is needed.
 
 For manual camera checks, serve `tests/fixtures/android-file-input.html`.
 Check direct photo and video capture, mixed media choices, a PDF field,

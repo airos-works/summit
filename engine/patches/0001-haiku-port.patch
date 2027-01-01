@@ -59762,10 +59762,23 @@ index abd05ea6e2f1bc9274edd8028491f023aaf5e293..2fc8729be04a5b6a2d63f704ccc46beb
      virtual void updateOpener(std::optional<FrameIdentifier>) = 0;
      virtual void setPrinting(bool printing, FloatSize pageSize, FloatSize originalPageSize, float maximumShrinkRatio, AdjustViewSize) = 0;
 diff --git a/Source/WebCore/loader/HistoryController.cpp b/Source/WebCore/loader/HistoryController.cpp
-index 8b6dc646d6c105dce41dd8da8b7474854f783201..3b3fd476f6261e4d5d685288f46cf3f65c2a54c6 100644
+index 8b6dc646d6c105dce41dd8da8b7474854f783201..d65d5fd6269beb2d87c28b98dabfe4ebe51ef81b 100644
 --- a/Source/WebCore/loader/HistoryController.cpp
 +++ b/Source/WebCore/loader/HistoryController.cpp
-@@ -1004,8 +1004,20 @@ void HistoryController::recursiveSetProvisionalItem(HistoryItem& item, HistoryIt
+@@ -114,6 +114,12 @@ void HistoryController::saveScrollPositionAndViewStateToItem(HistoryItem* item)
+     RefPtr frameView = frame->view();
+     if (!item || !frameView)
+         return;
++#if USE(SUMMIT)
++    // A process swap can give this frame the previous page's history item
++    // before its first load. Its empty view has no state to save for that page.
++    if (frame->loader().stateMachine().isDisplayingInitialEmptyDocument() && !item->isCurrentDocument(*frame->document()))
++        return;
++#endif
+ 
+     if (frame->document()->backForwardCacheState() != Document::NotInBackForwardCache) {
+         item->setScrollPosition(frameView->cachedScrollPosition());
+@@ -1004,8 +1010,20 @@ void HistoryController::recursiveSetProvisionalItem(HistoryItem& item, HistoryIt
  // do have the content the item requests.
  void HistoryController::recursiveGoToItem(HistoryItem& item, HistoryItem* fromItem, FrameLoadType type, ShouldTreatAsContinuingLoad shouldTreatAsContinuingLoad, ShouldRestoreFromBackForwardCache shouldRestoreFromBackForwardCache)
  {
