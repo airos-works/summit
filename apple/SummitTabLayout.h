@@ -43,6 +43,15 @@ typedef struct {
     int64_t into;
 } SummitGroupMove;
 
+// Immutable values for the window's undo stack. Never retain a Tab or a
+// web view, and leave the page's own title and site icon alone.
+@interface SummitTabAttributes : NSObject
+@property(nonatomic, readonly) NSString *space;
+@property(nonatomic, readonly) NSString *name;
+@property(nonatomic, readonly) NSString *icon;
+- (instancetype)initWithSpace:(NSString *)space name:(NSString *)name icon:(NSString *)icon;
+@end
+
 @interface SummitTabLayout : NSObject
 + (int64_t)nextID;
 + (NSArray<NSNumber *> *)highlight:(NSArray<NSNumber *> *)members active:(int64_t)active
@@ -60,8 +69,8 @@ typedef struct {
 @property(nonatomic, readonly) NSString *undoName;
 @property(nonatomic, readonly) NSString *redoName;
 - (void)noteChange:(NSString *)name;
-@property(nonatomic, copy) NSDictionary<NSNumber *, NSString *> *tabSpaces;
-- (NSDictionary<NSNumber *, NSString *> *)restoreChange:(BOOL)redo;
+@property(nonatomic, copy) NSDictionary<NSNumber *, SummitTabAttributes *> *tabAttributes;
+- (NSDictionary<NSNumber *, SummitTabAttributes *> *)restoreChange:(BOOL)redo;
 - (void)leaveSplitForSpace:(int64_t)tab NS_SWIFT_NAME(leaveSplitForSpace(_:));
 - (void)clearChanges;
 - (BOOL)moveGroup:(SummitGroupMove)move;

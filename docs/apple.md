@@ -488,6 +488,14 @@ for a grid. Drag a divider to resize the panes. Switch panes with
 previous tab or separate a layout. Drag a tab over a page to preview a
 split. The nearest edge is measured relative to the pane's size.
 
+Choose **Rename Tab and Change Icon** from a tab’s menu. Leave a field
+empty to restore its default. Entering the current page title on an
+unnamed tab keeps the label following the page. A name and icon saved
+together count as one edit. On Mac use **Tabs → Undo** and **Tabs → Redo**.
+You can also type **Undo Tab Change** or **Redo Tab Change** in the address
+field. Removing a custom name shows the latest page title, even if the
+page changed after the edit.
+
 Drag a group header along the strip or sidebar. Drop on the first or
 second half of a tab to place the group before or after it. The middle
 half of another header nests the group inside it. Use either end of the

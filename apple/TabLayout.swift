@@ -48,10 +48,13 @@ extension Browser {
             #if os(macOS)
             setHighlights([])
             #endif
-            for (id, space) in changes {
-                tabByID(id.int64Value)?.space = core.resolvedSpace(space)
+            for (id, saved) in changes {
+                guard let tab = tabByID(id.int64Value) else { continue }
+                if tab.space != saved.space { tab.space = core.resolvedSpace(saved.space) }
+                if tab.tabName != saved.name { tab.tabName = saved.name }
+                if tab.tabIcon != saved.icon { tab.tabIcon = saved.icon }
             }
-            syncSpaces()
+            syncTabAttributes()
         }
         activatePanes()
         layoutChanged()
@@ -75,6 +78,21 @@ extension Browser {
         } else {
             notice = "No loose tabs to group by website."
         }
+    }
+
+    func customize(_ tab: Tab, name: String, icon: String) {
+        guard tab.browser === self, tabs.contains(tab) else { return }
+        var name = SummitPage.cleanTabName(name)
+        let icon = SummitPage.cleanTabIcon(icon)
+        // Accepting the current page title should still follow the next
+        // navigation, as it does on air/OS.
+        if tab.tabName.isEmpty && name == SummitPage.cleanTabName(tab.label) { name = "" }
+        guard name != tab.tabName || icon != tab.tabIcon else { return }
+        layout.noteChange(name != tab.tabName ? "Rename Tab" : "Change Tab Icon")
+        tab.tabName = name
+        tab.tabIcon = icon
+        syncTabAttributes()
+        layoutChanged()
     }
 
     func editGroup(_ editor: GroupEditor) {
@@ -288,9 +306,7 @@ struct GroupForm: View {
     private var title: String { String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100)) }
     private func submit() {
         if let tab = edit.customizing {
-            tab.tabName = SummitPage.cleanTabName(name)
-            tab.tabIcon = SummitPage.cleanTabIcon(icon)
-            browser.layoutChanged()
+            browser.customize(tab, name: name, icon: icon)
             dismiss()
             return
         }

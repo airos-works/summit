@@ -594,7 +594,7 @@ final class Browser: NSObject, ObservableObject {
                 layout.clearChanges()
             }
             existing.space = page.space
-            syncSpaces()
+            syncTabAttributes()
             if reset { existing.open(page.address) }
             select(existing)
         } else {
@@ -646,7 +646,7 @@ final class Browser: NSObject, ObservableObject {
         // belong to it. A split can't span two spaces.
         layout.leaveSplitForSpace(tab.number)
         tab.space = id
-        syncSpaces()
+        syncTabAttributes()
         if tab === active, let next = tabs.first(where: { !$0.hidden && $0.space == source }) {
             select(next)
         } else {
@@ -680,7 +680,7 @@ final class Browser: NSObject, ObservableObject {
             tab.space = core.resolvedSpace(tab.space)
             recentClose = nil
         }
-        syncSpaces()
+        syncTabAttributes()
         objectWillChange.send()
     }
 
@@ -1052,12 +1052,14 @@ final class Browser: NSObject, ObservableObject {
         return tab
     }
 
-    func syncSpaces() {
-        layout.tabSpaces = Dictionary(uniqueKeysWithValues: tabs.map { (NSNumber(value: $0.number), $0.space) })
+    func syncTabAttributes() {
+        layout.tabAttributes = Dictionary(uniqueKeysWithValues: tabs.map { tab in
+            (NSNumber(value: tab.number), SummitTabAttributes(space: tab.space, name: tab.tabName, icon: tab.tabIcon))
+        })
     }
 
     func syncStrip() {
-        syncSpaces()
+        syncTabAttributes()
         layout.sync(tabs.numbers, pins: tabs.filter { !$0.pinID.isEmpty }.numbers)
     }
 
@@ -1280,6 +1282,7 @@ final class Browser: NSObject, ObservableObject {
         let tab = newTab(reopening: page)
         tab.tabName = page.tabName
         tab.tabIcon = page.tabIcon
+        syncTabAttributes()
         if page.temporary, let url = URL(string: page.address) { tab.loadInContainer(url) }
         else { tab.open(page.address) }
     }

@@ -12,7 +12,7 @@ using namespace summit;
 namespace {
 struct Arrangement {
     WindowTabs tabs;
-    NSDictionary<NSNumber *, NSString *> *spaces;
+    NSDictionary<NSNumber *, SummitTabAttributes *> *attributes;
 };
 
 std::vector<int64_t> Numbers(NSArray<NSNumber *> *values)
@@ -64,6 +64,18 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
 @end
 
 @implementation SummitPane
+@end
+
+@implementation SummitTabAttributes
+- (instancetype)initWithSpace:(NSString *)space name:(NSString *)name icon:(NSString *)icon
+{
+    if ((self = [super init])) {
+        _space = [space copy];
+        _name = [name copy];
+        _icon = [icon copy];
+    }
+    return self;
+}
 @end
 
 @implementation SummitTabLayout {
@@ -148,24 +160,27 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
 {
     ++_arrangementVersion;
     using namespace std::chrono;
-    _changes.Changed({_model, _tabSpaces}, name.UTF8String, duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+    _changes.Changed({_model, _tabAttributes}, name.UTF8String, duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
 }
-- (NSDictionary<NSNumber *, NSString *> *)restoreChange:(BOOL)redo
+- (NSDictionary<NSNumber *, SummitTabAttributes *> *)restoreChange:(BOOL)redo
 {
-    auto target = redo ? _changes.Redo({_model, _tabSpaces}) : _changes.Undo({_model, _tabSpaces});
+    auto target = redo ? _changes.Redo({_model, _tabAttributes}) : _changes.Undo({_model, _tabAttributes});
     if (!target) return @{};
     ++_arrangementVersion;
     _model.RestoreArrangement(std::move(target->tabs));
     // Do not resurrect closed tabs or roll profile-owned pins back to
     // their former spaces. The window resolves deleted destinations.
-    auto moves = [NSMutableDictionary<NSNumber *, NSString *> dictionary];
-    for (NSNumber *number in target->spaces) {
+    auto changes = [NSMutableDictionary<NSNumber *, SummitTabAttributes *> dictionary];
+    for (NSNumber *number in target->attributes) {
         auto* tab = _model.strip.Find(number.longLongValue);
-        NSString *space = target->spaces[number];
-        if (tab && !tab->pinned && _tabSpaces[number] && ![space isEqual:_tabSpaces[number]])
-            moves[number] = space;
+        auto current = _tabAttributes[number];
+        if (!tab || !current) continue;
+        auto saved = target->attributes[number];
+        auto space = tab->pinned ? current.space : saved.space;
+        if ([space isEqual:current.space] && [saved.name isEqual:current.name] && [saved.icon isEqual:current.icon]) continue;
+        changes[number] = [[SummitTabAttributes alloc] initWithSpace:space name:saved.name icon:saved.icon];
     }
-    return moves;
+    return changes;
 }
 - (void)leaveSplitForSpace:(int64_t)tab
 {

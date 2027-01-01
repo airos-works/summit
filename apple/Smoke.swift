@@ -990,8 +990,7 @@ extension Browser {
         let a = page(1), b = page(2), c = page(3)
         try await waitFor("three local pages") { [a, b, c].allSatisfy { !$0.view.isLoading && $0.view.title != nil } }
         let web = b.view
-        b.tabName = "Document in progress"
-        b.tabIcon = "📝"
+        customize(b, name: "Document in progress", icon: "📝")
         b.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/tile/4")!))
         try await waitFor("back history") { web.canGoBack && web.title == "Page 4" && !web.isLoading }
         _ = try await web.evaluateJavaScript("document.body.dataset.unsaved = 'draft'")
@@ -2248,6 +2247,42 @@ extension Browser {
         print("Spaces verified live draft, Back history, isolated stores, selection, privacy, group, split undo, pins and deletion")
     }
 
+    private func checkTabLabels() throws {
+        let selected = active!
+        let page = newTab(background: true)
+        defer {
+            close(page)
+            layout.clearChanges()
+        }
+        page.title = "Page title"
+        layout.clearChanges()
+        customize(page, name: page.title, icon: "")
+        guard layout.undoName.isEmpty, page.tabName.isEmpty else { throw CocoaError(.fileReadUnknown) }
+        customize(page, name: "  Lab   notes ", icon: "📝")
+        guard page.label == "Lab notes", page.tabIcon == "📝", layout.undoName == "Rename Tab" else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        page.title = "Updated title"
+        let later = newTab(background: true)
+        defer { close(later) }
+        restoreLayout(redo: false)
+        guard page.label == "Updated title", page.tabIcon.isEmpty, layout.redoName == "Rename Tab",
+              tabs.contains(later), selected === active else { throw CocoaError(.fileReadUnknown) }
+        customize(page, name: "", icon: "")
+        restoreLayout(redo: true)
+        guard page.label == "Lab notes", page.title == "Updated title", page.tabIcon == "📝" else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        customize(page, name: page.tabName, icon: "AB")
+        guard layout.undoName == "Change Tab Icon", page.tabIcon == "AB" else { throw CocoaError(.fileReadUnknown) }
+        restoreLayout(redo: false)
+        guard page.label == "Lab notes", page.tabIcon == "📝" else { throw CocoaError(.fileReadUnknown) }
+        restoreLayout(redo: false)
+        guard page.label == "Updated title", page.tabName.isEmpty, page.tabIcon.isEmpty,
+              tabs.contains(later), selected === active else { throw CocoaError(.fileReadUnknown) }
+        print("Tab label undo verified name, icon, changed page title, selection, later tab and redo after a no-op")
+    }
+
     private func checkGroupDrops() async throws {
         func decode<T: Transferable>(_ item: T) async throws -> StripDrop {
             let provider = NSItemProvider()
@@ -3046,6 +3081,7 @@ extension Browser {
             try await checkSpaces(port: port)
             try await checkContainers(port: port)
             try await checkContainerHistory(port: port)
+            try checkTabLabels()
             try await checkGroupDrops()
             try await checkTabLayouts(port: port)
             #if os(macOS)

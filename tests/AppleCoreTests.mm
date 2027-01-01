@@ -38,7 +38,9 @@ int main()
             auto layout = [SummitTabLayout new];
             NSArray *ids = @[@7, @8, @9];
             [layout sync:ids pins:@[@7]];
-            layout.tabSpaces = @{@7:@"home", @8:@"home", @9:@"home"};
+            auto home = [[SummitTabAttributes alloc] initWithSpace:@"home" name:@"" icon:@""];
+            auto work = [[SummitTabAttributes alloc] initWithSpace:@"work" name:@"" icon:@""];
+            layout.tabAttributes = @{@7:home, @8:home, @9:home};
             [layout selected:9];
             [layout selected:7];
             CHECK([layout preferredTab:ids favorites:@[@7]] == 9);
@@ -48,13 +50,34 @@ int main()
             CHECK(([layout tile:@[@8, @9] arrangement:@"side-by-side"]));
             [layout clearChanges];
             [layout leaveSplitForSpace:9];
-            layout.tabSpaces = @{@7:@"home", @8:@"home", @9:@"work"};
+            layout.tabAttributes = @{@7:home, @8:home, @9:work};
             CHECK(![layout tiles:8].count && [layout.undoName isEqual:@"Move Tab to Space"]);
-            CHECK(([[layout restoreChange:NO] isEqual:@{@9:@"home"}] && [layout tiles:8].count == 2));
-            layout.tabSpaces = @{@7:@"home", @8:@"home", @9:@"home"};
-            CHECK(([[layout restoreChange:YES] isEqual:@{@9:@"work"}] && ![layout tiles:8].count));
+            auto undo = [layout restoreChange:NO];
+            CHECK(undo.count == 1 && [undo[@9].space isEqual:@"home"] && [layout tiles:8].count == 2);
+            layout.tabAttributes = @{@7:home, @8:home, @9:home};
+            auto redo = [layout restoreChange:YES];
+            CHECK(redo.count == 1 && [redo[@9].space isEqual:@"work"] && ![layout tiles:8].count);
             [layout sync:@[@7, @8] pins:@[@7]];
             CHECK(![layout restoreChange:NO].count && ![layout tiles:8].count);
+        }
+        @autoreleasepool {
+            auto layout = [SummitTabLayout new];
+            auto original = [[SummitTabAttributes alloc] initWithSpace:@"home" name:@"Old" icon:@"A"];
+            auto edited = [[SummitTabAttributes alloc] initWithSpace:@"work" name:@"New" icon:@"B"];
+            auto plain = [[SummitTabAttributes alloc] initWithSpace:@"home" name:@"" icon:@""];
+            [layout sync:@[@1, @2, @3] pins:@[@1]];
+            layout.tabAttributes = @{@1:original, @2:plain, @3:original};
+            [layout noteChange:@"Rename Tab"];
+            [layout sync:@[@1, @2, @4] pins:@[@1]];
+            layout.tabAttributes = @{@1:edited, @2:edited, @4:edited};
+            auto undo = [layout restoreChange:NO];
+            CHECK(undo.count == 2 && !undo[@3] && !undo[@4]);
+            CHECK([undo[@1].space isEqual:@"work"] && [undo[@1].name isEqual:@"Old"] && [undo[@1].icon isEqual:@"A"]);
+            CHECK([undo[@2].space isEqual:@"home"] && !undo[@2].name.length && !undo[@2].icon.length);
+            if (undo.count != 2) return 1;
+            layout.tabAttributes = @{@1:undo[@1], @2:undo[@2], @4:edited};
+            auto redo = [layout restoreChange:YES];
+            CHECK(redo.count == 2 && [redo[@1].name isEqual:@"New"] && [redo[@2].icon isEqual:@"B"]);
         }
         @autoreleasepool {
             auto layout = [SummitTabLayout new];
