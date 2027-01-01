@@ -8,6 +8,7 @@ class BButton;
 class BCheckBox;
 class BListView;
 class BMenuField;
+class BSlider;
 class BStringView;
 class BTextView;
 
@@ -19,15 +20,19 @@ namespace summit {
 //   "allowCopy", "css", "editing" (Edit Text on), "pageDark" (the page is
 //   dark without the tweak), "saved" (false: a private window, where
 //   changes are not kept), "canUndoReset" (Reset Site was the last
-//   change), and "hidden" (strings "line\tselector\tcount").
+//   change), and "hidden" (strings "line\tselector\tcount"). Since #1362 also
+//   "off", "any" (there are tweaks), "tint", "tintStrength", "contrast",
+//   "brightness", "saturation" (int32 percent) and "letterCase".
 // The panel sends kPageTweakChange: "field" ("dark", "font", "textSize",
 // "hideSticky", "allowCopy", "css", "editText", "removeHidden" with
-// "line", "reset", "undoReset") and "value" (bool, string or int32 as fits), and
+// "line", "reset", "undoReset", "export", "import" and those of #1362) and "value" (bool, string or int32 as fits), and
 // kPageTweaksClosed ("deactivated").
 constexpr uint32 kTogglePageTweaks = 'ptgl';
 constexpr uint32 kPageTweaksState = 'pwst';
 constexpr uint32 kPageTweakChange = 'ptch';
 constexpr uint32 kPageTweaksClosed = 'ptcl';
+// The answers of the file panels of Export… and Import…, and the "text" read.
+constexpr uint32 kPageTweaksExport = 'ptxf', kPageTweaksImport = 'ptmf';
 
 class PageTweaksPanel final : public BWindow {
 public:
@@ -42,6 +47,11 @@ private:
     BMessenger fOwner;
     BRect fAnchor;
     BStringView* fSite;
+    BCheckBox* fOn;
+    BMenuField* fTint;
+    BSlider *fTintStrength, *fContrast, *fBrightness, *fSaturation;
+    BMenuField* fCase;
+    BButton *fExport, *fImport;
     BCheckBox* fDark;
     BStringView* fDarkNote;
     BMenuField* fFont;

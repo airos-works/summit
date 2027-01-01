@@ -19,8 +19,8 @@ Summit's own.
 | **Custom CSS** | Any CSS for the site, after the tweaks above. For safety it cannot load anything: `url()`, `image-set()`, `image()`, `cross-fade()`, `element()`, `src()` and `expression()` become `none`, and `@import`, backslashes (escapes) and NUL characters are removed. At most 32 KB. |
 | **JavaScript** | Code to run in the top document after the page loads. The limit is 32 KiB. |
 
-Since #1362 the core also has the following; a platform shows them once its panel
-does (the issue says which):
+Since #1362 the core also has the following. The panel on air/OS has them; the
+issue says which other platforms do.
 
 | Tweak | What it does |
 | --- | --- |

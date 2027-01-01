@@ -879,6 +879,9 @@ private:
     void ApplyTweakTextSize(Tab& tab);
     void RunSiteScript(Tab&);
     void PageTweakChange(const BMessage& message);
+    void ExportPageTweaks(const std::string& host);
+    void PageTweaksFileMessage(const BMessage& message);
+    std::unique_ptr<BFilePanel> fTweaksExport, fTweaksImport;
     BMessenger fTweaksPanel;
     BButton* fTweaksButton = nullptr;
     int64 fTweaksPanelTab = 0;
