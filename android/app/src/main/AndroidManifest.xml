@@ -20,6 +20,8 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
   <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <!-- The next check of a watched page (#1376) is still planned after a restart of the device. -->
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
   <!-- The lock of private tabs (#479): the device's biometrics or screen lock. -->
   <uses-permission android:name="android.permission.USE_BIOMETRIC" />
   <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -142,6 +144,8 @@
         <action android:name="android.service.quicksettings.action.QS_TILE" />
       </intent-filter>
     </service>
+    <!-- Checks watched pages, also while Summit is closed. -->
+    <service android:name=".browser.PageWatchJob" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
     <service android:name=".browser.QuitWatch" android:exported="false" android:stopWithTask="false" />
     <!-- Downloads and uploads go on after Summit was left. -->
     <service android:name=".browser.TransferService" android:exported="false" android:foregroundServiceType="dataSync" />

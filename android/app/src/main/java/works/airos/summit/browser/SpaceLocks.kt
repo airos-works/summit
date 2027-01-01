@@ -111,10 +111,11 @@ class SpaceLocks(private val browser: Browser, private val context: Context, pri
     }
   }
 
-  fun unlock(space: Spaces.Space) = ask("Unlock " + space.name) {
+  fun unlock(space: Spaces.Space, done: () -> Unit = {}) = ask("Unlock " + space.name) {
     SpaceLockNative.unlock(space.id)
     changed()
     run()
+    done()
   }
 
   /** The tabs of spaces that are gone show in the first one again. */

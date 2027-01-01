@@ -67,6 +67,7 @@ class AddressCommands(private val browser: Browser, private val context: Context
     "return-pins" to { _ -> browser.spaces.returnPins() },
     "tidy-tabs" to { tab -> browser.groups.tidy(tab.private) },
     "mute-site" to { tab -> browser.siteSound.set(tab, !browser.siteSound.muted(tab)) },
+    "watch-page" to { tab -> browser.pageWatch.edit(tab) },
     "reload" to { tab -> browser.reload(tab) },
     "reader" to { tab -> browser.reader.toggle(tab) },
     "find" to { _ -> browser.startFind() },

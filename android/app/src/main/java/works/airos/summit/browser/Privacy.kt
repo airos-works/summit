@@ -574,6 +574,7 @@ class Privacy private constructor(private val appContext: Context, private val b
    * process (as Firefox for Android's Quit), which ends its private and Tor tabs and the http pages allowed.
    */
   fun quit(activity: android.app.Activity) {
+    browser.pageWatch.interrupt()
     browser.saveSession(wait = true)
     save()
     // Not again for the task's removal.

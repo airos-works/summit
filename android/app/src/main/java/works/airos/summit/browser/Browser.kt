@@ -195,11 +195,14 @@ class Browser private constructor(private val appContext: Context) {
   /** Private tabs or the tab's space are locked: nothing of it shows, and its page isn't loaded. */
   fun hides(tab: Tab) = if (tab.private) privateLocked else spaceLocks.hides(tab)
   val spaceLocks by lazy { SpaceLocks(this, appContext, handler) }
+  val pageWatch by lazy { PageWatch(this, appContext) }
 
   /** Spaces were locked or unlocked. */
   internal fun spaceLockChanged() {
     barMessage?.let { dismissBarMessage(it) }
     labelEdit = null
+    pageWatch.editing = null
+    pageWatch.spacesLocked()
     groups.editing = null
     groups.choosing = null
     pictureInPicture.tab?.let { if (hides(it)) pictureInPicture.close(byPerson = true) }
@@ -213,6 +216,7 @@ class Browser private constructor(private val appContext: Context) {
     } else show(tab)
     systemMedia.changed()
   }
+
   /** Counts the requests to show the page, closing panels and the menu (keyboard shortcuts, links from other apps). */
   var showPageRequests by mutableStateOf(0)
   /** A newer Summit for Android (#481), offered in the page menu. */
@@ -691,6 +695,8 @@ class Browser private constructor(private val appContext: Context) {
     handler.removeCallbacks(backgroundDiscard)
     privateTabsReturned()
     spaceLocks.run()
+    // Once the engine has the tab on show.
+    handler.postDelayed({ pageWatch.run() }, 10_000)
     updateCheck.checkIfDue()
     energySaver.foreground(true)
     visibleTab?.let { show(it) }
@@ -2420,6 +2426,17 @@ class Browser private constructor(private val appContext: Context) {
   fun persistentContexts() = listOf(normalWebContext()) + Container.entries
     .filter { it in containers || containerData(it).isDirectory || containerCache(it).isDirectory }
     .map { containerContext(it) }
+
+  /** A page that no list has and nobody sees, for PageWatch: silent, with the session and the settings of ordinary tabs. */
+  fun pageOutOfSight(url: String, container: Container?): Pair<Tab, WebPage> {
+    val page = WebPage(if (container == null) normalWebContext() else containerContext(container))
+    val tab = Tab(nextId++, false, url, container = container)
+    tab.page = page
+    applySettings(tab)
+    page.settings.autoplayPolicy = WebSettings.AUTOPLAY_DENY
+    page.setAudioMuted(true)
+    return tab to page
+  }
 
   private fun contextFor(private: Boolean, tor: Boolean = false): WebContext {
     if (tor) return torContext ?: createTorContext()

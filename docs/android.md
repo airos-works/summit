@@ -1381,6 +1381,31 @@ emulator with a debug build. Run `tools/android/test-spaces.py` with
   update, return to the menu and choose **Install Summit**.
   Only the `sideload` variant declares `REQUEST_INSTALL_PACKAGES`.
 
+### Watched pages (#1376)
+
+**Notify Me When This Page Changes…** in the menu, under More, chooses how often
+and for what ([Since Last Visit](since-last-visit.md#hearing-of-a-change-without-a-visit-1376)).
+The list with Stop is in Settings › Since Last Visit.
+
+- **With Summit closed** a job of Android's JobScheduler checks the pages
+  (`PageWatchJob`, number 1376). It is planned only while a page is watched, for
+  the time the next one is due, and needs an unmetered network. Android starts it
+  when it likes: it gathers jobs for up to half an hour, and waits longer in Doze
+  and for apps that are seldom used. Makers' own battery managers may hold it
+  back altogether. So the chosen time is the earliest, not a promise.
+- **With Summit open** due pages are also checked ten seconds after it comes to
+  the front. Both use the same run (`PageWatch.kt`), one page at a time.
+- **The page** is loaded in a `WebPage` that no list has and no window shows,
+  silent, with the session or container, blocker and site settings of an ordinary
+  tab. It is read four seconds after it has loaded and ended after a minute at
+  most. If Android stops the job or Summit quits, the page is ended, and the
+  check counts neither as a change nor as a failure.
+- **Notifications** are the channel **Watched pages**. Summit asks for the
+  permission when a watch is turned on. Without it no page is loaded and no job
+  is planned, and the list says so. A notification of a locked space's page names
+  neither page nor address, and pressing it asks to unlock the space first.
+- `RECEIVE_BOOT_COMPLETED` is there so that Android keeps the job over a restart.
+
 ### Media controls
 
 Open **⋮ › Media controls** to see playing and paused audio and video

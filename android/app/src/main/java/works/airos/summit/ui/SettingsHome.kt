@@ -39,7 +39,7 @@ internal enum class SettingsPage(val title: String, val icon: ImageVector, val a
   Search("Search engine and home page", SummitIcons.Search, Accent.Blue, "url default private own custom add keyword opensearch never suggest suggestions hide site open tab first address field bangs kagi ai chatgpt"),
   Downloads("Downloads", SummitIcons.Download, Accent.Teal, "record where downloads came from origin files"),
   Media("Autoplay and video", SummitIcons.Audio, Accent.Amber, "media sound video block audio autoplay picture in picture pip floating"),
-  Changes("Since Last Visit", SummitIcons.History, Accent.Rose, "track changes pages"),
+  Changes("Since Last Visit", SummitIcons.History, Accent.Rose, "track changes pages watch notify price monitor"),
   Blocking("Trackers and ads", SummitIcons.Shield, Accent.Teal, "privacy blocking filter lists cookies notices social chat embeds pop-ups web fonts"),
   Privacy("Tracking protection", SummitIcons.ShieldOutline, Accent.Blue, "privacy cross-site global sell share tracking links redirects bounce preload report"),
   History("History and data", SummitIcons.History, Accent.Rose, "privacy clear delete quit cookies cache downloads browsing data containers own history"),

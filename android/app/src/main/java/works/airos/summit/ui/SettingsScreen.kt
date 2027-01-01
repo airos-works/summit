@@ -223,7 +223,7 @@ private fun SettingsContent(browser: Browser, page: SettingsPage, onFilterLists:
       Toggle("Record where downloads came from", "recordDownloadOrigin",
         "Apps that list your Downloads can show the address of each file (never for private tabs).")
     }
-    SettingsPage.Changes -> SinceLastVisitSettings()
+    SettingsPage.Changes -> SinceLastVisitSettings(browser)
     SettingsPage.Links -> LinkRulesSettings(browser)
     SettingsPage.History -> HistoryAndDataSettings(browser)
     SettingsPage.Network -> {
@@ -329,9 +329,39 @@ private fun SinceLastVisitChoices(title: String, key: String, choices: List<Pair
   }
 }
 
+/** The pages that are checked out of sight (#1376). */
+@Composable
+private fun WatchedPages(browser: Browser) {
+  val watch = browser.pageWatch
+  var rows by remember { mutableStateOf<List<works.airos.summit.browser.PageWatch.Row>>(emptyList()) }
+  var hidden by remember { mutableIntStateOf(0) }
+  fun read() = watch.list { list, more -> rows = list; hidden = more }
+  LaunchedEffect(Unit) { read() }
+  Text("Pages you hear about when they change", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
+  Text("Choose Notify Me When This Page Changes in the menu on a page. Android decides when Summit may check while it is closed: the chosen time " +
+    "is the earliest, not a promise. Not on a metered connection or with Battery Saver on.", style = MaterialTheme.typography.bodySmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+  if ((rows.isNotEmpty() || hidden > 0) && !watch.mayTell()) Text(works.airos.summit.browser.PageWatch.NO_NOTICES,
+    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+  if (rows.isEmpty() && hidden == 0) Text("None yet", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+  for (row in rows) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.weight(1f)) {
+      Text(row.address, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+      val checked = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(row.checked * 1000))
+      Text(listOfNotNull(row.often, row.condition, works.airos.summit.browser.Container.find(row.container)?.title).joinToString(" · "),
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      Text("Last check: $checked" + if (row.result.isEmpty()) "" else " · " + row.result, style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    TextButton(onClick = { watch.stop(row.key) { read() } }, modifier = Modifier.semantics { contentDescription = "Stop checking " + row.address }) { Text("Stop") }
+  }
+  if (hidden > 0) Text("Pages of locked spaces are not listed.", style = MaterialTheme.typography.bodySmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+}
+
 /** Preferences › Since Last Visit on air/OS (docs/since-last-visit.md): the same choices, and the tracked pages. */
 @Composable
-private fun SinceLastVisitSettings() {
+private fun SinceLastVisitSettings(browser: Browser) {
   Text("Choose Track Changes in the menu on a page. When you come back to it, what is new or changed is marked, and " +
     "you keep tracking it from there or stop. Not in private or Tor tabs.",
     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -377,6 +407,7 @@ private fun SinceLastVisitSettings() {
       TextButton(onClick = { slv.untrackKey(page.key) { slv.pages { pages = it } } }) { Text("Stop") }
     }
   }
+  WatchedPages(browser)
   SinceLastVisitChoices("Stop tracking pages not visited for", "sinceLastVisitKeep",
     listOf(30 to "1 month", 90 to "3 months", 365 to "1 year", 0 to "Never").map { it.first.toString() to it.second },
     true) { days -> if (days.toInt() > 0) slv.prune(days.toInt()) { slv.pages { pages = it } } }

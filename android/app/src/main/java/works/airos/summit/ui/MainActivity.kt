@@ -539,6 +539,11 @@ open class MainActivity : ComponentActivity() {
       intent.removeExtra(works.airos.summit.browser.CallService.SHOW_TAB)
       return browser.callMicrophone.showTab()
     }
+    if (intent.action == works.airos.summit.browser.PageWatch.SHOW) {
+      intent.getStringExtra(works.airos.summit.browser.PageWatch.KEY)?.let(browser.pageWatch::open)
+      intent.removeExtra(works.airos.summit.browser.PageWatch.KEY)
+      return
+    }
     if (intent.action in HomeScreen.actions) return browser.openEmptyTab(private = intent.action == HomeScreen.NEW_PRIVATE_TAB)
     val text = when (intent.action) {
       Intent.ACTION_VIEW -> intent.dataString

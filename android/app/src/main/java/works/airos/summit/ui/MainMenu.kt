@@ -211,6 +211,7 @@ private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: (
         if (slv.isTracked(tab)) add(Triple(SummitIcons.History, "Stop Tracking Changes") { slv.untrack(tab, tell) })
         else add(Triple(SummitIcons.History, "Track Changes") { slv.track(tab, tell) })
       }
+      if (web && browser.pageWatch.canWatch(tab)) add(Triple(SummitIcons.Bell, "Notify Me When This Page Changes…") { browser.pageWatch.edit(tab) })
       // By the one rule of all copied addresses (#822), and the other one of the two where they differ.
       fun copyAddress(url: String) = works.airos.summit.browser.Clips.put(context, "Link", url)
       if (web) add(Triple(SummitIcons.Copy, "Copy Address") { copyAddress(browser.privacy.copiedAddress(tab, tab.url)) })
