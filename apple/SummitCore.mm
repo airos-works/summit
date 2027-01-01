@@ -35,6 +35,7 @@
 #include <cmath>
 #include "core/PageSelection.h"
 #include "core/PageCapture.h"
+#include "core/PageMinimap.h"
 #include "core/FindReplace.h"
 #endif
 #include "core/ProfileLock.h"
@@ -1832,6 +1833,11 @@ static memory::Budget DeviceBudget(const Profile& profile)
 }
 
 - (BOOL)recentTabOrder { return _profile.recentTabOrder; }
+#if TARGET_OS_OSX
+- (BOOL)pageMinimap { return _profile.pageMinimap; }
+- (void)setPageMinimap:(BOOL)value { _profile.pageMinimap = value; [self save]; }
++ (NSString *)minimapScript:(BOOL)enabled { return String(enabled ? minimap::kScript : minimap::kStopScript); }
+#endif
 - (BOOL)pullToReload { return _profile.pullToReload; }
 - (void)setPullToReload:(BOOL)value { _profile.pullToReload = value; [self save]; }
 - (BOOL)mayPullInFullScreen:(BOOL)fullScreen selecting:(BOOL)selecting loading:(BOOL)loading

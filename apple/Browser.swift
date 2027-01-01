@@ -399,6 +399,18 @@ final class Browser: NSObject, ObservableObject {
         return nil
     }
     @Published var closingGroup: SummitTabRow?
+    #if os(macOS)
+    var pageMinimap: Bool {
+        get { core.pageMinimap }
+        set {
+            core.pageMinimap = newValue
+            for window in profile.browsers {
+                for tab in window.tabs { tab.applyMinimap(newValue) }
+                window.objectWillChange.send()
+            }
+        }
+    }
+    #endif
     var verticalTabs: Bool {
         get { !smallWindow && core.verticalTabs }
         set {

@@ -45,6 +45,15 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     private var observations: [NSKeyValueObservation] = []
     private var original: SummitPage?
     private(set) var existingView: WKWebView?
+    #if os(macOS)
+    private static let minimapWorld = WKContentWorld.world(name: "summit-page-minimap")
+
+    func applyMinimap(_ enabled: Bool) {
+        existingView?.evaluateJavaScript(SummitCore.minimapScript(enabled), in: nil,
+                                         in: Self.minimapWorld, completionHandler: nil)
+    }
+    #endif
+
     private var suppliedConfiguration: WKWebViewConfiguration?
     @Published private(set) var pendingLoad: Task<Void, Never>?
     private var routed = false
@@ -593,6 +602,7 @@ extension Tab: WKNavigationDelegate {
         pendingPost = false
         use.navigated()
         #if os(macOS)
+        if browser?.core.pageMinimap == true { applyMinimap(true) }
         browser?.focusSubmittedPage(self)
         browser?.cards.drop(document)
         if browser?.pageEditor?.tab === self { browser?.pageEditor?.close(returnFocus: false) }

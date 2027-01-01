@@ -1317,6 +1317,12 @@ private struct LibraryPanel: View {
                 Toggle("Restore tabs at launch", isOn: preference(\.restoreSession))
                 Toggle("Allow audible autoplay in new tabs", isOn: preference(\.allowAutoplay))
             }
+            #if os(macOS)
+            Section("Experimental") {
+                Toggle("Show a page minimap while scrolling", isOn: $browser.pageMinimap)
+                    .toggleStyle(.checkbox)
+            }
+            #endif
             MemorySettings(browser: browser)
             let origin = SummitCore.permissionOrigin(tab.address)
             if !tab.hidden && origin.hasPrefix("https://") {

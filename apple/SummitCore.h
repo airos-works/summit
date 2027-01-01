@@ -278,6 +278,8 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 - (NSArray<NSNumber *> *)idlePages:(NSArray<SummitMemoryTab *> *)pages now:(int64_t)now
     used:(uint64_t)used warning:(NSInteger)warning;
 #if TARGET_OS_OSX
+@property(nonatomic) BOOL pageMinimap;
++ (NSString *)minimapScript:(BOOL)enabled;
 + (uint64_t)footprint:(int32_t)process;
 #endif
 @property(nonatomic) BOOL newTabsNextToCurrent;
