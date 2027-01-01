@@ -43,6 +43,10 @@ extension Tab {
         }
         let scale = displayScale()
         let size = web.bounds.size
+        #if os(iOS)
+        let offset = web.scrollView.contentOffset
+        let magnification = web.scrollView.zoomScale
+        #endif
         func validate() throws {
             guard !Task.isCancelled, canExport, document == generation, address == location, existingView === web,
                   web.window === window, web.pageZoom == zoom, displayScale() == scale,
@@ -58,6 +62,17 @@ extension Tab {
             guard mode != .visible, document == generation, existingView === web else { return }
             let code = mode == .full ? SummitCapture.restore() : SummitCapture.stopArea()
             _ = try? await web.evaluateJavaScript(code, in: nil, contentWorld: Self.captureWorld)
+            #if os(iOS)
+            // After a PDF render WebKit can report the original scrollY while
+            // UIKit is still showing a different part of the page. Keep the
+            // native position in sync even on cancellation or a tab switch.
+            guard document == generation, address == location, existingView === web,
+                  web.pageZoom == zoom, web.scrollView.zoomScale == magnification,
+                  web.bounds.size == size else { return }
+            if web.scrollView.contentOffset != offset {
+                web.scrollView.setContentOffset(offset, animated: false)
+            }
+            #endif
         }
         func take() async throws -> CGImage {
             #if os(macOS)
@@ -170,20 +185,28 @@ extension Browser {
         guard nativeWindow?.attachedSheet == nil else { return }
         #else
         let document = tab.document
+        let dismissAddress = fromAddress || focusAddress
+        if dismissAddress { focusAddress = false }
         #endif
         captureMode = mode
         captureTask = Task {
             defer { captureTask = nil; captureMode = nil }
             do {
                 #if os(iOS)
-                if fromAddress, let web = tab.existingView, let window = web.window {
+                if dismissAddress, let web = tab.existingView, let window = web.window {
                     // The software keyboard shrinks the page while entering a
-                    // command. Wait for the web view to regain its full height.
+                    // command. The keyboard guide can clear before SwiftUI
+                    // has resized the page, so wait for stable bounds too.
+                    window.endEditing(true)
+                    var stable = 0
                     for _ in 0..<30 {
                         let size = web.bounds.size
                         try await Task.sleep(for: .milliseconds(50))
                         if window.keyboardLayoutGuide.layoutFrame.height <= window.safeAreaInsets.bottom + 1,
-                           web.bounds.size == size { break }
+                           web.bounds.size == size {
+                            stable += 1
+                            if stable == 4 { break }
+                        } else { stable = 0 }
                     }
                     guard tab.document == document, active === tab else { return }
                 }

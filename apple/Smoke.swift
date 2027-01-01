@@ -1407,6 +1407,10 @@ extension Browser {
         }
         tab.open("http://127.0.0.1:\(port)/history/1")
         try await wait("load") { web.window != nil && web.title == "History 1" && tab.canExport }
+        // Exercise the menu with the address keyboard up. A direct capture
+        // after preview dismissal should have the same unobstructed height.
+        focusAddress = true
+        try await Task.sleep(for: .milliseconds(500))
         guard Set(commands("capture")) == ["capture-page", "capture-visible"],
               commands("copy address").contains("copy-address"), commands("pdf").contains("save-pdf"),
               commands("https://example.org/").isEmpty else {
@@ -1420,7 +1424,29 @@ extension Browser {
             document.querySelector('header').style.cssText = 'position:fixed;top:0';
             scrollTo(0, 800);
             """)
-        try await Task.sleep(for: .milliseconds(400))
+        // WebKit and the enclosing UIScrollView commit a scroll on different
+        // frames. Require both to settle, including after reattaching the tab.
+        func restored(_ step: String) async throws {
+            var last = ""
+            var settled = false
+            for _ in 0..<60 {
+                try await Task.sleep(for: .milliseconds(50))
+                let answer = try await web.evaluateJavaScript("""
+                    [scrollY, getComputedStyle(document.querySelector('header')).position]
+                    """) as? [Any]
+                let scroll = web.scrollView
+                let y = scroll.contentOffset.y + scroll.adjustedContentInset.top
+                last = "DOM \(String(describing: answer)), native y \(y), bounds \(web.bounds)"
+                if web.window != nil, let top = answer?.first as? NSNumber, abs(top.doubleValue - 800) < 2,
+                   abs(y - 800) < 2, answer?.last as? String == "fixed" {
+                    if settled { return }
+                    settled = true
+                } else { settled = false }
+            }
+            print("Mobile capture failed at \(step): \(last)")
+            throw CocoaError(.fileReadUnknown)
+        }
+        try await restored("setup")
         func check(_ image: CGImage, fraction: CGFloat, channel: Int) throws {
             let x = image.width / 2, y = Int(CGFloat(image.height) * fraction)
             var pixel = [UInt8](repeating: 0, count: 4)
@@ -1437,18 +1463,26 @@ extension Browser {
                 throw CocoaError(.fileReadCorruptFile)
             }
         }
+        guard let root = web.window?.rootViewController else { throw CocoaError(.fileReadUnknown) }
+        capture(.visible)
+        guard !focusAddress, !commands("capture").contains("capture-visible") else { throw CocoaError(.fileReadUnknown) }
+        try await wait("preview") { captured != nil && captureTask == nil }
+        let previewHeight = captured?.image.height ?? 0
+        try await wait("present preview") { root.presentedViewController != nil }
+        try await Task.sleep(for: .milliseconds(450))
+        captured = nil
+        try await wait("dismiss preview") { root.presentedViewController == nil }
+        try await restored("preview")
         let visible = try await tab.picture(.visible)
         guard visible.filename == "Private page.png", visible.privatePage,
               abs(CGFloat(visible.image.width) - web.bounds.width * web.traitCollection.displayScale) <= 2,
               try visible.png().starts(with: [137, 80, 78, 71]) else { throw CocoaError(.fileReadCorruptFile) }
         try check(visible.image, fraction: 0.5, channel: 1)
-        capture(.visible)
-        guard !commands("capture").contains("capture-visible") else { throw CocoaError(.fileReadUnknown) }
-        try await wait("preview") { captured != nil && captureTask == nil }
-        try await Task.sleep(for: .milliseconds(450))
-        captured = nil
-        try await wait("dismiss preview") { web.window?.rootViewController?.presentedViewController == nil }
-        try await Task.sleep(for: .milliseconds(450))
+        try await restored("visible")
+        guard previewHeight == visible.image.height else {
+            print("Visible capture changed height after address entry: \(visible.image.height) to \(previewHeight)")
+            throw CocoaError(.fileReadCorruptFile)
+        }
         let full = try await tab.picture(.full)
         guard abs(CGFloat(full.image.height) - 3600 * web.traitCollection.displayScale) <= 2,
               let preview = full.thumbnail(), preview.height == 2048 else {
@@ -1458,30 +1492,21 @@ extension Browser {
         try check(full.image, fraction: 0.05, channel: 0)
         try check(full.image, fraction: 0.5, channel: 1)
         try check(full.image, fraction: 0.95, channel: 2)
-        func restored() async throws {
-            let answer = try await web.evaluateJavaScript("""
-                Math.abs(scrollY-800)<2 && getComputedStyle(document.querySelector('header')).position==='fixed'
-                """)
-            guard answer as? Bool == true else {
-                print("Mobile capture lost scroll position or header")
-                throw CocoaError(.fileReadUnknown)
-            }
-        }
-        try await restored()
+        try await restored("full")
         _ = try await web.evaluateJavaScript("document.body.style.height='35000px'")
         capture(.full)
         try await wait("partial warning") { capturePrompt != nil }
         capturePrompt?.allowed = false
         try await wait("declined") { captureTask == nil }
         guard captured == nil, capturePrompt == nil else { throw CocoaError(.fileReadNoPermission) }
-        try await restored()
+        try await restored("declined")
         capture(.full)
-        try await Task.sleep(for: .milliseconds(200))
+        try await wait("scroll before cancellation") { web.scrollView.contentOffset.y > 1000 }
         select(start)
         try await wait("tab switch") { captureTask == nil }
         guard captured == nil, capturePrompt == nil else { throw CocoaError(.fileReadUnknown) }
         select(tab)
-        try await restored()
+        try await restored("tab switch")
         print("Mobile capture verified private PNG, visible and full colors, thumbnail, truncation prompt, cancellation and scroll")
     }
 
