@@ -5,6 +5,7 @@
 #include "MainThread.h"
 #include "Palette.h"
 #include "Preferences.h"
+#include "core/SpaceLock.h"
 #include <algorithm>
 #include <chrono>
 #include <commctrl.h>
@@ -64,7 +65,7 @@ bool reachable(const Window& window)
     return !window.closing && (!window.privateMode || window.app.profile.mcpPrivateWindows);
 }
 
-bool reachable(const Tab& tab) { return !tab.offTheRecord || tab.window.app.profile.mcpPrivateWindows; }
+bool reachable(const Tab& tab) { return !tab.lockedAway() && (!tab.offTheRecord || tab.window.app.profile.mcpPrivateWindows); }
 
 Window* frontWindow()
 {
@@ -100,9 +101,11 @@ Tab& resolveTab(const std::string& name)
         if (window->closing || (windowID && window->id != windowID)) continue;
         auto* tab = window->findTab(id);
         // A pin without a tab gets it (Pins.cpp).
-        if (!tab && reachable(*window)) tab = window->usePin(window->pinAt(id));
+        if (!tab && reachable(*window))
+            if (const auto* place = window->app.placeOfPin(window->pinAt(id)); place && spacelock::MayShow(window->app.profile, *place)) tab = window->usePin(place->id);
         if (tab) {
             if (!reachable(*window)) throw mcp::ToolError("That tab is in a private window, which the tools do not reach (Settings > Developer).");
+            if (tab->lockedAway()) throw mcp::ToolError("That tab is in a locked space.");
             if (!reachable(*tab)) throw mcp::ToolError("That tab is off the record, which the tools do not reach (Settings > Developer).");
             return acted(*tab);
         }

@@ -384,7 +384,7 @@ void Window::remove(const std::vector<int64_t>& ids, bool record)
         // into a collapsed group, nor another space, while there is another.
         for (int pass = 0; !next && pass < 3; ++pass) {
             auto good = [&](size_t i) {
-                return std::ranges::find(ids, tabs[i]->id) == ids.end() && (pass > 1 || inStrip(*tabs[i])) && (pass || !strip.Hidden(tabs[i]->id));
+                return std::ranges::find(ids, tabs[i]->id) == ids.end() && !tabs[i]->lockedAway() && (pass > 1 || inStrip(*tabs[i])) && (pass || !strip.Hidden(tabs[i]->id));
             };
             for (size_t i = active; !next && i < tabs.size(); ++i) if (good(i)) next = tabs[i]->id;
             for (size_t i = active; !next && i-- > 0;) if (good(i)) next = tabs[i]->id;
@@ -426,6 +426,8 @@ void Window::remove(const std::vector<int64_t>& ids, bool record)
     }
     app.publish(*this);
     if (tabs.empty()) return;
+    // Only tabs of locked spaces are left.
+    if (!next && tab()->lockedAway()) return void(open());
     if (next) {
         active = indexOf(next);
         selectTab(next);
@@ -600,7 +602,9 @@ std::vector<HygieneTab> Window::hygieneTabs() const
 
 void Window::closeDuplicates()
 {
-    const auto ids = DuplicateTabs(hygieneTabs());
+    auto list = hygieneTabs();
+    std::erase_if(list, [this](const auto& one) { return findTab(one.id)->lockedAway(); });
+    const auto ids = DuplicateTabs(list);
     if (ids.empty()) showToast(L"No tabs show the same page.");
     else closeTogether(ids, ids.size() == 1 ? L"Closed 1 duplicate tab." : L"Closed " + std::to_wstring(ids.size()) + L" duplicate tabs.");
 }
@@ -1122,7 +1126,7 @@ void Window::tabMenu(Tab& target, POINT screen)
     menu.add(vertical() ? L"Close tabs a&bove" : L"Close tabs to the &left", [this, left] { closeTogether(left, {}); }, !left.empty());
     menu.add(vertical() ? L"Close tabs be&low" : L"Close tabs to the ri&ght", [this, right] { closeTogether(right, {}); }, !right.empty());
     menu.add(L"Close duplicate tabs", [this] { closeDuplicates(); }, tabs.size() > 1);
-    menu.add(keyed(L"Re&open closed tab", "reopen-closed-tab"), [this] { command(UndoClose); }, !privateMode && !profile.closedSessions.empty());
+    menu.add(keyed(L"Re&open closed tab", "reopen-closed-tab"), [this] { command(UndoClose); }, !privateMode && !app.closedID().empty());
     if (changes.CanUndo()) menu.add(L"Undo: " + wide(changes.UndoName()) + L"\tCtrl+Z", [this] { undoTabs(false); });
     if (changes.CanRedo()) menu.add(L"Redo: " + wide(changes.RedoName()) + L"\tCtrl+Shift+Z", [this] { undoTabs(true); });
     menu.show(hwnd, screen);
@@ -1214,7 +1218,7 @@ void Window::stripMenu(POINT screen)
         auto inside = menu.sub(L"New container ta&b");
         app.containers->newTabMenu(inside, *this);
     }
-    menu.add(keyed(L"&Reopen closed tab", "reopen-closed-tab"), [this] { command(UndoClose); }, !privateMode && !app.profile.closedSessions.empty());
+    menu.add(keyed(L"&Reopen closed tab", "reopen-closed-tab"), [this] { command(UndoClose); }, !privateMode && !app.closedID().empty());
     menu.add(changes.CanUndo() ? L"&Undo: " + wide(changes.UndoName()) + L"\tCtrl+Z" : std::wstring(L"&Undo tab change"), [this] { undoTabs(false); }, changes.CanUndo());
     menu.add(changes.CanRedo() ? L"R&edo: " + wide(changes.RedoName()) + L"\tCtrl+Shift+Z" : std::wstring(L"R&edo tab change"), [this] { undoTabs(true); }, changes.CanRedo());
     menu.separator();

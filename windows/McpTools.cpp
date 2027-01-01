@@ -10,6 +10,7 @@
 #include "core/McpAgent.h"
 #include "core/Tor.h"
 #include "core/Zoom.h"
+#include "core/SpaceLock.h"
 #include <chrono>
 #include <cmath>
 #include <cwctype>
@@ -110,7 +111,7 @@ void addTabTools(mcp::Server& server)
             const auto& app = *Application::shared;
             size_t windows = 0, tabs = 0;
             for (const auto& window : app.windows)
-                if (reachable(*window)) ++windows, tabs += window->tabs.size();
+                if (reachable(*window)) ++windows, tabs += size_t(std::ranges::count_if(window->tabs, [](const auto& tab) { return !tab->lockedAway(); }));
             return Json { { "version", utf8(SUMMIT_WVERSION) }, { "commit", SUMMIT_COMMIT }, { "platform", "windows" }, { "pid", GetCurrentProcessId() },
                 { "profile", utf8(app.path.parent_path().wstring()) }, { "windows", windows }, { "tabs", tabs },
                 // Older engines run the tools' scripts in the page's own world.
@@ -127,11 +128,11 @@ void addTabTools(mcp::Server& server)
             for (const auto& window : Application::shared->windows) {
                 if (!reachable(*window)) continue;
                 Json tabs = Json::array();
-                for (const auto& tab : window->tabs) tabs.push_back(reachable(*tab) ? describe(*tab) : Json { { "id", tabName(*tab) }, { "offTheRecord", true } });
+                for (const auto& tab : window->tabs) if (!tab->lockedAway()) tabs.push_back(reachable(*tab) ? describe(*tab) : Json { { "id", tabName(*tab) }, { "offTheRecord", true } });
                 // Pinned tabs that this window has not used yet: a tool that names one makes its tab.
                 if (window->pinsOn())
                     for (const auto& place : window->app.placedPins())
-                        if (const auto item = window->listed(window->pinKey(place.id)); item.key && !item.tab && !item.url.empty())
+                        if (const auto item = window->listed(window->pinKey(place.id)); item.key && !item.tab && !item.url.empty() && spacelock::MayShow(window->app.profile, place))
                             tabs.push_back({ { "id", std::to_string(window->id) + "." + std::to_string(item.key) }, { "url", item.url }, { "title", utf8(item.title) },
                                 { "selected", false }, { "loading", false }, { "pinned", true }, { "pin_target", item.url }, { "has_page", false }, { "on_screen", false } });
                 Json entry { { "id", window->id }, { "private", window->privateMode }, { "tor", window->tor }, { "active", window.get() == front }, { "tabs", std::move(tabs) } };

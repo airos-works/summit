@@ -1,6 +1,7 @@
 #include "Browser.h"
 #include "Menu.h"
 #include "MenuLook.h"
+#include "core/SpaceLock.h"
 #include "core/TabOrganizer.h"
 
 // What a person does with spaces (#1033): the menus, making, renaming and
@@ -132,6 +133,7 @@ void Window::renameSpace(const std::string& id)
 void Window::deleteSpace(const std::string& id)
 {
     if (app.spaces().size() < 2 || !HasSpace(app.spaces(), id)) return;
+    if (!spacelock::MayShow(app.profile, id)) return unlockSpace(id, [id](Window& window) { window.deleteSpace(id); });
     const auto entry = ResolveSpace(app.spaces(), id);
     size_t held = 0;
     for (const auto& window : app.windows)
@@ -142,6 +144,8 @@ void Window::deleteSpace(const std::string& id)
         if (!askQuestion(hwnd, L"Delete space", L"Delete the space “" + nameOf(entry) + L"”? Its " + (held == 1 ? L"tab goes" : std::to_wstring(held) + L" tabs go")
                 + L" to “" + nameOf(first) + L"” and stay" + (held == 1 ? L"s" : L"") + L" open.", L"Delete")) return;
     }
+    if (!spacelock::MayShow(app.profile, id)) return; // shut while the question was there
+    spacelock::RemoveLock(app.profile, id);
     app.editSpace(id, [this](const std::string& key) { return RemoveSpace(app.profile.spaces, app.profile.spaceContainers, key); });
 }
 
@@ -175,10 +179,15 @@ void Window::spaceMenu(PopupMenu& menu, const std::string& id)
     menu.add(L"Move &earlier", move(-1), all.front().id != entry.id);
     menu.add(L"Move &later", move(1), all.back().id != entry.id);
     menu.separator();
-    if (pinsOn()) menu.add(L"Re&turn all pinned tabs to their pages", [this, id] { returnPins(id); }, !pinsAway(id).empty());
-    menu.add(L"Close &unpinned tabs", [this, id] { clearSpace(id); }, !clearable(id).empty());
+    const bool locked = !spacelock::MayShow(app.profile, entry.id);
+    if (!locked) menu.add(spacelock::HasLock(app.profile, entry.id) ? L"Loc&k this space" : L"Loc&k this space…", [this, id = entry.id] { lockSpace(id); });
+    else menu.add(L"Unloc&k…", [this, id = entry.id] { selectSpace(id); });
+    if (spacelock::HasLock(app.profile, entry.id)) menu.add(locked ? L"Take the lock o&ff…" : L"Take the lock o&ff", [this, id = entry.id] { removeSpaceLock(id); });
     menu.separator();
-    menu.add(L"&Delete space", [this, id] { deleteSpace(id); }, all.size() > 1);
+    if (pinsOn()) menu.add(L"Re&turn all pinned tabs to their pages", [this, id] { returnPins(id); }, !locked && !pinsAway(id).empty());
+    menu.add(L"Close &unpinned tabs", [this, id] { clearSpace(id); }, !locked && !clearable(id).empty());
+    menu.separator();
+    menu.add(locked ? L"&Delete space…" : L"&Delete space", [this, id] { deleteSpace(id); }, all.size() > 1);
 }
 
 // Every space, and what can be done with them.
@@ -187,7 +196,7 @@ void Window::spacesMenu(PopupMenu& menu)
     const auto shown = activeSpace().id;
     const auto& all = app.spaces();
     for (const auto& entry : all) {
-        menu.add(itemOf(entry), [this, id = entry.id] { selectSpace(id); }, true, entry.id == shown, true);
+        menu.add(itemOf(entry) + (spacelock::MayShow(app.profile, entry.id) ? L"" : L" (locked)"), [this, id = entry.id] { selectSpace(id); }, true, entry.id == shown, true);
         menu.icon(dotOf(entry.space.color, px(16), entry.id == shown));
     }
     menu.separator();
@@ -195,6 +204,8 @@ void Window::spacesMenu(PopupMenu& menu)
     menu.add(keyed(L"&Previous space", "previous-space"), [this] { switchSpace(-1); }, all.size() > 1);
     menu.add(L"&New space…", [this] { newSpace(); }, all.size() < kMaxSpaces);
     menu.separator();
+    if (!app.profile.spaceLocks.open.empty()) menu.add(keyed(L"Loc&k all spaces that have a lock", "lock-spaces"), [this] { app.lockSpaces(); });
+    if (!spacelock::GoneSpaces(app.profile).empty()) menu.add(L"&Unlock the tabs of a deleted space…", [this] { unlockGone(); });
     auto current = menu.sub(L"&Current space");
     spaceMenu(current, shown);
 }

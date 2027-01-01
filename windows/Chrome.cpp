@@ -1003,7 +1003,7 @@ void Window::menu(unsigned kind)
     };
     auto history = [&](HMENU menu) {
         add(menu, HistoryMenu, L"Search &history\tCtrl+H");
-        add(menu, UndoClose, L"Reopen closed tab\tCtrl+Shift+T", !privateMode && !profile.closedSessions.empty());
+        add(menu, UndoClose, L"Reopen closed tab\tCtrl+Shift+T", !privateMode && !app.closedID().empty());
         cleanedMenu(menu);
         if (!privateMode) add(menu, OtherDevicesTabs, L"Tabs from other de&vices");
         add(menu, ClearHistory, L"Clear history…\tCtrl+Shift+Del", !profile.history.empty() || !profile.closedSessions.empty() || !profile.recentlyCleaned.empty() || (app.sync && app.sync->forms().Count()) || !app.downloads->items().empty());
@@ -1033,7 +1033,7 @@ void Window::menu(unsigned kind)
             add(root, ChooseTab + i, escape(listed(menuTabs[i]).title).c_str(), true, tab() && tab()->id == menuTabs[i]);
         // Those of the other spaces, with the name of theirs.
         for (const auto& item : tabs) {
-            if (inStrip(*item)) continue;
+            if (inStrip(*item) || item->lockedAway()) continue;
             if (menuTabs.size() == here) separator(root);
             add(root, ChooseTab + unsigned(menuTabs.size()), escape(label(*item) + L" — " + spaceWords(*item)).c_str());
             menuTabs.push_back(item->id);
@@ -1082,7 +1082,7 @@ void Window::menu(unsigned kind)
             add(tabMenu, SortByTitle, L"Sort by &title", tabs.size() > 1);
             add(tabMenu, CloseDuplicateTabs, L"&Close duplicate tabs", tabs.size() > 1);
             add(tabMenu, UnloadOtherTabs, L"&Unload other tabs", tabs.size() > 1);
-            add(tabMenu, UndoClose, L"&Reopen closed tab\tCtrl+Shift+T", !privateMode && !profile.closedSessions.empty());
+            add(tabMenu, UndoClose, L"&Reopen closed tab\tCtrl+Shift+T", !privateMode && !app.closedID().empty());
             separator(tabMenu);
             add(tabMenu, VerticalTabs, L"&Vertical tabs", true, profile.verticalTabs);
             add(tabMenu, SidebarCollapse, L"Tab &icons only", profile.verticalTabs, profile.verticalTabsCollapsed);

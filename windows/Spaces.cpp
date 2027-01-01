@@ -3,6 +3,7 @@
 #include "MainThread.h"
 #include "Preferences.h"
 #include "core/Pins.h"
+#include "core/SpaceLock.h"
 #include <algorithm>
 #include <tuple>
 #include <utility>
@@ -34,7 +35,7 @@ bool Window::inSpace(const Tab& item, const std::string& id) const
 
 bool Window::inStrip(const Tab& item) const
 {
-    return &item == tab() || !spacesOn() || app.spaces().size() < 2 || inSpace(item, activeSpace().id);
+    return &item == tab() || !spacesOn() || (!item.lockedAway() && (app.spaces().size() < 2 || inSpace(item, activeSpace().id)));
 }
 
 std::vector<Tab*> Window::stripTabs() const
@@ -133,6 +134,7 @@ void Window::selectSpace(const std::string& id)
     if (!spacesOn() || closing) return;
     const auto next = ResolveSpace(app.spaces(), id).id;
     if (next == activeSpace().id) return;
+    if (!spacelock::MayShow(app.profile, next)) return unlockSpace(next, [next](Window& window) { window.selectSpace(next); });
     space = next;
     stripScroll = 0;
     closePanel();
@@ -142,7 +144,7 @@ void Window::selectSpace(const std::string& id)
     const Tab* best = nullptr;
     const auto rank = [this](const Tab& item) { return std::tuple(!strip.Find(item.id)->pinned, item.turn, item.lastUsed); };
     for (const auto& item : tabs)
-        if (inSpace(*item, next) && (!best || rank(*item) > rank(*best))) best = item.get();
+        if (inSpace(*item, next) && !item->lockedAway() && (!best || rank(*item) > rank(*best))) best = item.get();
     if (best) selectTab(best->id);
     else open(); // An empty one starts with a new tab.
     announce(L"Space " + wide(DisplayText(activeSpace().space.name, 60)));
@@ -150,7 +152,11 @@ void Window::selectSpace(const std::string& id)
 
 void Window::switchSpace(int by)
 {
-    if (spacesOn() && app.spaces().size() > 1) selectSpace(NeighbourSpace(app.spaces(), activeSpace().id, by));
+    if (!spacesOn()) return;
+    // Past those that are locked.
+    std::vector<SpaceEntry> open;
+    for (const auto& entry : app.spaces()) if (spacelock::MayShow(app.profile, entry.id)) open.push_back(entry);
+    if (open.size() > 1) selectSpace(NeighbourSpace(open, activeSpace().id, by));
 }
 
 // ---- The profile's list ----
@@ -198,8 +204,10 @@ void Application::refreshSpaces()
     }
     for (const auto& window : windows) {
         if (!window->spacesOn() || window->closing) continue;
-        for (const auto& tab : window->tabs) tab->space = SpaceAfterChange(now, tab->space);
+        // What belongs to a locked space that is gone stays hidden.
+        for (const auto& tab : window->tabs) if (!spacelock::HasLock(profile, tab->space)) tab->space = SpaceAfterChange(now, tab->space);
         window->space = SpaceAfterChange(now, window->space);
+        if (!spacelock::MayShow(profile, window->activeSpace().id)) onMain([] { if (Application::shared) Application::shared->spacesLocked(); });
         window->follow();
     }
     if (!same) refreshPreferences();

@@ -48,7 +48,7 @@ void Window::toggleMedia()
 
 bool Window::hasMedia() const
 {
-    return std::any_of(tabs.begin(), tabs.end(), [](const auto& tab) { return tab->page && (tab->audible || tab->media.known); });
+    return std::any_of(tabs.begin(), tabs.end(), [](const auto& tab) { return tab->page && !tab->lockedAway() && (tab->audible || tab->media.known); });
 }
 
 // The toolbar's music button comes and goes, and the open panel follows.
@@ -205,7 +205,7 @@ void MediaPanel::build()
     fCards.clear();
     auto instance = GetModuleHandleW(nullptr);
     for (const auto& tab : fWindow.tabs) {
-        if (!tab->page || !(tab->audible || tab->media.known) || fCards.size() >= kMost) continue;
+        if (!tab->page || tab->lockedAway() || !(tab->audible || tab->media.known) || fCards.size() >= kMost) continue;
         Card card;
         card.tab = tab->id;
         const int base = int(fCards.size() + 1) * 100;

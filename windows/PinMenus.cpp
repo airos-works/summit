@@ -114,7 +114,7 @@ void Window::pinMenu(Tab& target, POINT screen)
     std::vector<int64_t> others; // pins stay
     for (const auto* item : stripTabs()) if (!strip.Find(item->id)->pinned) others.push_back(item->id);
     menu.add(L"Close ot&her tabs", [this, others, id] { selectTab(id); closeTogether(others, {}); }, !others.empty());
-    menu.add(keyed(L"Reopen closed tab", "reopen-closed-tab"), [this] { command(UndoClose); }, !profile.closedSessions.empty());
+    menu.add(keyed(L"Reopen closed tab", "reopen-closed-tab"), [this] { command(UndoClose); }, !app.closedID().empty());
     if (changes.CanUndo()) menu.add(L"Undo: " + wide(changes.UndoName()) + L"\tCtrl+Z", [this] { undoTabs(false); });
     if (changes.CanRedo()) menu.add(L"Redo: " + wide(changes.RedoName()) + L"\tCtrl+Shift+Z", [this] { undoTabs(true); });
     menu.show(hwnd, screen);

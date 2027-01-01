@@ -5,6 +5,7 @@
 #include "core/Bangs.h"
 #include "core/Commands.h"
 #include "core/InternalPages.h"
+#include "core/SpaceLock.h"
 #include "core/Tor.h"
 #include <commctrl.h>
 #include <ctime>
@@ -42,7 +43,7 @@ std::vector<OpenTab> openTabs(const Window& window)
     for (const auto& tab : window.tabs) {
         const auto space = utf8(window.spaceWords(*tab));
         if (space.empty()) ++position;
-        if (tab.get() == window.tab()) continue;
+        if (tab.get() == window.tab() || tab->lockedAway()) continue;
         auto where = space.empty() ? "Tab " + std::to_string(position) : "Space " + space;
         if (auto* item = window.strip.Find(tab->id))
             if (auto* group = window.strip.FindGroup(item->group); group && !group->title.empty()) where += " · " + group->title;
@@ -55,7 +56,7 @@ std::vector<OpenTab> openTabs(const Window& window)
     if (window.pinsOn())
         for (const auto& place : window.app.placedPins()) {
             const auto item = window.listed(window.pinKey(place.id));
-            if (!item.key || item.tab || item.url.empty()) continue;
+            if (!item.key || item.tab || item.url.empty() || !spacelock::MayShow(window.app.profile, place)) continue;
             result.push_back({ item.key, item.url, utf8(item.title), place.space == kFavorites ? "Favorite"
                 : "Space " + DisplayText(ResolveSpace(window.app.spaces(), place.space).space.name, 60) + " · Pinned" });
         }

@@ -124,7 +124,7 @@ void Application::unloadByUser(std::vector<int64_t> ids, HWND over, std::functio
         std::vector<energy::Losses> losses;
         for (const auto& [id, lost] : answers)
             if (const auto* tab = tabWithID(id)) {
-                titles.push_back(tab->record.title);
+                titles.push_back(tab->lockedAway() ? "A tab in a locked space" : tab->record.title);
                 losses.push_back(lost);
             }
         if (std::ranges::any_of(losses, [](auto& lost) { return !lost.empty(); }) && (!IsWindow(over) || !anyway(over, titles, losses))) return;

@@ -42,7 +42,7 @@ constexpr Entry entries[] = {
     { "copy-markdown", CopyMarkdown }, { "email-page", EmailPage }, { "share", SharePage }, { "vertical-tabs", VerticalTabs }, { "sidebar-side", SidebarSide },
     { "preferences", Preferences }, { "reader", ReaderView }, { "picture-in-picture", PopVideo }, { "media-controls", MediaMenu }, { "rename-tab", RenameTab }, { "tab-icon", TabIcon }, { "tidy-tabs", TidyTabs }, { "mute-site", MuteSite }, { "merge-windows", MergeWindows }, { "jump-to-selection", JumpToSelection }, { "find-selection", FindSelection }, { "translate-page", TranslatePage }, { "split-view", SplitView }, { "pane-left", PaneLeft }, { "pane-right", PaneRight }, { "pane-up", PaneUp }, { "pane-down", PaneDown }, { "mute-all-tabs", MuteAllTabs }, { "pause-all-media", PauseAllMedia },
     { "new-space", NewSpace }, { "space-1", GoToSpace }, { "space-2", GoToSpace + 1 }, { "space-3", GoToSpace + 2 }, { "space-4", GoToSpace + 3 }, { "space-5", GoToSpace + 4 }, { "space-6", GoToSpace + 5 }, { "space-7", GoToSpace + 6 }, { "space-8", GoToSpace + 7 }, { "space-9", GoToSpace + 8 },
-    { "move-to-space", MoveToSpace }, { "clear-space", ClearSpace }, { "show-archive", ShowCleaned }, { "pin-tab", PinTab }, { "favorite-tab", FavoriteTab }, { "back-to-pin", BackToPin }, { "return-pins", ReturnPins }, { "new-pin-folder", NewPinFolderHere },
+    { "move-to-space", MoveToSpace }, { "clear-space", ClearSpace }, { "lock-space", LockSpace }, { "lock-spaces", LockSpaces }, { "show-archive", ShowCleaned }, { "pin-tab", PinTab }, { "favorite-tab", FavoriteTab }, { "back-to-pin", BackToPin }, { "return-pins", ReturnPins }, { "new-pin-folder", NewPinFolderHere },
     { "close-other-tabs", CloseOtherTabs }, { "close-duplicate-tabs", CloseDuplicateTabs }, { "sort-tabs-site", SortBySite }, { "sort-tabs-title", SortByTitle }, { "unload-tab", UnloadTab },
     { "next-pane", NextPane }, { "previous-pane", PreviousPane }, { "add-search-engine", AddEngine },
 };
@@ -226,7 +226,7 @@ bool Window::available(std::string_view id) const
     if (id == "redo-tabs") return changes.CanRedo();
     if (id == "back") return tab()->canGoBack();
     if (id == "forward") return tab()->page && WKPageCanGoForward(tab()->page);
-    if (id == "reopen-closed-tab") return !privateMode && !app.profile.closedSessions.empty();
+    if (id == "reopen-closed-tab") return !privateMode && !app.closedID().empty();
     if (id == "reader") return tab()->readerAvailable || tab()->readerActive;
     if (id == "translate-page") return !tor && !tab()->readerActive;
     if (id == "next-pane" || id == "previous-pane") return shownTiling();

@@ -30,7 +30,7 @@ Tab* Window::sideMediaTab() const
     Tab* found = nullptr;
     for (const auto& item : tabs) {
         const auto& media = item->media;
-        if (!item->page || item->failed || !media.heard || media.heard == media.dismissed || !(item->audible || media.known)) continue;
+        if (!item->page || item->failed || item->lockedAway() || !media.heard || media.heard == media.dismissed || !(item->audible || media.known)) continue;
         if (GetTickCount64() - media.heard < kHeard) continue;
         if (!found || media.heard > found->media.heard) found = item.get();
     }

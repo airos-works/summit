@@ -635,7 +635,7 @@ void Window::cardChanged(int64_t id)
 std::vector<int64_t> Window::cycleIDs() const
 {
     std::vector<const Tab*> list;
-    for (const auto& item : tabs) list.push_back(item.get());
+    for (const auto& item : tabs) if (!item->lockedAway()) list.push_back(item.get());
     if (app.profile.recentTabOrder)
         std::ranges::stable_sort(list, [&](const Tab* a, const Tab* b) {
             if ((a == tab()) != (b == tab())) return a == tab();

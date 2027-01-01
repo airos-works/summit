@@ -3,6 +3,7 @@
 #include "Menu.h"
 #include "Paint.h"
 #include "PanelDialog.h"
+#include "core/SpaceLock.h"
 #include "core/EngineCookies.h"
 #include "core/NetworkSettings.h"
 #include "core/OwnRequest.h"
@@ -80,6 +81,7 @@ std::vector<live::Folder> LiveFolders::foldersFor(const Window& window) const
     if (window.privateMode) return {};
     auto shown = folders();
     // Without its space it shows everywhere rather than nowhere.
+    std::erase_if(shown, [&](const auto& folder) { return !folder.space.empty() && !spacelock::MayShow(app.profile, folder.space); });
     std::erase_if(shown, [&](const auto& folder) { return !folder.space.empty() && HasSpace(app.spaces(), folder.space) && folder.space != window.activeSpace().id; });
     return shown;
 }

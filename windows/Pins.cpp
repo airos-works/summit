@@ -1,5 +1,6 @@
 #include "Browser.h"
 #include "MainThread.h"
+#include "core/SpaceLock.h"
 #include "core/Pins.h"
 #include "core/TabOrganizer.h"
 #include <algorithm>
@@ -64,7 +65,7 @@ void Application::openStartPins(Window& window)
     for (const auto& pin : std::exchange(startPins, {}))
         if (auto* made = window.usePin(pin)) {
             if (std::exchange(show, false)) window.selectTab(made->id);
-            else if (!(profile.restoreSession && profile.startUnloaded) && made->unloaded()) made->load();
+            else if (!(profile.restoreSession && profile.startUnloaded) && made->unloaded() && !made->lockedAway()) made->load();
         }
 }
 
@@ -141,7 +142,7 @@ std::vector<int64_t> Window::listedKeys() const
     std::vector<int64_t> keys;
     if (pinsOn())
         for (const auto& each : app.placedPins())
-            if ((each.space == kFavorites || each.space == activeSpace().id) && !each.pin.folder) keys.push_back(pinKey(each.id));
+            if ((each.space == kFavorites || each.space == activeSpace().id) && !each.pin.folder && spacelock::MayShow(app.profile, each)) keys.push_back(pinKey(each.id));
     for (const auto* item : stripTabs())
         if (std::ranges::find(keys, item->id) == keys.end()) keys.push_back(item->id);
     return keys;
@@ -333,6 +334,7 @@ std::vector<Window::PinRow> Window::pinRowsOf(const std::string& space, const st
     }
     std::vector<PinRow> rows;
     for (const auto& each : PinRows(placed, space, closed, selected)) {
+        if (!spacelock::MayShow(app.profile, each)) continue;
         const auto& pin = each.pin;
         PinRow row;
         row.id = each.id;

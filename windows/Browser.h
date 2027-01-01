@@ -151,7 +151,7 @@ enum Command : unsigned {
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ShowBookmarks = 321, EditBookmark = 322, BookmarkTabs = 323, NewBookmarkFolder = 324, // Bookmarks.cpp
     BookmarksBar = 325, BarMore = 326, BarEntry = 400, BarEntryEnd = 800, // BookmarkBar.cpp
-    GoToSpace = 810, MoveToSpace = 819, ClearSpace, FavoriteTab, NewPinFolderHere, BackToPin, ReturnPins, UnloadTab, PaneLeft, PaneRight, PaneUp, PaneDown, MuteAllTabs, PauseAllMedia, SidebarSide, // TabCommands.cpp
+    GoToSpace = 810, MoveToSpace = 819, ClearSpace, FavoriteTab, NewPinFolderHere, BackToPin, ReturnPins, UnloadTab, PaneLeft, PaneRight, PaneUp, PaneDown, MuteAllTabs, PauseAllMedia, SidebarSide, LockSpace, LockSpaces, // TabCommands.cpp
     SpaceItem = 1520, // and the numbers after it: the menu Spaces (SpaceMenus.cpp)
     SpaceButton = 1660, MoreSpaces = 1692, AddSpaceButton = 1693, // the marks at the sidebar's foot (SpaceFoot.cpp)
     MediaCard = 1650, MediaCardPrevious, MediaCardPlay, MediaCardNext, MediaCardMute, MediaCardPicture, MediaCardClose, // SideMedia.cpp
@@ -422,6 +422,7 @@ struct Tab {
     bool unanswered() const;
     // What the closed tabs and the other devices get, empty for nothing.
     PageRecord answeredPage() const;
+    bool lockedAway() const; // SpaceLocks.cpp (#1377)
     summit::TabRecord mayRecord() const; // for the clean-up
     bool canGoOffTheRecord() const;
     void visitOffTheRecord(const std::string& url);
@@ -1226,6 +1227,12 @@ struct Window {
     RECT frameOf(const Tab&) const;
     void showPages(); // the pages on screen, at their places
     void hideForLock(bool); // PrivateLock.cpp
+    // SpaceLocks.cpp (#1377)
+    void leaveLocked();
+    void lockSpace(const std::string& id);
+    void unlockSpace(const std::string& id, std::function<void(Window&)> then);
+    void removeSpaceLock(const std::string& id);
+    void unlockGone();
     void tilingsChanged();
     bool dropTile(int64_t);
     void tile(Tab&, Tab& anchor, TileSide);
@@ -1491,6 +1498,15 @@ struct Application {
     // Only asks the page; null when something would be lost with it.
     void ifIdle(int64_t tab, std::function<void(Tab*)> done);
     energy::Tab energyTab(const Tab&) const;
+    // SpaceLocks.cpp (#1377)
+    UINT_PTR spaceTimer = 0;
+    std::string openSpace();
+    std::string closedID() const;
+    void lockSpaces(const std::string& id = {}); // without one: all
+    void spacesLocked();
+    void watchSpaceLocks();
+    void checkSpaceLocks();
+    bool confirmPerson(HWND over, const std::wstring& reason);
     // PrivateLock.cpp (#948)
     UINT_PTR privateTimer = 0;
     void lockPrivateWindows();

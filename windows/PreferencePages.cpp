@@ -37,6 +37,7 @@
 #include "core/SiteSearch.h"
 #include "core/UserAgent.h"
 #include "core/Zoom.h"
+#include "core/SpaceLock.h"
 #include <map>
 #include <mutex>
 #include <shellapi.h>
@@ -1256,6 +1257,18 @@ PreferencePage data(Application& app)
     rows.push_back(toggle(app, "lock-private-saver", L"Also lock them with the screen", app.profile.lockPrivateWindowsOnScreenSaver, L"When Windows is locked or the screen saver starts."));
     minutes("close-private", L"Close private and Tor windows", { 0, 60, 120, 240, 480, 1440 }, &Profile::closePrivateWindowsMinutes,
         L"Without input for this long. Their pages, cookies and site data end with them.");
+    rows.push_back(heading(L"Spaces"));
+    std::vector<std::wstring> waits;
+    int wait = 0;
+    for (int each : spacelock::kMinutes) {
+        if (each == app.profile.spaceLocks.minutes) wait = int(waits.size());
+        waits.push_back(!each ? L"Only with the screen and at the start" : L"After " + std::to_wstring(each) + (each == 1 ? L" minute" : L" minutes"));
+    }
+    rows.push_back(choice("space-locks", L"Lock spaces", waits, wait, [&app](int index) {
+        app.profile.spaceLocks.minutes = spacelock::kMinutes[index];
+        app.schedule();
+    }, L"Those that have a lock, without input for this long. The menu of a space gives it one."));
+    rows.push_back(toggle(app, "space-locks-screen", L"Lock those spaces with the screen", app.profile.spaceLocks.withScreen, L"When Windows is locked or the screen saver starts."));
     rows.push_back(heading(L"When Summit quits, clear"));
     // After a crash or a kill at the next start (Clearing.cpp).
     const auto quits = [&](const char* id, const wchar_t* title, const char* what, const wchar_t* detail) {

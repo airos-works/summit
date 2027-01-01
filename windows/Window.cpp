@@ -20,6 +20,7 @@
 #include "DownloadPanel.h"
 #include "TabCards.h"
 #include "Palette.h"
+#include "core/SpaceLock.h"
 #include "core/OwnConnections.h"
 #include "core/Shortcuts.h"
 #include "Containers.h"
@@ -198,7 +199,7 @@ bool Window::create(const WindowSession* session)
                 // One that came to the session just now, or was closed in a
                 // space that is gone: into the one on show.
                 const bool known = i < session->tabSpaces.size() && !added->record.closedPlace;
-                added->space = known ? SpaceAfterChange(list, spaceAt(i)) : HasSpace(list, spaceAt(i)) ? spaceAt(i) : shown;
+                added->space = known ? spacelock::HasLock(app.profile, spaceAt(i)) ? spaceAt(i) : SpaceAfterChange(list, spaceAt(i)) : HasSpace(list, spaceAt(i)) ? spaceAt(i) : shown;
                 if (i < session->pinned && i < session->pinIDs.size()) added->pin = session->pinIDs[i];
             }
             added->pinTarget = session->PinTarget(i);
@@ -229,7 +230,18 @@ bool Window::create(const WindowSession* session)
         tabs.front()->space = newTabSpace();
         strip.Insert(tabs.front()->id, 0);
     }
-    const auto start = session ? std::min(session->selected, tabs.size() - 1) : 0;
+    auto start = session ? std::min(session->selected, tabs.size() - 1) : 0;
+    if (spacesOn() && !spacelock::MayShow(app.profile, activeSpace().id)) space = app.openSpace();
+    if (tabs[start]->lockedAway() || !inSpace(*tabs[start], activeSpace().id)) {
+        // Each start begins locked (#1377): another space, without its page loaded.
+        const auto other = std::ranges::find_if(tabs, [&](const auto& item) { return !item->lockedAway() && inSpace(*item, activeSpace().id); });
+        start = size_t(other - tabs.begin());
+        if (other == tabs.end()) {
+            tabs.push_back(std::make_unique<Tab>(*this, PageRecord {}));
+            tabs.back()->space = activeSpace().id;
+            strip.Insert(tabs.back()->id, start);
+        }
+    }
     if (app.profile.tabPreferences.shareAcrossWindows && !privateMode && !tor && !compact && webApp.empty()) {
         active = start;
         app.share(*this, !session);
@@ -369,7 +381,7 @@ Tab* Window::open(PageRecord data, bool activate, WKPageConfigurationRef config,
         if (opener && !config) added->load();
         layout();
         invalidate();
-        if (tabsAway()) showToast(L"Opened in the background: " + wide(DisplayText(added->record.title.empty() ? added->record.url : added->record.title, 80)));
+        if (tabsAway() && !added->lockedAway()) showToast(L"Opened in the background: " + wide(DisplayText(added->record.title.empty() ? added->record.url : added->record.title, 80)));
     }
     dropBlank();
     if (!privateMode) app.schedule();
@@ -397,6 +409,13 @@ void Window::questionOver()
 void Window::select(size_t index)
 {
     if (index >= tabs.size()) return;
+    if (tabs[index]->lockedAway()) {
+        const auto* pin = app.placeOfPin(tabs[index]->pin);
+        const auto to = pin ? pin->space : tabs[index]->space;
+        return showToast(L"That tab is in the space “" + wide(DisplayText(ResolveSpace(app.spaces(), to).space.name, 60)) + L"”, which is locked.", L"Unlock", [this, key = tabs[index]->id, to] {
+            unlockSpace(to, [key](Window& window) { window.selectTab(key); });
+        });
+    }
     dismiss();
     if (tab() && index != active) {
         finishSwipe(false);
@@ -771,7 +790,7 @@ void Window::command(unsigned id)
         // Just closed: back to its place, group and split view.
         if (changes.CanUndo() && (changes.UndoName() == "Close tab" || changes.UndoName() == "Close group")) undoTabs(false);
         else if (!privateMode) {
-            if (auto closed = profile.TakeClosedSession({})) reopenSession(std::move(*closed));
+            if (auto closed = app.closedID().empty() ? std::nullopt : profile.TakeClosedSession(app.closedID())) reopenSession(std::move(*closed));
         }
         break;
     case NewWindow: app.open(false); break;
@@ -786,6 +805,11 @@ void Window::command(unsigned id)
     case NextTab: step(1); break;
     case PreviousTab: step(-1); break;
     case NewSpace: newSpace(); break;
+    case LockSpace: lockSpace(activeSpace().id); break;
+    case LockSpaces:
+        if (profile.spaceLocks.spaces.empty()) showToast(L"No space has a lock. Lock this space… in the menu of a space gives it one.");
+        else app.lockSpaces();
+        break;
     case NextSpace: switchSpace(1); break;
     case PreviousSpace: switchSpace(-1); break;
     case DuplicateTab: if (!tab()->record.url.empty()) duplicate(*tab()); break;
@@ -1306,6 +1330,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (w == WTS_SESSION_LOCK || w == WTS_SESSION_UNLOCK) {
             app.sessionLocked = w == WTS_SESSION_LOCK;
             if (app.sessionLocked && app.profile.lockPrivateWindowsOnScreenSaver) app.lockPrivateWindows();
+            if (app.sessionLocked && app.profile.spaceLocks.withScreen) app.lockSpaces();
             app.checkCoverage();
         }
         return 0;

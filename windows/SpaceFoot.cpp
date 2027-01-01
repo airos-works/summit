@@ -2,6 +2,7 @@
 #include "DialogLook.h"
 #include "Menu.h"
 #include "SpaceThemes.h"
+#include "core/SpaceLock.h"
 #include "core/SpaceSwipe.h"
 
 // The spaces in the tab sidebar (#1033): their marks at its foot, its tint and
@@ -44,7 +45,7 @@ void Window::layoutSpaces(RECT row, bool narrow, const std::function<void(Button
         place({ id, cell(left), glyph, spaceTexts.back().c_str() });
     };
     const auto mark = [&](size_t i, int left) {
-        add(SpaceButton + unsigned(i), left, nullptr, L"Space " + wide(DisplayText(all[i].space.name, 60)) + (i == at ? L", shown" : L""));
+        add(SpaceButton + unsigned(i), left, nullptr, L"Space " + wide(DisplayText(all[i].space.name, 60)) + (i == at ? L", shown" : spacelock::MayShow(app.profile, all[i].id) ? L"" : L", locked"));
     };
     if (narrow) return mark(at, (row.left + row.right - px(kMark)) / 2);
     const int left = row.left + px(9), room = std::max(1, int(row.right - px(9) - left - px(kMark)) / px(kStep));
@@ -79,6 +80,13 @@ void Window::paintSpace(const Painter& paint, const Colors& color, const Button&
     RECT inside = button.rect;
     InflateRect(&inside, -line, -line);
     paint.fill(inside, within, px(8) - line);
+    if (!spacelock::MayShow(app.profile, all[i].id)) {
+        // A small lock at the corner; its mark stays.
+        const int size = px(13);
+        const RECT corner { button.rect.right - size + px(2), button.rect.bottom - size + px(2), button.rect.right + px(2), button.rect.bottom + px(2) };
+        paint.fill(corner, color.strip, px(4));
+        paint.text(corner, tinyIcons, color.ink, L"\uE72E");
+    }
     if (const int side = px(18); !space.icon.empty())
         if (auto bitmap = chosenIcon(space.icon, side)) {
             paint.icon(bitmap, side, (button.rect.left + button.rect.right - side) / 2, (button.rect.top + button.rect.bottom - side) / 2);
@@ -153,7 +161,7 @@ bool Window::overSpace(POINT point)
     if (mark != drag.mark) {
         KillTimer(hwnd, joinTimer);
         drag.mark = mark;
-        if (mark && all[mark - SpaceButton].id != activeSpace().id) SetTimer(hwnd, joinTimer, 600, nullptr);
+        if (mark && all[mark - SpaceButton].id != activeSpace().id && spacelock::MayShow(app.profile, all[mark - SpaceButton].id)) SetTimer(hwnd, joinTimer, 600, nullptr);
     }
     return mark;
 }
