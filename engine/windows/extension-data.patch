@@ -140,3 +140,32 @@ diff --git a/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreRef.cpp b/Source/We
 +    });
 +}
 +#endif
+diff --git a/Source/WebKit/UIProcess/haiku/ContextualIdentitiesHaiku.cpp b/Source/WebKit/UIProcess/haiku/ContextualIdentitiesHaiku.cpp
+--- a/Source/WebKit/UIProcess/haiku/ContextualIdentitiesHaiku.cpp
++++ b/Source/WebKit/UIProcess/haiku/ContextualIdentitiesHaiku.cpp
+@@ -17,7 +17,9 @@
+ #include <wtf/text/MakeString.h>
+ #include <wtf/text/StringToIntegerConversion.h>
+ 
+-#if !OS(WINDOWS)
++#if OS(WINDOWS)
++#include <windows.h>
++#else
+ #include <fcntl.h>
+ #include <unistd.h>
+ #endif
+@@ -150,7 +152,13 @@ static bool writeList(const String& directory, ASCIILiteral name, std::span<cons
+             if (written)
+                 rest = rest.subspan(*count);
+         }
+-        if (!written || !file.flush()) {
++#if OS(WINDOWS)
++        // FileHandle::flush() is a stub on Windows, and says false.
++        written = written && ::FlushFileBuffers(file.platformHandle());
++#else
++        written = written && file.flush();
++#endif
++        if (!written) {
+             file = { };
+             FileSystem::deleteFile(temporary.impl());
+             return false;
