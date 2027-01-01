@@ -3,6 +3,7 @@
 #include "core/PrivacyStats.h"
 #include "core/Profile.h"
 #include "TestPosix.h"
+#include "nlohmann/json.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -57,6 +58,29 @@ int main()
         Expect(load.Quiet(), "loaded by forgetting: again");
         load.Starts(true);
         Expect(!load.Quiet(), "loaded by forgetting: the person's own reload or address");
+    }
+    // Also at the next start: the open tabs keep the mark, closed ones do not.
+    {
+        using namespace summit;
+        std::string error;
+        const auto read = [&](const std::string& text) { return Profile::FromJSON(nlohmann::json::parse(text), error); };
+        Profile profile;
+        WindowSession window;
+        window.tabs = { { "https://mail.example.com/", "Mail" }, { "https://other.test/", "Other" } };
+        window.tabs[1].tabName = "Mine";
+        profile.windows = { window };
+        profile.ForgetSiteHistory("example.com");
+        Expect(profile.windows[0].tabs[0].byForgetting && !profile.windows[0].tabs[1].byForgetting, "tabs of the forgotten site are marked");
+        const auto saved = profile.Serialize();
+        Expect(saved.find("byForgetting") == saved.rfind("byForgetting"), "only a marked tab has it in the file");
+        const auto back = read(saved);
+        Expect(back.windows[0].tabs[0].byForgetting && !back.windows[0].tabs[1].byForgetting
+            && back.windows[0].tabs[0].url == "https://mail.example.com/" && back.windows[0].tabs[1].tabName == "Mine", "the mark comes back with the session");
+        auto odd = saved;
+        odd.replace(odd.find("true", odd.find("byForgetting")), 4, "\"x\"");
+        Expect(!read(odd).windows[0].tabs[0].byForgetting && read(odd).windows[0].tabs.size() == 2, "an odd mark is none");
+        profile.RecordClosedSession({ profile.windows[0].tabs[0] }, false, 0);
+        Expect(profile.closedSessions.size() == 1 && !profile.closedSessions[0].tabs[0].byForgetting, "a closed tab is opened by the person");
     }
 
     Bounces bounces;

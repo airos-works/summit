@@ -76,6 +76,10 @@ struct PageRecord {
     // A tab: the name and the icon the user gave it (#712, TabOrganizer.h);
     // empty for the page's own.
     std::string tabName {}, tabIcon {};
+    // An open tab of the window session: Forget This Site loads or loaded its
+    // page (forgetting::LoadedByForgetting), and the person has not gone
+    // anywhere in it since.
+    bool byForgetting = false;
     // A closed tab (ClosedSession): set before Profile::RecordClosedSession,
     // which keeps it in the profile file; null for none.
     std::shared_ptr<const ClosedPlace> closedPlace {};

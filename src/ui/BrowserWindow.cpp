@@ -2451,6 +2451,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
                     if (missing) fTabs.back().container = missing;
                     fTabs.back().name = page.tabName;
                     fTabs.back().icon = page.tabIcon;
+                    if (page.byForgetting) fTabs.back().byForgetting.Begin();
                 }
                 if (fTabs.size() > before) fTabs.back().space = i < options.session.tabSpaces.size() ? options.session.tabSpaces[i] : "";
                 if (group && group <= groupIDs.size()) {
@@ -8866,6 +8867,7 @@ void BrowserWindow::SaveSession()
             if (page) session.tabs.back().sessionState = fTabs[i].sessionState;
             session.tabs.back().tabName = fTabs[i].name;
             session.tabs.back().tabIcon = fTabs[i].icon;
+            session.tabs.back().byForgetting = fTabs[i].byForgetting.Quiet();
 #endif
         }
         if (fTabs[i].id == selected) session.selected = i;

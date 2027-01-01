@@ -1124,6 +1124,7 @@ SUMMIT_JNI(jstring, session)(JNIEnv* env, jclass)
             // The name and icon the person gave it (#712).
             page["name"] = window.tabs[i].tabName;
             page["icon"] = window.tabs[i].tabIcon;
+            page["byForgetting"] = window.tabs[i].byForgetting;
             if (i < window.lastUsed.size()) page["lastUsed"] = window.lastUsed[i];
             if (!window.tabs[i].sessionState.empty()) page["state"] = summit::Base64(window.tabs[i].sessionState);
             if (i < window.tabGroups.size()) page["group"] = window.tabGroups[i];
@@ -1153,6 +1154,7 @@ SUMMIT_JNI(void, setSession)(JNIEnv* env, jclass, jstring sessionJson)
     for (const auto& tab : session.value("tabs", json::array())) {
         summit::PageRecord page;
         page.sessionState = SessionState(tab);
+        page.byForgetting = tab.value("byForgetting", false);
         page.url = tab.value("url", "");
         page.title = tab.value("title", "");
         if (page.url.empty()) continue;

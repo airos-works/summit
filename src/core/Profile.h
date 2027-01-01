@@ -129,6 +129,9 @@ struct WindowSession {
     bool onlyPins = false;
     bool HasFrame() const { return frame[2] > frame[0] && frame[3] > frame[1]; }
 };
+// Forget This Site: the tabs of the site load again without being a visit, also
+// when they are restored at the next start (PageRecord::byForgetting).
+void MarkForgotten(WindowSession&, const std::string& site);
 // A server certificate the user chose to trust for a host although it failed
 // verification: typically a router or NAS with a self-signed certificate.
 struct TrustedCertificate {
@@ -1048,7 +1051,8 @@ struct Profile {
     // how many visits went. What came after the second until stays.
     size_t ForgetVisitsSince(int64_t since, int64_t until = INT64_MAX);
     // Forgets the pages of a site (registrable domain, #328 Forget This
-    // Site); returns how many pages went.
+    // Site); returns how many pages went. The site's tabs in windows are
+    // marked as in MarkForgotten.
     size_t ForgetSiteHistory(const std::string& site);
     // Forget This Site (#328, #426): every record the profile keeps about a
     // site (registrable domain) besides its history: protection choices,

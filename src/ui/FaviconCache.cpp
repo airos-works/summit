@@ -256,15 +256,18 @@ bool FaviconCache::Store(const std::string& pageURL, const void* data, size_t si
     auto png = EncodePNG(scaled);
     auto bitmap = ToBitmap(scaled);
     if (png.empty() || !bitmap) return false;
-    if (auto* existing = Load(key); existing && existing->png == png) return false;
+    const auto path = fDirectory / (key + ".png");
+    std::error_code error;
+    // One that was kept in memory only is written with the next visit.
+    if (auto* existing = Load(key); existing && existing->png == png
+        && (!fPersistent || !persist || std::filesystem::exists(path, error))) return false;
     ++fChanges;
     if (!fPersistent || !persist) {
         Remember(key, std::move(png), std::move(bitmap));
         return true;
     }
-    std::error_code error;
+    error.clear();
     std::filesystem::create_directories(fDirectory, error);
-    const auto path = fDirectory / (key + ".png");
     const auto temporary = path.string() + ".tmp";
     {
         std::ofstream file(temporary, std::ios::binary | std::ios::trunc);

@@ -127,6 +127,8 @@ void BrowserWindow::StopSite(const BMessage& message)
     for (int32 i = 0; message.FindInt32("process", i, &process) == B_OK; ++i) others.insert(process);
     std::vector<Tab*> ending;
     for (auto& tab : fTabs) {
+        // Those that are still to load too.
+        if (ShowsSite(tab, stopping.site)) tab.byForgetting.Begin();
         if (tab.processID <= 0 || tab.processExited || !tab.deferredURL.empty() || Unrecorded(tab)) continue;
         if (!ShowsSite(tab, stopping.site)) stopping.asked.insert(tab.id);
         else if (others.count(tab.processID)) {

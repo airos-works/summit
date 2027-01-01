@@ -3949,6 +3949,7 @@ void Browser::saveSession()
                 page.tabName = tab->fName;
                 page.tabIcon = tab->fChosenIcon;
             }
+            page.byForgetting = !tab->fOtr && tab->fByForgetting.Quiet();
             session.tabs.push_back(page);
             session.containers.push_back(tab->fContainer);
             // 0: no page has come from that address yet.
@@ -5994,8 +5995,11 @@ void Browser::restoreTab(Tab& tab, const summit::WindowSession& saved, size_t in
         if (const auto pin = fProfile.pins.find(tab.fPinID); pin != fProfile.pins.end() && tab.window().pinsOn())
             tab.fContainer = summit::ContainerOfPinTab(tab.fContainer, tab.containerMissing(), pin->second, containerOfPin(pin->first));
     }
-    if (index < saved.tabs.size())
+    if (index < saved.tabs.size()) {
         restoreName(tab, saved.tabs[index]);
+        if (saved.tabs[index].byForgetting)
+            tab.fByForgetting.Begin();
+    }
     if (index < saved.lastUsed.size() && saved.lastUsed[index] > 0)
         tab.fLastUsed = saved.lastUsed[index];
     // (0: none, as for a tab whose site had not answered.)
@@ -11021,6 +11025,8 @@ void Browser::forgetSite(const std::string& site, std::shared_ptr<Clearing> left
     // Its data goes, and its tabs load again once that is done
     // (SiteStopping.cpp).
     forgetSitePages(site, left);
+    for (auto& window : fWindowsToRestore)
+        summit::MarkForgotten(window, site);
     // Its history and everything the profile keeps about it, also in the
     // profile's backup copies; certificate exceptions too.
     // Shields and the like are kept by host: those of all its hosts go.

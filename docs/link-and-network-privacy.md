@@ -56,9 +56,9 @@ All on by default:
   Nobody visits the site by that: the load, its redirects and where the page
   goes on by itself are not recorded (no visit, typed address or icon) until
   the person follows a link, reloads or enters an address in the tab
-  (`core/SiteForgetting.h` `LoadedByForgetting`). This is not saved: a tab of
-  the site that is restored at the next start counts as a visit, as every
-  restored tab does.
+  (`core/SiteForgetting.h` `LoadedByForgetting`). The window session
+  keeps that (`PageRecord::byForgetting`), so a tab restored at the next start
+  is no visit either; a closed one that the person opens again is.
 - Removing a site's cookies, here or with its data, also ends the requests that
   go on after their page has closed: those its pages sent, and those another
   site's closed page sent to it.

@@ -99,6 +99,9 @@ void Browser::stopSite(const std::string& site, std::function<void(std::vector<u
     std::set<int> others;
     for (auto& window : fWindows) {
         for (auto& tab : window->tabs()) {
+            // Those that are still to load too.
+            if (!tab->fPrivate && siteToForget(*tab) == site)
+                tab->fByForgetting.Begin();
             if (!tab->fView)
                 continue;
             if (!tab->fPrivate && siteToForget(*tab) == site) {

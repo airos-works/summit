@@ -27,7 +27,7 @@ static bool SameSessionButTitles(const WindowSession& a, const WindowSession& b)
     // A tab's back/forward list (#627) is a change like its address.
     for (size_t i = 0; i < a.tabs.size(); ++i)
         if (a.tabs[i].url != b.tabs[i].url || a.tabs[i].sessionState != b.tabs[i].sessionState
-            || a.tabs[i].tabName != b.tabs[i].tabName || a.tabs[i].tabIcon != b.tabs[i].tabIcon) return false;
+            || a.tabs[i].tabName != b.tabs[i].tabName || a.tabs[i].tabIcon != b.tabs[i].tabIcon || a.tabs[i].byForgetting != b.tabs[i].byForgetting) return false;
     return true;
 }
 
@@ -41,7 +41,7 @@ static bool SameSession(const WindowSession& a, const WindowSession& b)
         || a.maximized != b.maximized || !std::equal(std::begin(a.frame), std::end(a.frame), std::begin(b.frame))) return false;
     for (size_t i = 0; i < a.tabs.size(); ++i)
         if (a.tabs[i].url != b.tabs[i].url || a.tabs[i].title != b.tabs[i].title || a.tabs[i].sessionState != b.tabs[i].sessionState
-            || a.tabs[i].tabName != b.tabs[i].tabName || a.tabs[i].tabIcon != b.tabs[i].tabIcon)
+            || a.tabs[i].tabName != b.tabs[i].tabName || a.tabs[i].tabIcon != b.tabs[i].tabIcon || a.tabs[i].byForgetting != b.tabs[i].byForgetting)
             return false;
     return a.lastUsed == b.lastUsed;
 }
@@ -532,6 +532,8 @@ void SharedProfile::ForgetSiteHistory(const std::string& site, const BMessenger&
         std::lock_guard lock(fMutex);
         const auto before = HistoryURLs(fProfile);
         fProfile.ForgetSiteHistory(site);
+        for (auto& window : fSavedWindows) MarkForgotten(window, site);
+        for (auto& [key, window] : fSessions) MarkForgotten(window, site);
         if (fContainerHistories) fContainerHistories->ForgetSite(site);
         removed = RemovedURLs(before, fProfile);
         ClearSavedTabHistory();

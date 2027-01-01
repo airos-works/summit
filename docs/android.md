@@ -1110,7 +1110,10 @@ emulator with a debug build. Run `tools/android/test-spaces.py` with
   the tab on the screen and the frames load again; the other tabs load when
   they are shown. That load is no visit: until the person goes somewhere in the
   tab, it leaves nothing in the history, the typed addresses or the icons.
-  A tab that is restored after the app was ended counts as a visit, as always.
+  The open tab is saved with it (`byForgetting` in the session), so it holds
+  after the app was ended, and for tabs that slept when the site was forgotten.
+  Any other tab that is restored counts as a visit, as always, and so does a
+  closed one that is opened again.
   Clearing the history (a range too, by an extension, or as Summit quits)
   empties Back and Forward of the open and the sleeping normal tabs (#915);
   Forget This Site does it in tabs whose list leads to the site. The page that

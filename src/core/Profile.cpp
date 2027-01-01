@@ -825,6 +825,8 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 Odd([&] {
                     window.tabs = Decode(item.at("tabs"), kMaxWindowTabs, true);
                     DecodeTabStates(item.at("tabs"), window.tabs);
+                    for (size_t i = 0; i < window.tabs.size(); ++i)
+                        if (const auto& tab = item.at("tabs")[i]; tab.is_object()) window.tabs[i].byForgetting = tab.value("byForgetting", json()) == true;
                     Odd([&] { window.selected = item.at("selected").get<size_t>(); });
                     if (window.selected >= window.tabs.size()) window.selected = 0;
                     if (auto pinned = item.find("pinned"); pinned != item.end() && pinned->is_number_unsigned())
@@ -2633,6 +2635,8 @@ std::string Profile::Serialize(uint64_t count) const
         json sessions = json::array();
         for (const auto& window : windows) {
             json item = {{"tabs", EncodeTabs(window.tabs, stateBudget)}, {"selected", window.selected}};
+            for (size_t i = 0; i < window.tabs.size(); ++i)
+                if (window.tabs[i].byForgetting) item["tabs"][i]["byForgetting"] = true;
             if (window.pinned) item["pinned"] = window.pinned;
             for (size_t i = 0; i < std::min(window.pinned, window.pinTargets.size()); ++i)
                 item["pinTargets"].push_back(SyncAuthorizationURL(window.pinTargets[i]) ? "" : WebActionURL(window.pinTargets[i]));
@@ -3307,6 +3311,7 @@ void Profile::RecordClosedSession(std::vector<PageRecord> tabs, bool window, siz
     size_t bytes = 0;
     for (auto& page : tabs) {
         if (page.closedPlace) page.closedPlace = CheckedPlace(*page.closedPlace);
+        page.byForgetting = false; // The person opens it again.
         bytes += page.url.size() + page.title.size() + PlaceBytes(page);
     }
     if (bytes > textLimit) return;
@@ -3483,11 +3488,18 @@ bool Profile::SetDownloadTitle(const std::string& url, int64_t startedMicros, co
     }
     return false;
 }
+void MarkForgotten(WindowSession& window, const std::string& site)
+{
+    for (auto& tab : window.tabs)
+        if (RegistrableDomain(tab.url) == site) tab.byForgetting = true;
+}
+
 size_t Profile::ForgetSiteHistory(const std::string& site)
 {
     if (site.empty()) return 0;
     darkPageSites.Forget([&](const std::string& host) { return RegistrableDomain(host) == site; });
     ForgetClosedPages([&](const PageRecord& page, int64_t) { return RegistrableDomain(page.url) == site; });
+    for (auto& window : windows) MarkForgotten(window, site);
     std::erase_if(typedRedirects, [&](const auto& redirect) {
         return RegistrableDomain(redirect.url) == site || RegistrableDomain(redirect.target) == site;
     });

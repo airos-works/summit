@@ -776,6 +776,7 @@ class Browser private constructor(private val appContext: Context) {
           it.pinned = t.optBoolean("pinned")
           it.pinTarget = t.optString("pinTarget")
           it.takeLabel(t)
+          if (t.optBoolean("byForgetting")) it.byForgetting.begin()
           // No last use (saveSession): its site has not answered yet.
           t.optLong("lastUsed").let { used -> if (used > 0) it.lastUsed = used else it.neverAnswered = it.url.startsWith("https://") }
           it.state = Tab.stateOf(t.opt("state"))
@@ -831,7 +832,7 @@ class Browser private constructor(private val appContext: Context) {
         put(JSONObject().put("url", url).put("title", if (tab.awaitingResponse) "" else tab.title)
           .put("name", tab.name).put("icon", tab.emblem).put("group", grouped.indexOf(tab.group) + 1)
           .put("lastUsed", if (tab.hasAnswered) tab.lastUsed else 0)
-          .put("state", Tab.textOf(tab.sessionState()))
+          .put("state", Tab.textOf(tab.sessionState())).put("byForgetting", tab.byForgetting.quiet)
           .put("container", tab.container?.id ?: 0)
           .put("space", tab.space).put("pinId", tab.pinId)
           .put("pinned", tab.pinned).put("pinTarget", if (tab.awaitingResponse && tab.pinTarget == tab.url) url else tab.pinTarget))
