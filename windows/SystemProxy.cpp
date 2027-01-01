@@ -131,5 +131,7 @@ sync::HelperNetwork WindowsSyncRoute(const network::ProxySettings& proxy, const 
         if (route->proxy.empty()) helper.direct.push_back(host);
         else helper.proxy = route->proxy;
     }
+    // Direct to all of them: the helper refuses exceptions without a proxy.
+    if (helper.proxy.empty()) helper.direct.clear();
     return helper;
 }
