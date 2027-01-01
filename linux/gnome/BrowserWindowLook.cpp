@@ -298,6 +298,11 @@ GtkWidget* BrowserWindow::buildTweaksPanel()
         g_signal_connect(row, "notify::active", G_CALLBACK(toggled), this);
         gtk_list_box_append(GTK_LIST_BOX(list), row);
     };
+    addSwitch("On for this site", !tweak.off, [](AdwSwitchRow* row, GParamSpec*, BrowserWindow* self) {
+        const bool on = adw_switch_row_get_active(row);
+        if (Tab* tab = self->fModel ? self->fModel->find(self->fTweaksTab) : nullptr)
+            browser().look().changeTweak(*tab, [on](summit::PageTweak& tweak) { tweak.off = !on; });
+    });
     addSwitch("Dark", tweak.dark, [](AdwSwitchRow* row, GParamSpec*, BrowserWindow* self) {
         const bool on = adw_switch_row_get_active(row);
         if (Tab* tab = self->fModel ? self->fModel->find(self->fTweaksTab) : nullptr)
@@ -358,7 +363,94 @@ GtkWidget* BrowserWindow::buildTweaksPanel()
         if (Tab* tab = self->fModel ? self->fModel->find(self->fTweaksTab) : nullptr)
             browser().look().changeTweak(*tab, [on](summit::PageTweak& tweak) { tweak.allowCopy = on; });
     });
+    auto* cases = adw_combo_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(cases), "Capitals");
+    auto* caseNames = gtk_string_list_new(nullptr);
+    for (const auto& [label, value] : desktop::kLetterCases)
+        gtk_string_list_append(caseNames, label);
+    adw_combo_row_set_model(ADW_COMBO_ROW(cases), G_LIST_MODEL(caseNames));
+    g_object_unref(caseNames);
+    for (guint i = 0; i < std::size(desktop::kLetterCases); ++i)
+        if (tweak.letterCase == desktop::kLetterCases[i].second)
+            adw_combo_row_set_selected(ADW_COMBO_ROW(cases), i);
+    g_signal_connect(cases, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, BrowserWindow* self) {
+        const guint selected = adw_combo_row_get_selected(row);
+        if (Tab* tab = self->fModel && selected < std::size(desktop::kLetterCases) ? self->fModel->find(self->fTweaksTab) : nullptr)
+            browser().look().changeTweak(*tab, [selected](summit::PageTweak& tweak) { tweak.letterCase = desktop::kLetterCases[selected].second; });
+    }), this);
+    gtk_list_box_append(GTK_LIST_BOX(list), cases);
     gtk_box_append(GTK_BOX(box), list);
+
+    // Colors (#1362): a tint over the page, and filters.
+    auto* colorsTitle = gtk_label_new("Colors");
+    gtk_label_set_xalign(GTK_LABEL(colorsTitle), 0);
+    gtk_widget_add_css_class(colorsTitle, "heading");
+    gtk_box_append(GTK_BOX(box), colorsTitle);
+    auto* colors = gtk_list_box_new();
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(colors), GTK_SELECTION_NONE);
+    gtk_widget_add_css_class(colors, "boxed-list");
+    gtk_widget_set_sensitive(colors, saved);
+    auto* tint = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(tint), "Tint");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(tint), !tweak.tint.empty());
+    auto* choice = gtk_color_dialog_new();
+    gtk_color_dialog_set_with_alpha(choice, FALSE);
+    gtk_color_dialog_set_title(choice, "Tint");
+    auto* color = gtk_color_dialog_button_new(choice);
+    GdkRGBA shade;
+    gdk_rgba_parse(&shade, tweak.tint.empty() ? "#ffc864" : tweak.tint.c_str());
+    gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(color), &shade);
+    gtk_widget_set_valign(color, GTK_ALIGN_CENTER);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(color), GTK_ACCESSIBLE_PROPERTY_LABEL, "Color of the tint", -1);
+    adw_action_row_add_prefix(ADW_ACTION_ROW(tint), color);
+    g_object_set_data(G_OBJECT(color), "summit-tint", tint);
+    g_object_set_data(G_OBJECT(tint), "summit-color", color);
+    auto shaded = +[](GtkWidget* color, GtkWidget* tint, BrowserWindow* self) {
+        const GdkRGBA* shade = gtk_color_dialog_button_get_rgba(GTK_COLOR_DIALOG_BUTTON(color));
+        char text[8];
+        g_snprintf(text, sizeof text, "#%02x%02x%02x", unsigned(shade->red * 255 + 0.5), unsigned(shade->green * 255 + 0.5), unsigned(shade->blue * 255 + 0.5));
+        const std::string chosen = adw_switch_row_get_active(ADW_SWITCH_ROW(tint)) ? text : "";
+        if (Tab* tab = self->fModel ? self->fModel->find(self->fTweaksTab) : nullptr)
+            browser().look().changeTweak(*tab, [chosen](summit::PageTweak& tweak) { tweak.tint = chosen; });
+    };
+    static auto apply_tint = shaded;
+    g_signal_connect(color, "notify::rgba", G_CALLBACK(+[](GtkWidget* color, GParamSpec*, BrowserWindow* self) {
+        auto* tint = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(color), "summit-tint"));
+        // A color chosen is a tint wanted.
+        if (!adw_switch_row_get_active(ADW_SWITCH_ROW(tint)))
+            adw_switch_row_set_active(ADW_SWITCH_ROW(tint), TRUE);
+        else
+            apply_tint(color, tint, self);
+    }), this);
+    g_signal_connect(tint, "notify::active", G_CALLBACK(+[](GtkWidget* tint, GParamSpec*, BrowserWindow* self) {
+        apply_tint(static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(tint), "summit-color")), tint, self);
+    }), this);
+    gtk_list_box_append(GTK_LIST_BOX(colors), tint);
+    for (size_t i = 0; i < std::size(desktop::kTweakScales); ++i) {
+        const auto& scale = desktop::kTweakScales[i];
+        auto* row = adw_action_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), scale.label);
+        gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), FALSE);
+        auto* slider = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, scale.least, scale.most, 5);
+        gtk_range_set_value(GTK_RANGE(slider), tweak.*scale.part);
+        gtk_widget_set_size_request(slider, 180, -1);
+        gtk_widget_set_valign(slider, GTK_ALIGN_CENTER);
+        gtk_scale_set_draw_value(GTK_SCALE(slider), TRUE);
+        gtk_scale_set_value_pos(GTK_SCALE(slider), GTK_POS_RIGHT);
+        gtk_scale_set_format_value_func(GTK_SCALE(slider), +[](GtkScale*, double value, gpointer) { return g_strdup_printf("%d %%", int(value)); }, nullptr, nullptr);
+        if (scale.least < 100 && scale.most > 100)
+            gtk_scale_add_mark(GTK_SCALE(slider), 100, GTK_POS_BOTTOM, nullptr);
+        gtk_accessible_update_property(GTK_ACCESSIBLE(slider), GTK_ACCESSIBLE_PROPERTY_LABEL, scale.label, -1);
+        g_object_set_data(G_OBJECT(slider), "summit-scale", GSIZE_TO_POINTER(i));
+        g_signal_connect(slider, "value-changed", G_CALLBACK(+[](GtkRange* slider, BrowserWindow* self) {
+            const auto& scale = desktop::kTweakScales[GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(slider), "summit-scale"))];
+            if (Tab* tab = self->fModel ? self->fModel->find(self->fTweaksTab) : nullptr)
+                browser().look().changeTweakSoon(*tab, scale.part, int(gtk_range_get_value(slider)));
+        }), this);
+        adw_action_row_add_suffix(ADW_ACTION_ROW(row), slider);
+        gtk_list_box_append(GTK_LIST_BOX(colors), row);
+    }
+    gtk_box_append(GTK_BOX(box), colors);
 
     // Edit Text: this page only, never kept.
     auto* edit = gtk_button_new_with_label("Edit Text");
@@ -469,6 +561,22 @@ GtkWidget* BrowserWindow::buildTweaksPanel()
     gtk_box_append(GTK_BOX(buttons), reset);
     gtk_box_append(GTK_BOX(buttons), apply);
     gtk_box_append(GTK_BOX(box), buttons);
+    auto* files = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    for (const bool save : { true, false }) {
+        auto* button = gtk_button_new_with_label(save ? "Export…" : "Import…");
+        gtk_widget_set_sensitive(button, saved);
+        g_object_set_data(G_OBJECT(button), "summit-save", GINT_TO_POINTER(save));
+        g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton* button, BrowserWindow* self) {
+            Tab* tab = self->fModel ? self->fModel->find(self->fTweaksTab) : nullptr;
+            const bool save = g_object_get_data(G_OBJECT(button), "summit-save");
+            if (auto* popover = gtk_widget_get_ancestor(GTK_WIDGET(button), GTK_TYPE_POPOVER))
+                gtk_popover_popdown(GTK_POPOVER(popover));
+            if (tab)
+                save ? browser().look().exportTweak(*tab) : browser().look().importTweak(*tab);
+        }), this);
+        gtk_box_append(GTK_BOX(files), button);
+    }
+    gtk_box_append(GTK_BOX(box), files);
     if (!saved) {
         auto* note = gtk_label_new("Tweaks are not changed from private windows.");
         gtk_widget_add_css_class(note, "dim-label");

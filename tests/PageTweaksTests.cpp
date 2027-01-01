@@ -29,7 +29,9 @@ static void Looks()
     tweak = SanitizedTweak(tweak);
     const auto sheet = PageTweakStyleSheet(tweak);
     CHECK(sheet.find("filter: contrast(120%) saturate(0%) !important") != sheet.npos && sheet.find("background: #ff8800 !important; opacity: 0.08 ") != sheet.npos
-        && sheet.find("text-transform: uppercase") != sheet.npos);
+        && sheet.find("text-transform: uppercase") != sheet.npos
+        // Code keeps its letters, also what it would inherit.
+        && sheet.find("[contenteditable]) { text-transform: none; }") != sheet.npos);
     PageTweak odd;
     odd.tint = "red;}";
     odd.contrast = 900;

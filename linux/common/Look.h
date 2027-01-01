@@ -61,6 +61,21 @@ struct HiddenElementRow {
     int count = -2;
 };
 
+// The sliders of Page Tweaks (#1362).
+struct TweakScale {
+    const char* label;
+    int summit::PageTweak::*part;
+    int least, most;
+};
+inline constexpr TweakScale kTweakScales[] = {
+    { "Strength of the tint", &summit::PageTweak::tintStrength, summit::kMinimumTweakTint, summit::kMaximumTweakTint },
+    { "Contrast", &summit::PageTweak::contrast, summit::kMinimumTweakColor, summit::kMaximumTweakColor },
+    { "Brightness", &summit::PageTweak::brightness, summit::kMinimumTweakColor, summit::kMaximumTweakColor },
+    { "Saturation", &summit::PageTweak::saturation, 0, summit::kMaximumTweakColor },
+};
+// The choices of Capitals, with what is kept of each.
+inline constexpr std::pair<const char*, const char*> kLetterCases[] = { { "As the page has it", "" }, { "Upper case", "upper" }, { "Lower case", "lower" } };
+
 class Look {
 public:
     explicit Look(Browser&);
@@ -84,6 +99,12 @@ public:
     // Changes the tab's host's tweaks; false when they are not kept (a
     // private window, an off-the-record visit, not a web page).
     bool changeTweak(Tab&, const std::function<void(summit::PageTweak&)>&);
+    // For a slider: the last one of a part counts, a moment after it.
+    void changeTweakSoon(Tab&, int summit::PageTweak::*part, int value);
+    // Export… and Import… (#1362): one site's tweaks in a file. Importing can
+    // be undone; a script from a file is off until the user applies it.
+    void exportTweak(Tab&);
+    void importTweak(Tab&);
     // Reset Site: all of them go, which can be undone for a while.
     void resetTweak(Tab&);
     void saveSiteScript(Tab&, const std::string& host, const std::string& source, bool enabled, bool inPrivate);
@@ -117,6 +138,7 @@ public:
     void seek(Tab&, double seconds);
 
 private:
+    void flushTweaks();
     bool changeTweak(const std::string& host, const std::function<void(summit::PageTweak&)>&);
     struct TabState {
         // Website colours: the colour shown, and whether the page gave it.
@@ -159,6 +181,10 @@ private:
     uint64_t fAudibleOrder = 0;
     uint64_t fWatched = 0;
     guint fWatchSource = 0;
+    // changeTweakSoon's.
+    std::string fSoonHost;
+    std::vector<std::pair<int summit::PageTweak::*, int>> fSoon;
+    guint fSoonSource = 0;
     // Each host's sheet and script now (shared by every page's manager)
     // and their sources.
     struct HostContent {

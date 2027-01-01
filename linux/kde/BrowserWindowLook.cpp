@@ -15,6 +15,9 @@
 #include <QHBoxLayout>
 #include <QImage>
 #include <QLabel>
+#include <QSlider>
+#include <QGridLayout>
+#include <QColorDialog>
 #include <QListWidget>
 #include <QMenu>
 #include <QPixmap>
@@ -162,6 +165,7 @@ void BrowserWindow::showTweaksPanel()
         connect(box, &QCheckBox::toggled, panel, [change, set](bool on) { change([&](summit::PageTweak& tweak) { set(tweak, on); }); });
         layout->addWidget(box);
     };
+    check("On for this site", !tweak.off, [](summit::PageTweak& tweak, bool on) { tweak.off = !on; });
     check("Dark", tweak.dark, [](summit::PageTweak& tweak, bool on) { tweak.dark = on; });
     auto* fontRow = new QHBoxLayout;
     fontRow->addWidget(new QLabel(QStringLiteral("Font:"), panel));
@@ -198,6 +202,81 @@ void BrowserWindow::showTweaksPanel()
     layout->addLayout(sizeRow);
     check("Hide sticky headers", tweak.hideSticky, [](summit::PageTweak& tweak, bool on) { tweak.hideSticky = on; });
     check("Allow copy and paste", tweak.allowCopy, [](summit::PageTweak& tweak, bool on) { tweak.allowCopy = on; });
+    auto* caseRow = new QHBoxLayout;
+    auto* caseLabel = new QLabel(QStringLiteral("Capitals:"), panel);
+    caseRow->addWidget(caseLabel);
+    auto* cases = new QComboBox(panel);
+    caseLabel->setBuddy(cases);
+    for (const auto& [label, value] : desktop::kLetterCases)
+        cases->addItem(QString::fromUtf8(label), QString::fromUtf8(value));
+    cases->setCurrentIndex(std::max(0, cases->findData(qt(tweak.letterCase))));
+    cases->setEnabled(saved);
+    connect(cases, &QComboBox::activated, panel, [change, cases](int index) {
+        const std::string value = cases->itemData(index).toString().toStdString();
+        change([&](summit::PageTweak& tweak) { tweak.letterCase = value; });
+    });
+    caseRow->addWidget(cases, 1);
+    layout->addLayout(caseRow);
+    // Colors (#1362): a tint over the page, and filters.
+    auto* colors = new QGridLayout;
+    auto* tint = new QCheckBox(QStringLiteral("Tint"), panel);
+    tint->setChecked(!tweak.tint.empty());
+    tint->setEnabled(saved);
+    auto* color = new QPushButton(QStringLiteral("Color…"), panel);
+    color->setEnabled(saved);
+    auto shade = std::make_shared<QColor>(tweak.tint.empty() ? QStringLiteral("#ffc864") : qt(tweak.tint));
+    auto paint = [color, shade] {
+        QPixmap swatch(16, 16);
+        swatch.fill(*shade);
+        color->setIcon(QIcon(swatch));
+    };
+    paint();
+    auto shaded = [change, shade, tint] {
+        const std::string chosen = tint->isChecked() ? shade->name().toStdString() : std::string();
+        change([&](summit::PageTweak& tweak) { tweak.tint = chosen; });
+    };
+    connect(tint, &QCheckBox::toggled, panel, shaded);
+    connect(color, &QPushButton::clicked, panel, [panel, tint, shade, paint, shaded] {
+        auto* dialog = new QColorDialog(*shade, panel);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setWindowTitle(QStringLiteral("Tint"));
+        connect(dialog, &QColorDialog::colorSelected, panel, [tint, shade, paint, shaded](const QColor& chosen) {
+            *shade = chosen;
+            paint();
+            // A color chosen is a tint wanted.
+            if (tint->isChecked())
+                shaded();
+            else
+                tint->setChecked(true);
+        });
+        dialog->open();
+    });
+    colors->addWidget(tint, 0, 0);
+    colors->addWidget(color, 0, 1);
+    for (size_t i = 0; i < std::size(desktop::kTweakScales); ++i) {
+        const auto& scale = desktop::kTweakScales[i];
+        const int line = int(i) + 1;
+        auto* label = new QLabel(QString::fromUtf8(scale.label) + QLatin1Char(':'), panel);
+        auto* slider = new QSlider(Qt::Horizontal, panel);
+        slider->setRange(scale.least, scale.most);
+        slider->setSingleStep(5);
+        slider->setPageStep(10);
+        slider->setValue(tweak.*scale.part);
+        slider->setEnabled(saved);
+        label->setBuddy(slider);
+        auto* value = new QLabel(panel);
+        value->setMinimumWidth(value->fontMetrics().horizontalAdvance(QStringLiteral("200 %")));
+        value->setText(QStringLiteral("%1 %").arg(slider->value()));
+        connect(slider, &QSlider::valueChanged, panel, [this, value, part = scale.part](int now) {
+            value->setText(QStringLiteral("%1 %").arg(now));
+            if (Tab* tab = m_model ? m_model->find(m_tweaksTab) : nullptr)
+                browser().look().changeTweakSoon(*tab, part, now);
+        });
+        colors->addWidget(label, line, 0);
+        colors->addWidget(slider, line, 1);
+        colors->addWidget(value, line, 2);
+    }
+    layout->addLayout(colors);
     // Edit Text: this page only, never kept.
     m_tweaksEdit = new QPushButton(QStringLiteral("Edit Text"), panel);
     m_tweaksEdit->setToolTip(QStringLiteral("Lets you change the text of this page (until it is loaded again)"));
@@ -281,6 +360,20 @@ void BrowserWindow::showTweaksPanel()
     buttons->addStretch(1);
     buttons->addWidget(apply);
     layout->addLayout(buttons);
+    auto* files = new QHBoxLayout;
+    for (const bool save : { true, false }) {
+        auto* button = new QPushButton(save ? QStringLiteral("Export…") : QStringLiteral("Import…"), panel);
+        button->setEnabled(saved);
+        connect(button, &QPushButton::clicked, panel, [this, panel, save] {
+            Tab* tab = m_model ? m_model->find(m_tweaksTab) : nullptr;
+            panel->close();
+            if (tab)
+                save ? browser().look().exportTweak(*tab) : browser().look().importTweak(*tab);
+        });
+        files->addWidget(button);
+    }
+    files->addStretch(1);
+    layout->addLayout(files);
     if (!saved) {
         auto* note = new QLabel(QStringLiteral("Tweaks are not changed from private windows."), panel);
         layout->addWidget(note);

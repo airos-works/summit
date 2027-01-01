@@ -212,9 +212,13 @@ std::string PageTweakStyleSheet(const PageTweak& wanted)
                  " height: auto !important; margin: 0 !important; transform: none !important; visibility: visible !important; pointer-events: none !important;"
                  " z-index: 2147483647 !important; -apple-color-filter: none !important; background: " + tweak.tint + " !important; opacity: "
             + (tweak.tintStrength < 10 ? "0.0" : "0.") + std::to_string(tweak.tintStrength) + " !important; } }\n";
-    if (!tweak.letterCase.empty())
-        sheet += "body, body :not(pre, code, kbd, samp, tt, var, math, math *, input, textarea, [contenteditable], [contenteditable] *) { text-transform: "
-            + tweak.letterCase + "case !important; }\n";
+    if (!tweak.letterCase.empty()) {
+        // What is left alone must not inherit it either. Without !important, so
+        // that the page's own rule for its code counts.
+        const std::string spared = ":is(pre, code, kbd, samp, tt, var, math, input, textarea, [contenteditable])";
+        sheet += "body, body :not(" + spared + ", " + spared + " *) { text-transform: " + tweak.letterCase + "case !important; }\n"
+            + "body " + spared + " { text-transform: none; }\n";
+    }
     if (const auto family = TweakFontFamily(tweak.font); !family.empty()) {
         // Not code, maths or icon fonts (Font Awesome, Material Symbols...).
         sheet += "body, body :not(pre, code, kbd, samp, tt, var, math, math *, i, svg, svg *, [class*=\"icon\" i], "

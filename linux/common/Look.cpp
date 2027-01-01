@@ -1,11 +1,13 @@
 // Summit for Linux: website colours (#643), Page Tweaks (#637) and media
 // and call cards (#646); see Look.h.
+#include "FileWork.h"
 #include "common/Look.h"
 
 #include "common/Browser.h"
 #include "WorldScripts.h"
 #include "core/ContentBlockerService.h"
 
+#include <fstream>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -152,6 +154,8 @@ Look::~Look()
     *fAlive = false;
     if (fWatchSource)
         g_source_remove(fWatchSource);
+    if (fSoonSource)
+        g_source_remove(fSoonSource);
     for (auto& [id, window] : fWindows) {
         if (window.wait)
             g_source_remove(window.wait);
@@ -412,8 +416,105 @@ bool Look::changeTweak(Tab& tab, const std::function<void(summit::PageTweak&)>& 
     return !host.empty() && !tab.unrecorded() && changeTweak(host, change);
 }
 
+void Look::changeTweakSoon(Tab& tab, int summit::PageTweak::*part, int value)
+{
+    const std::string host = summit::PageTweakHost(tab.url());
+    if (host.empty() || tab.unrecorded())
+        return;
+    if (host != fSoonHost)
+        flushTweaks();
+    fSoonHost = host;
+    std::erase_if(fSoon, [&](const auto& each) { return each.first == part; });
+    fSoon.emplace_back(part, value);
+    if (!fSoonSource)
+        fSoonSource = g_timeout_add(100, +[](gpointer data) -> gboolean {
+            auto* self = static_cast<Look*>(data);
+            self->fSoonSource = 0;
+            self->flushTweaks();
+            return G_SOURCE_REMOVE;
+        }, this);
+}
+
+void Look::flushTweaks()
+{
+    if (fSoonSource)
+        g_source_remove(std::exchange(fSoonSource, 0));
+    const auto soon = std::exchange(fSoon, { });
+    if (soon.empty())
+        return;
+    changeTweak(fSoonHost, [&](summit::PageTweak& tweak) {
+        for (const auto& [part, value] : soon)
+            tweak.*part = value;
+    });
+}
+
+void Look::exportTweak(Tab& tab)
+{
+    flushTweaks();
+    const std::string host = summit::PageTweakHost(tab.url());
+    const uint64_t window = tab.window().id();
+    if (host.empty() || tab.unrecorded() || !tab.window().delegate())
+        return;
+    if (tweak(host).Empty()) {
+        tab.window().delegate()->notice("There are no tweaks of " + host + " to export.");
+        return;
+    }
+    tab.window().delegate()->chooseFile("Export Page Tweaks", true, host + ".summit-tweaks.json",
+        [this, host, window, text = std::make_shared<std::string>(summit::WritePageTweakFile(host, tweak(host)))](const std::string& path) {
+            if (path.empty())
+                return;
+            WorkOnFile(path, [path, text] { return WriteWholeFile(path, *text); }, [this, host, window, alive = std::weak_ptr(fAlive)](std::string error) {
+                if (const auto here = alive.lock(); here && *here)
+                    fBrowser.tell(window, error.empty() ? "Exported the page tweaks of " + host + "." : "Could not export the page tweaks: " + error);
+            });
+        });
+}
+
+void Look::importTweak(Tab& tab)
+{
+    const uint64_t window = tab.window().id();
+    if (tab.unrecorded() || !tab.window().delegate())
+        return;
+    tab.window().delegate()->chooseFile("Import Page Tweaks", false, { }, [this, window](const std::string& path) {
+        if (path.empty())
+            return;
+        auto read = std::make_shared<std::optional<summit::PageTweakFile>>();
+        WorkOnFile(path, [path, read] {
+            std::ifstream file(path, std::ios::binary);
+            std::string text(summit::kMaximumPageTweakFile + 1, '\0');
+            file.read(text.data(), static_cast<std::streamsize>(text.size()));
+            text.resize(static_cast<size_t>(std::max<std::streamsize>(0, file.gcount())));
+            *read = summit::ReadPageTweakFile(text);
+            return std::string();
+        }, [this, window, read, alive = std::weak_ptr(fAlive)](std::string) {
+            const auto here = alive.lock();
+            if (!here || !*here)
+                return;
+            if (!*read) {
+                fBrowser.tell(window, "This file has no page tweaks that Summit can read.");
+                return;
+            }
+            const auto& [host, imported] = **read;
+            const auto before = tweak(host);
+            if (!changeTweak(host, [&](summit::PageTweak& tweak) { tweak = imported; })) {
+                fBrowser.tell(window, "Too many sites with tweaks.");
+                return;
+            }
+            const std::string said = "Imported the page tweaks of " + host + (imported.script.empty() ? "" : "; their script is off until you apply it");
+            for (const auto& each : fBrowser.windows())
+                if (each->id() == window && each->delegate()) {
+                    each->delegate()->offerUndo(said, [this, host = host, before] {
+                        changeTweak(host, [&](summit::PageTweak& tweak) { tweak = before; });
+                    });
+                    return;
+                }
+        });
+    });
+}
+
 void Look::resetTweak(Tab& tab)
 {
+    fSoon.clear();
     const std::string host = summit::PageTweakHost(tab.url());
     const auto before = tweak(host);
     if (before.Empty() || !changeTweak(tab, [](summit::PageTweak& tweak) { tweak = { }; }) || !tab.window().delegate())
@@ -461,7 +562,7 @@ bool Look::changeTweak(const std::string& host, const std::function<void(summit:
 double Look::textFactor(const std::string& url) const
 {
     const std::string host = summit::PageTweakHost(url);
-    return host.empty() ? 1 : tweak(host).textSize / 100.0;
+    return host.empty() ? 1 : tweak(host).TextSize() / 100.0;
 }
 
 std::string Look::scriptError(const Tab& tab) const
@@ -679,7 +780,7 @@ std::vector<MediaCard> Look::mediaCards(const Window& window)
     auto& windowState = fWindows[window.id()];
     const int64_t now = g_get_monotonic_time() / 1000;
     auto usable = [&](const Tab& tab) {
-        return tab.view() && !tab.crashed() && !window.onScreen(tab) && windowState.fullscreen != tab.id()
+        return tab.view() && !tab.crashed() && fBrowser.mayShow(tab) && !window.onScreen(tab) && windowState.fullscreen != tab.id()
             && !fBrowser.pictureInPicture().showing(tab);
     };
     // The card's tab keeps it while it has media, paused or not; else the
