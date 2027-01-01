@@ -99,6 +99,19 @@ licence at level 2000 for AAC. Hardware HEVC, CBCS and audio at level 3000
 are outside this option. The GPU's ordinary video decoder and its
 protected decoder can have different capabilities.
 
+To check that distinction on the current Windows installation, run the
+following in Windows PowerShell. These are system-wide PlayReady features.
+For ordinary playback, use the D3D11 decoder configurations printed by
+`DecoderBench.exe --adapters` and play a sample with the same profile and bit depth.
+
+```powershell
+$playReady = [Windows.Media.Protection.PlayReady.PlayReadyStatics,Windows.Media.Protection.PlayReady,ContentType=WindowsRuntime]
+'HardwareDRM','HEVC','Aes128Cbc' | ForEach-Object { "$_ = $($playReady::CheckSupportedHardware($_))" }
+```
+
+With `HardwareDRM = True` and `HEVC = False`, try the H.264 CENC test below.
+An ordinary HEVC decoder can work even when PlayReady cannot protect HEVC.
+
 The capability check reads the launch option without starting PlayReady.
 Only after the site's usual permission and proxy checks does Summit ask
 Media Foundation for robustness 3000. If that fails, creating MediaKeys
@@ -190,6 +203,10 @@ returned HTTP 500 from the test server. With the launch option unset,
 both hardware requests were refused without a site prompt. This checks
 the Microsoft test service. Commercial sites choose their own DRM systems.
 
+On that same PC Windows reported hardware DRM support but no protected
+HEVC or AES-128 CBC support. D3D11 offered ordinary HEVC Main and Main 10
+at 3840 × 2160. The 12-second 4K Main 10 clip played without dropped frames.
+
 On a PC with Windows 10 22H2 and Intel UHD Graphics, with Microsoft's test
 server, 25 December 2026:
 
@@ -246,5 +263,7 @@ direct connection a private window asked again. Its temporary store was
 gone by the next launch. Clearing cookies and site data on quit removed
 all four remaining stores.
 
-Protected pictures on Windows 11, other graphics cards, HEVC, a physical
-screen without HDCP and commercial streaming services remain untested.
+The Windows 11 playback tests counted frames and checked playback time.
+Visual inspection of protected pictures on Windows 11, protected HEVC
+playback and a physical screen without HDCP remain unverified. A commercial
+player that requested Widevine did not start playback on the Windows 11 PC.
