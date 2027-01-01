@@ -893,14 +893,35 @@ extension Browser {
     private func checkInspector(port: UInt16) async throws {
         let start = active!
         let page = newTab()
-        let web = page.view
-        web.isInspectable = false // Exercise the Release configuration.
         defer {
-            web.summitInspector?.close()
-            select(start)
-            close(page)
+            if tabs.contains(page) {
+                select(start)
+                close(page)
+            }
             bringForward()
         }
+        try await inspectPage(page, returningTo: start, port: port)
+        let retained = { [weak web = page.existingView] in web != nil }
+        // Queue an earlier round trip through the same content processes.
+        // The tab must detach immediately but its view must outlive this reply.
+        var aliveAtReply: Bool?
+        page.existingView?.pauseAllMediaPlayback { aliveAtReply = retained() }
+        close(page)
+        guard page.existingView == nil else { throw CocoaError(.fileReadUnknown) }
+        for _ in 0..<100 {
+            if aliveAtReply != nil, !retained() { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard aliveAtReply == true, !retained() else {
+            print("Inspector release check failed. Alive at reply:", aliveAtReply as Any, "still alive:", retained())
+            throw CocoaError(.fileReadUnknown)
+        }
+        print("Local Web Inspector opened without remote inspection, protected its tab and released the view after disconnect")
+    }
+
+    private func inspectPage(_ page: Tab, returningTo start: Tab, port: UInt16) async throws {
+        let web = page.view
+        web.isInspectable = false // Exercise the Release configuration.
         page.open("http://127.0.0.1:\(port)/tile/1")
         for _ in 0..<240 {
             if web.window != nil, web.title == "Page 1", page.canExport { break }
@@ -943,7 +964,6 @@ extension Browser {
             try await Task.sleep(for: .milliseconds(50))
         }
         guard !inspector.isConnected, canUnload(page) else { throw CocoaError(.fileReadCorruptFile) }
-        print("Local Web Inspector opened without remote inspection, protected its tab and disconnected")
     }
 
     private func checkWindowTransfers(port: UInt16) async throws {
@@ -2956,7 +2976,7 @@ extension Browser {
             try await checkWindowTransfers(port: port)
             try await checkSmallWindows(port: port)
             try await checkResponsiveDesign(port: port)
-            try await checkInspector(port: port)
+            for _ in 0..<3 { try await checkInspector(port: port) }
             #endif
         }
         catch {

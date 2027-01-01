@@ -16,6 +16,7 @@ extension Tab {
         guard canInspect, let web = existingView, let inspector = web.summitInspector else { return }
         // Enable the local frontend on demand. Do not enable remote
         // inspection or make the page inspectable by another application.
+        usedInspector = true
         web.configuration.preferences.summitDeveloperExtras(true)
         switch action {
         case .tools: inspector.show()

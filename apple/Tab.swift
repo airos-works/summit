@@ -24,6 +24,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     @Published var sound = TabSound()
     @Published var viewport: SummitViewport?
     private(set) var pageContainer: NSView?
+    var usedInspector = false
     var soundRetry: Task<Void, Never>?
     @Published var findText = ""
     #endif
@@ -304,7 +305,20 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         dialog = nil
         observations.removeAll()
         existingView?.stopLoading()
+        #if os(macOS)
+        if let web = existingView, usedInspector {
+            // The local inspector can disconnect before its resource tree
+            // replies arrive. WebKit sends PauseAllMediaPlayback to every
+            // content process. Keep the inspected page alive until those
+            // replies have drained, without retaining the tab or its window.
+            web.pauseAllMediaPlayback { [web] in withExtendedLifetime(web) {} }
+        } else {
+            existingView?.pauseAllMediaPlayback()
+        }
+        usedInspector = false
+        #else
         existingView?.pauseAllMediaPlayback()
+        #endif
         existingView?.navigationDelegate = nil
         existingView?.uiDelegate = nil
         existingView = nil

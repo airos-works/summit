@@ -274,7 +274,11 @@ Sources. The air/OS source viewer has a separate window. Compare opening
 the inspector on a tiled page, docking on different sides, switching
 between windows, selecting an element, viewing the console and inspecting
 a page after it navigates. Private pages, Reader and Sync authorization
-pages are excluded from these commands. Check developer extensions separately.
+pages are excluded from these commands. Close the inspector and immediately
+close its tab, then repeat while closing the whole window. The Mac smoke
+test checks that the tab detaches immediately and the inspected view
+survives a pending reply from WebKit, then gets released. Check developer
+extensions separately.
 
 **Develop → Enter Responsive Design Mode** (⌥⌘R) resizes the focused
 page inside its pane. The device and browser choices use the same code
