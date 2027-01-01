@@ -8,6 +8,7 @@
 #include "Commands.h"
 #include "Profile.h"
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -89,6 +90,22 @@ void SetPolicy(Profile::ShortcutSettings&, std::string_view id, Policy);
 // Every command's keys back to the registry's and every policy to its
 // default.
 void ResetAll(Profile::ShortcutSettings&);
+// "Use Arc's shortcuts" (#1373): the keys of Arc for the commands that are
+// here. Nothing is changed: show `changes` (also the commands that lose their
+// keys) and `left`, and take over `settings` when the person agrees. Reset All
+// goes back. offered: whether this front end has the command.
+struct PresetPlan {
+    struct Change {
+        std::string id, from, to; // keys, "" for none
+    };
+    struct Left {
+        std::string id, keys, why; // as Arc writes them: "Ctrl+1"; a sentence
+    };
+    std::vector<Change> changes;
+    std::vector<Left> left;
+    Profile::ShortcutSettings settings;
+};
+PresetPlan PlanArcPreset(const Profile::ShortcutSettings&, const std::function<bool(std::string_view id)>& offered);
 // What survives a load: editable ids, valid keys, known policies.
 void Sanitize(Profile::ShortcutSettings&);
 

@@ -1,7 +1,10 @@
 // Arc's sidebar file as spaces and pinned tabs (#1039).
 #include "core/Profile.h"
 #include "core/SidebarImport.h"
+#include "TestPosix.h"
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <cstdlib>
 #include <iostream>
 #include <nlohmann/json.hpp>
@@ -254,8 +257,110 @@ static void Many()
     CHECK(done.notes.size() == 1 && done.notes[0] == "9 spaces were left out: Summit has room for 32.");
 }
 
+// The list of links that Arc exports (#1364).
+static void List()
+{
+    const std::string file = "# Home\n\n## Favorites\n- https://mail.example/\n- https://news.example/\n\n## Reading\n- https://read.example/a\n\n### Later\n- https://read.example/b\n- arc://settings\n\n"
+                             "## Favorites\n- https://fav.example/\n\n# Work\n\n## Favorites\n- https://wiki.example/\n- https://wiki.example/\n\n# Work\n\n## Wikis\n- https://wiki.example/\n";
+    std::string error;
+    const auto read = ParseSidebarList(file, &error);
+    CHECK(read && read->list && read->spaces.size() == 3 && read->favorites.empty() && error.empty());
+    CHECK(ListSidebar(*read, {}).Pinned() == 7 && ListSidebar(*read, {}).Folders() == 4 && ListSidebar(*read, {}).left == 1);
+    Profile profile;
+    profile.pinsKept = true;
+    auto done = StoreSidebar(profile, *read);
+    CHECK(Shape(profile, kDefaultSpaceID) == "https://mail.example/ https://news.example/ Reading/ >https://read.example/a >Later/ >>https://read.example/b Favorites/ >https://fav.example/ ");
+    CHECK(Shape(profile, kFavorites).empty() && Shape(profile, Named(profile, "Work")) == "https://wiki.example/ " && Shape(profile, Named(profile, "Work", 1)) == "Wikis/ >https://wiki.example/ ");
+    // Again, also with Windows' line ends and a mark at the start.
+    std::string windows = "\xef\xbb\xbf";
+    for (const char c : file) windows += c == '\n' ? "\r\n" : std::string(1, c);
+    const auto before = profile;
+    done = StoreSidebar(profile, *ParseSidebarList(windows));
+    CHECK(profile.pins == before.pins && profile.spaces == before.spaces && done.pins.empty());
+
+    // As open tabs, when the person says so.
+    SidebarChoice choice { { "Default" } };
+    choice.asOpen = true;
+    profile = {};
+    profile.pinsKept = true;
+    done = StoreSidebar(profile, ChooseSidebar(*read, choice));
+    CHECK(done.pins.empty() && done.tabs.size() == 7 && done.tabs[3].url == "https://read.example/b" && profile.spaces.size() == 3);
+
+    // After Arc's own file nothing comes twice.
+    profile = {};
+    profile.pinsKept = true;
+    StoreSidebar(profile, *ParseSidebar(kFile));
+    done = StoreSidebar(profile, *ParseSidebarList("# Home\n- https://news.example/\n- https://new.example/\n"));
+    CHECK(done.pins.size() == 1 && done.pins.begin()->second.url == "https://new.example/");
+
+    // No such file, with a reason.
+    for (const auto& [text, why] : std::vector<std::pair<std::string, std::string>> { { "", "empty" }, { "\n\n", "empty" }, { "Hello\n", "no list" }, { "## Favorites\n- https://a.example/\n", "no list" },
+             { "# My notes\n\nSome text\n", "Line 3" }, { "# Home\n- https://a.example/\n<html>", "Line 3" }, { "# Home\n", "no links" }, { "\xff\xfe#\0", "no list" }, { "{\"sidebar\":1}", "no list" } }) {
+        error.clear();
+        CHECK(!ParseSidebarList(text, &error) && error.find(why) != std::string::npos);
+    }
+    // Headings in each other without end, and a long list.
+    std::string odd = "# Home\n";
+    for (int i = 2; i < 300; ++i) odd += std::string(i, '#') + " f\n- https://t" + std::to_string(i) + ".example/\n";
+    const auto deep = ParseSidebarList(odd);
+    CHECK(deep && deep->deep > 0 && ListSidebar(*deep, {}).Folders() == 8 && ListSidebar(*deep, {}).Pinned() == 298);
+    odd = "# Home\n";
+    for (int i = 0; i < 21000; ++i) odd += "- https://t" + std::to_string(i) + ".example/\n";
+    CHECK(ParseSidebarList(odd)->over == 1001);
+
+    // From a file, either kind.
+    const auto path = std::filesystem::temp_directory_path() / ("summit-arc-" + std::to_string(getpid()));
+    const auto write = [&](const std::string& text) { std::ofstream(path, std::ios::binary) << text; };
+    write(file);
+    CHECK(ReadSidebarFile(path)->list);
+    write(kFile);
+    CHECK(!ReadSidebarFile(path)->list);
+    write("{\"a\":1}");
+    CHECK(!ReadSidebarFile(path, &error) && error.find("damaged") != std::string::npos);
+    std::filesystem::remove(path);
+    CHECK(!ReadSidebarFile(path, &error) && error.find("could not be read") != std::string::npos);
+}
+
+static void Themes()
+{
+    const auto file = [](const std::string& background, const std::string& items = "") {
+        return R"({"sidebar":{"containers":[{"spaces":[{"id":"S","title":"Work","profile":{"custom":{"_0":{"directoryBasename":"Profile 1"}}},"newContainerIDs":[{"pinned":{}},"P"],"customInfo":{"windowTheme":{"background":)"
+            + background + R"(}}},{"id":"T","title":"Play","profile":{"default":true}}],"items":[)" + items + "]}]}}";
+    };
+    const std::string look = R"({"_0":{"style":{"color":{"_0":{"blendedGradient":{"_0":{"baseColors":[{"red":1,"green":0,"blue":0},{"red":0,"green":0.5,"blue":1.2},"x",{"red":0,"green":1,"blue":0},{"red":0,"green":0,"blue":0}],"modifiers":{"intensityFactor":0.8,"noiseFactor":0.25}}}}}}}})";
+    auto read = ParseSidebar(file("{\"single\":" + look + "}"));
+    CHECK(read && read->spaces[0].theme && !read->spaces[1].theme);
+    const auto theme = *read->spaces[0].theme;
+    CHECK((theme.colors == std::vector<uint32_t> { 0xff0000, 0x0080ff, 0x00ff00 }) && theme.strength == 80 && theme.grain == 25 && theme.color == "red" && ValidTheme(theme));
+    read = ParseSidebar(file(R"({"single":{"_0":{"style":{"color":{"_0":{"blendedSingleColor":{"_0":{"color":{"red":0,"green":0,"blue":1}}}}}}}}})"));
+    CHECK(read->spaces[0].theme->colors.size() == 1);
+    for (const auto* odd : { "3", "{}", "{\"single\":{\"_0\":[]}}", R"({"single":{"_0":{"style":{"color":{"_0":{"blendedGradient":{"_0":{"baseColors":[{"red":"x"}]}}}}}}}})" }) CHECK(!ParseSidebar(file(odd))->spaces[0].theme);
+
+    // Two pages side by side come as tabs beside each other.
+    const std::string split = R"({"id":"P","childrenIds":["a","v","b"],"data":{"itemContainer":{}}},)" + Item("a", "P", "https://a.example/") + "," + Item("b", "P", "https://b.example/")
+        + R"(,{"id":"v","parentID":"P","childrenIds":["l","r"],"data":{"splitView":{"layoutOrientation":"horizontal"}}},)" + Item("r", "v", "https://r.example/", "right") + "," + Item("l", "v", "https://l.example/", "left");
+    read = ParseSidebar(file("{\"single\":" + look + "}", split));
+    Profile profile;
+    profile.pinsKept = true;
+    CHECK((ProfilesForContainers(*read, profile.spaces) == std::vector<std::string> { "Profile 1" }));
+    const auto done = StoreSidebar(profile, *read, {}, {}, kMaxSidebarTabs, { { "Profile 1", 7 } });
+    const auto work = Named(profile, "Work");
+    CHECK(Shape(profile, work) == "t left right t " && profile.spaces.at(work).theme == theme && profile.spaces.at(work).color == "red");
+    CHECK(profile.spaceContainers == (std::map<std::string, uint32_t> { { work, 7 } }) && ProfilesForContainers(*read, profile.spaces).empty());
+    std::string error;
+    CHECK(Profile::FromJSON(nlohmann::json::parse(profile.Serialize()), error).spaces == profile.spaces);
+    CHECK(UndoSidebar(profile, done) && profile.spaceContainers.empty() && profile.pins.empty());
+    // A space of the user's own keeps its colours and its sign-ins.
+    AddSpace(profile.spaces, "Work", "green", "");
+    CHECK(ProfilesForContainers(*read, profile.spaces).empty());
+    StoreSidebar(profile, *read, {}, {}, kMaxSidebarTabs, { { "Profile 1", 7 } });
+    CHECK(profile.spaceContainers.empty() && profile.spaces.at(Named(profile, "Work")).color == "green" && !profile.spaces.at(Named(profile, "Work")).theme);
+}
+
 int main()
 {
+    List();
+    Themes();
     Reading();
     Storing();
     Choosing();

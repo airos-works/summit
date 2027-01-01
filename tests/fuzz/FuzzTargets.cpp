@@ -22,6 +22,7 @@
 #include "core/PageLinks.h"
 #include "core/PageTweaks.h"
 #include "core/PageWatch.h"
+#include "core/SidebarImport.h"
 #include "core/ReleaseSignature.h"
 #include "core/SafeBrowsing.h"
 #include "core/SyncVault.h"
@@ -198,6 +199,20 @@ void WebApp(std::string_view input)
     PlanWebApp(std::string(input));
 }
 
+void ArcSidebar(std::string_view input)
+{
+    for (const auto& sidebar : { importing::ParseSidebar(input), importing::ParseSidebarList(input) }) {
+        if (!sidebar) continue;
+        Profile profile;
+        profile.pinsKept = true;
+        const auto stored = importing::StoreSidebar(profile, *sidebar);
+        for (const auto& [id, pin] : profile.pins)
+            if (!pin.folder && !pin.url.starts_with("http://") && !pin.url.starts_with("https://")) Broken("a pin must be a web page");
+        importing::UndoSidebar(profile, stored);
+        if (!profile.pins.empty() || !profile.spaces.empty()) Broken("Undo must take out all of it");
+    }
+}
+
 void Calculator(std::string_view input)
 {
     if (auto value = Evaluate(input); value && !std::isfinite(*value))
@@ -303,7 +318,7 @@ const std::vector<Target>& Targets()
         { "character-references", CharacterReferences }, { "feed-html", FeedHTML }, { "zip", Zip }, { "extension-manifest", ExtensionManifest }, { "icon", Icon },
         { "svg", Svg }, { "web-app", WebApp }, { "urls", URLs }, { "print-paper", PrintPaper }, { "mcp", McpRequest }, { "signed", Signed },
         { "sync-record", SyncRecord }, { "translation-models", Models }, { "format", Format }, { "source-map", SourceMaps },
-        { "updates", Updates }, { "page-tweaks", PageTweakFile }, { "live-folder", LiveFolder }, { "calculator", Calculator },
+        { "updates", Updates }, { "page-tweaks", PageTweakFile }, { "live-folder", LiveFolder }, { "arc-sidebar", ArcSidebar }, { "calculator", Calculator },
     };
     return targets;
 }

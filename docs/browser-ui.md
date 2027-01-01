@@ -665,6 +665,12 @@ the page. The page answers a Command key it did not use with
 which starts the press-again notice for an "ask" key. The editor is
 `src/ui/ShortcutsPreferences.cpp`.
 
+**Use Arc’s Shortcuts** (#1373, `PlanArcPreset()`) lists the keys that would
+change, also the commands that lose theirs, before it changes any. Keys that the
+system or Summit keeps are left out and named, such as Arc’s Control+1 to 9 for
+spaces where these switch tabs. What was chosen for pages stays. Reset All goes
+back to Summit’s keys, not to ones you had set before.
+
 On Linux (GNOME and KDE, [linux.md](linux.md) "Keyboard shortcuts") the
 same page and keys, kept in the same profile entry. There a page gets only
 the keys of Find (Find Next and Previous go with it), Reload, zoom, Save

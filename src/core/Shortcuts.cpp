@@ -309,6 +309,44 @@ void ResetAll(Profile::ShortcutSettings& settings)
     settings.policies.clear();
 }
 
+// Arc's keys on a Mac, its Command being Mod. Those with Control alone are
+// Ctrl's where Mod is Ctrl, as in Arc for Windows.
+static constexpr std::pair<std::string_view, std::string_view> kArcKeys[] = {
+    { "new-tab", "Mod+T" }, { "close-tab", "Mod+W" }, { "reopen-closed-tab", "Mod+Shift+T" }, { "new-window", "Mod+N" }, { "new-private-window", "Mod+Shift+N" },
+    { "pin-tab", "Mod+D" }, { "clear-space", "Mod+Shift+K" }, { "previous-tab", "Mod+Option+Up" }, { "next-tab", "Mod+Option+Down" },
+    { "previous-space", "Mod+Option+Left" }, { "next-space", "Mod+Option+Right" }, { "compact-mode", "Mod+S" }, { "new-small-window", "Mod+Option+N" },
+    { "focus-address", "Mod+L" }, { "copy-address", "Mod+Shift+C" }, { "copy-markdown", "Mod+Shift+Option+C" }, { "find", "Mod+F" }, { "find-replace", "Mod+Option+F" },
+    { "jump-to-selection", "Mod+J" }, { "back", "Mod+[" }, { "forward", "Mod+]" }, { "reload", "Mod+R" }, { "capture-area", "Mod+Shift+2" },
+    { "save-page", "Mod+Shift+S" }, { "print", "Mod+P" }, { "show-history", "Mod+Y" }, { "downloads", "Mod+Shift+J" }, { "extensions", "Mod+E" },
+    { "view-source", "Mod+Option+U" }, { "developer-tools", "Mod+Option+I" }, { "zoom-in", "Mod++" }, { "zoom-out", "Mod+-" }, { "actual-size", "Mod+0" }, { "preferences", "Mod+," },
+    { "split-view", "Ctrl+Shift+=" }, { "next-pane", "Ctrl+Shift+]" }, { "previous-pane", "Ctrl+Shift+[" },
+    { "space-1", "Ctrl+1" }, { "space-2", "Ctrl+2" }, { "space-3", "Ctrl+3" }, { "space-4", "Ctrl+4" }, { "space-5", "Ctrl+5" }, { "space-6", "Ctrl+6" }, { "space-7", "Ctrl+7" },
+    { "space-8", "Ctrl+8" }, { "space-9", "Ctrl+9" },
+};
+
+PresetPlan PlanArcPreset(const Profile::ShortcutSettings& settings, const std::function<bool(std::string_view)>& offered)
+{
+    PresetPlan plan { {}, {}, settings };
+    for (const auto& [id, arc] : kArcKeys) {
+        if (offered && !offered(id)) continue;
+        std::string keys(arc);
+#if !defined(__HAIKU__)
+        if (keys.starts_with("Ctrl+")) keys.replace(0, 4, "Mod");
+#endif
+        keys = Normalize(keys);
+        if (keys.empty()) plan.left.push_back({ std::string(id), std::string(arc), "Summit’s shortcuts need the Command key." });
+        else if (ShortcutFor(plan.settings, id) != keys)
+            if (const auto done = Assign(plan.settings, id, keys); !done.ok) plan.left.push_back({ std::string(id), keys, done.error });
+    }
+    for (const auto* command : Editable()) {
+        // What the front end doesn't have isn't there to be told of.
+        if (offered && !offered(command->id)) continue;
+        auto from = ShortcutFor(settings, command->id), to = ShortcutFor(plan.settings, command->id);
+        if (from != to) plan.changes.push_back({ std::string(command->id), std::move(from), std::move(to) });
+    }
+    return plan;
+}
+
 void Sanitize(Profile::ShortcutSettings& settings)
 {
     for (auto it = settings.keys.begin(); it != settings.keys.end();) {
