@@ -170,12 +170,12 @@ static std::string Count(size_t count, const char* one, const char* many)
 
 std::string SharedProfile::OwnHistoryText(uint32_t container) const
 {
-    constexpr const char* kLocal = "\nNot synced, and neither are this container's open tabs.";
+    const auto shared = std::string("\n") + kOwnHistoryShared;
     std::lock_guard lock(fMutex);
     const auto* own = fContainerHistories ? fContainerHistories->Find(container) : nullptr;
     if (!own)
-        return std::string("The pages visited here, their suggestions and what is typed into forms are kept apart. Begins empty.") + kLocal;
-    return Count(own->history.size(), "page", "pages") + ", kept apart from the shared history." + kLocal;
+        return "The pages visited here, their suggestions and what is typed into forms are kept apart. Begins empty." + shared;
+    return Count(own->history.size(), "page", "pages") + ", kept apart from the shared history." + shared;
 }
 
 std::string SharedProfile::EndOwnHistoryText(uint32_t container) const

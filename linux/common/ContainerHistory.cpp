@@ -126,10 +126,9 @@ std::string Count(size_t count, const char* one, const char* many)
 
 std::string Browser::ownHistoryText(uint32_t container) const
 {
-    constexpr const char* kLocal = "Not synced, and neither are this container's open tabs.";
     if (!hasOwnHistory(container))
-        return std::string("The pages visited here, their suggestions and what is typed into forms are kept apart. Begins empty. ") + kLocal;
-    return Count(fContainerHistories->Find(container)->history.size(), "page", "pages") + ", kept apart from the shared history. " + kLocal;
+        return std::string("The pages visited here, their suggestions and what is typed into forms are kept apart. Begins empty. ") + summit::kOwnHistoryShared;
+    return Count(fContainerHistories->Find(container)->history.size(), "page", "pages") + ", kept apart from the shared history. " + summit::kOwnHistoryShared;
 }
 
 std::string Browser::endOwnHistoryText(uint32_t container) const

@@ -95,12 +95,15 @@ or are deleted; Return and Escape change nothing.
   **History to clear** chooses one. Clearing on quit, Clear Form History and
   Forget This Site always cover all, and deleting the container deletes its
   history.
-- Its tabs are never written to the archive (Recently Cleaned): they stay open
-  however long they are not used, and when Close Unpinned Tabs of This Space
-  closes them, Undo brings them back, for as long as it is offered.
+- Its tabs are never written to the profile's archive (Recently Cleaned), which
+  other containers share: they stay open however long they are not used, and when
+  Close Unpinned Tabs of This Space closes them, Undo brings them back, for as
+  long as it is offered.
 - Closed tabs, bookmarks, smart folders, zoom, permissions, statistics, icons
-  and the downloads list stay shared. It is not synced, and neither are the
-  open tabs of such a container.
+  and the downloads list stay shared, as the switch says of closed tabs and
+  downloads. A closed tab opens again in its container only, and leaves the list
+  when the container is deleted. An own history is not synced, and neither are
+  the open tabs of such a container.
 - Extensions with the `history` permission see the shared history only; one that
   clears the history clears all. Hardened mode for unfamiliar sites counts
   visits in the shared history only.

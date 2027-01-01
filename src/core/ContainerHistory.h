@@ -28,6 +28,9 @@
 
 namespace summit {
 
+// The switch's second sentence, under what is kept apart.
+constexpr const char* kOwnHistoryShared = "Closed tabs and downloads stay in the shared lists. Not synced, and neither are its open tabs.";
+
 // What the question before a container is deleted says; also for the one in
 // docs/webextensions-containers.md, which lists what stays.
 std::string DeleteContainerText(bool ownHistory);
