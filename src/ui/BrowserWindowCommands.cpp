@@ -414,9 +414,9 @@ std::vector<Suggestion> BrowserWindow::CommandRows(const std::string& typed)
     };
     auto shortcut = [this](std::string_view id) { return CommandShortcut(id); };
     const int64_t now = std::time(nullptr);
-    return fShared->Read([&](const Profile& profile) {
-        return commands::Suggest(typed, where, profile.commandPicks, now, 5, supported, shortcut);
-    });
+    // Not inside Read(): what fits this window may look into the profile too.
+    const auto picks = fShared->Read([](const Profile& profile) { return profile.commandPicks; });
+    return commands::Suggest(typed, where, picks, now, 5, supported, shortcut);
 }
 
 bool HasCommand(std::string_view id)
