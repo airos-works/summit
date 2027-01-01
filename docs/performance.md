@@ -1,5 +1,88 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 2 January 2027 — Speedometer 3.1 and page memory on Linux
+
+The mean Speedometer score rose from **8.300 to 8.404** (+1.25%).
+The updated engine scored higher in 46 of 50 pairs. The mean gain
+was 0.104 points, with a paired 95% confidence interval of 0.082 to
+0.125. The mean gain was 0.096 points when the original ran first
+and 0.111 when the updated engine ran first.
+
+| Engine commit | Mean score | Median | Lowest | Highest |
+| --- | ---: | ---: | ---: | ---: |
+| 0d1af3709 | 8.300 | 8.300 | 8.183 | 8.442 |
+| c6e7474d9 | 8.404 | 8.400 | 8.249 | 8.529 |
+
+The [scores and suite times](speedometer-3.1-wpe-scores-2027-01-02.csv)
+give each run's score and the mean time in milliseconds for each suite.
+Lower times are better. Mean times fell in 19 of 20 suites. TodoMVC-jQuery
+took 390.1 vs 389.3 ms, a difference smaller than its paired standard
+error of 1.4 ms. The suite comparisons are descriptive.
+
+The engines differ in UTF-16 JSON parsing, text width caching and HTML
+fragment parsing. The benchmark exercises the engine through the WPE
+runner. The separate browser measurements below cover history, session
+files and filter indexes.
+
+We used [Speedometer 3.1 at 1386415be](https://github.com/WebKit/Speedometer/tree/1386415be8fef2f6b6bbdbe1828872471c5d802a)
+and [the Linux measurement runner](../tools/pgo/linux.sh) in measure
+mode. The two Linux x86-64 WPE Release builds used WebKit 0a0eae469793
+without LTO or PGO, headless software rendering, a 1280 × 900 viewport
+and the same eight logical CPUs. Each pair used two fresh processes
+in succession, alternating which build ran first. All 100 results
+reported valid scores with tracing off, 20 suites and ten iterations.
+Intervals use Student's t distribution on the paired differences.
+These measurements describe this shared Linux host and build configuration.
+
+### Page process memory during Speedometer
+
+In a [separate 16-pair comparison](speedometer-3.1-wpe-memory-2027-01-02.csv)
+we enabled the benchmark marks and sampled Linux `smaps_rollup` every
+250 ms. We selected the page process by its mark PID and used the
+interval from the first to the last step of each iteration. The mean
+gives each iteration equal weight. The peak is the largest sample across
+the ten iterations. Shorter spikes may go unobserved.
+
+| MiB in the page process | Before | After | Paired change, 95% interval |
+| --- | ---: | ---: | ---: |
+| Mean private | 672.0 | 665.4 | −6.6 [−12.3, −0.9] |
+| Private, first iteration | 359.8 | 360.4 | +0.6 [−10.0, +11.3] |
+| Private, tenth iteration | 741.6 | 722.3 | −19.4 [−32.3, −6.4] |
+| Sampled peak private | 784.5 | 790.2 | +5.7 [−10.5, +21.8] |
+| Mean anonymous | 618.9 | 614.2 | −4.7 [−10.2, +0.7] |
+| Sampled peak anonymous | 730.8 | 738.4 | +7.6 [−8.5, +23.7] |
+
+Private memory sums `Private_Clean` and `Private_Dirty`. Anonymous
+memory overlaps with it. Mean private memory fell in 12 of 16 pairs
+and tenth-iteration private memory in 13 of 16. There was no clear
+change in the peak. These observations exclude other browser processes
+and depend on garbage collection timing and which pages Linux counted
+as shared. Intervals are per measurement, without adjustment for
+multiple comparisons.
+
+### JSON experiments excluded from the final build
+
+The [string benchmark](../tools/bench/pages/json-strings.html) separates
+distinct values from cache hits. We tried transferring newly allocated
+strings directly to JavaScriptCore. We also tested that change with a
+cache that remembered which of two entries was most recently used
+without swapping their text. The [regression test](../tests/engine/web/json-literals.html)
+holds parsed strings and property keys across further cache fills.
+
+On the benchmark page the combination cut mean main-thread CPU from
+17.21 to 15.36 ms for distinct ASCII titles and from 5.67 to 4.97 ms
+for two alternating labels in 24 pairs. Each browser contributed its
+median of nine batches. Both experiments matched the original shell
+on 40,000 generated inputs. A separate check retained 57,344 strings
+across garbage collections.
+
+We left both experiments out. In 24 full Speedometer pairs the combined
+build scored 8.333 vs 8.426 for its control, losing 20 pairs (paired
+standard error 0.019 points). The transfer alone scored 8.343 vs
+8.381 in 20 pairs (paired standard error 0.020). Its observed difference
+was smaller and inconclusive. Both comparisons used c6e7474d9 as the
+control.
+
 ## 1 January 2027 — Parsing alternating HTML rows
 
 The fragment parser can try two slots when repeated attribute lists

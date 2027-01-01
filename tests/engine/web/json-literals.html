@@ -83,6 +83,27 @@ try {
         for (const suffix of ['"', '"abc', '"abc\\', '"\\z"}]', '"x\n"}]', '"x"1}]', '00}]', '2.}]', '4E}]'])
             reject(start + suffix);
     }
+    // Keep the first results alive while later parses replace cache entries.
+    // Exercise both sides of the short-string, search and storage limits.
+    const retained = [];
+    for (const ch of ["a", "é", "文", "\t", "\0", "\ud800"]) {
+        for (const length of [16, 17, 30, 31, 63, 64, 65, 255, 256, 257]) {
+            const rows = Array.from({ length: 96 }, (_, i) => {
+                const suffix = i % 4 ? String(i % 2) : String(i);
+                return { title: ch.repeat(length - suffix.length) + suffix };
+            });
+            const text = JSON.stringify(rows);
+            const parsed = JSON.parse(text);
+            const keys = Object.create(null);
+            for (const row of parsed)
+                keys[row.title] = true;
+            retained.push([text, parsed, keys]);
+        }
+    }
+    for (const [text, rows, keys] of retained) {
+        if (JSON.stringify(rows) !== text || !rows.every(row => keys[row.title]))
+            throw new Error("Retained string changed");
+    }
     document.title = "PASS";
 } catch (error) {
     document.title = "FAIL " + error;
