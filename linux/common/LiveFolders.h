@@ -34,6 +34,12 @@ public:
     void remove(const std::string& id);
     void setCollapsed(const std::string& id, bool);
     void refresh(const std::string& id);
+    // Its own name, or its list's or feed's.
+    std::string name(const summit::live::Folder&) const;
+    // The feeds Summit follows, for a folder's editor: id and title.
+    std::vector<std::pair<std::string, std::string>> feeds() const;
+    // The feeds, their posts or what was read changed (Feeds).
+    void feedsChanged();
     // Selects the tab that shows it, else opens one.
     void open(Window&, const std::string& url, bool background = false);
     // A window's sidebar shows, changed its space or was uncovered: asks for
@@ -43,6 +49,7 @@ public:
     void changed();
 
 private:
+    void readFeeds(bool again);
     void ask(const summit::live::Folder&);
     void tell();
     bool visible(const summit::live::Folder&) const;

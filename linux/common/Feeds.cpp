@@ -5,6 +5,7 @@
 #include "Browser.h"
 #include "Pages.h"
 #include "WorldScripts.h"
+#include "common/LiveFolders.h"
 #include "core/LogText.h"
 #include "core/OwnConnections.h"
 #include "core/ReadingList.h"
@@ -473,6 +474,7 @@ void Feeds::previewFetched(const std::string& url, Response& response)
 void Feeds::changed(bool posts)
 {
     ++fRevision;
+    fBrowser.liveFolders().feedsChanged();
     for (auto& window : fBrowser.windows()) {
         for (auto& tab : window->tabs()) {
             if (!tab->view())

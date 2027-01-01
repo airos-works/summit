@@ -13,6 +13,11 @@ On air/OS the folders are below the vertical tabs (`src/ui/LiveFoldersView`):
 opens a row's page or goes to its tab; the right-click menu refreshes, edits
 and removes a folder. The collapsed sidebar and private windows show none.
 
+On Linux **New Live Folder…** is in the menu of the tab list
+(`linux/common/LiveFolders.cpp`). A feed's folder there reads what the Feeds page
+has, again whenever a feed changes; a post opened from it counts as read, and
+Refresh refreshes the feed.
+
 On Windows they are in the same place; see [windows.md](windows.md#live-folders).
 
 ## What a folder lists

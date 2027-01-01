@@ -24,7 +24,8 @@ const live::Folder* Find(const std::string& id)
     return nullptr;
 }
 
-std::string Name(const live::Folder& folder) { return folder.name.empty() ? live::DefaultName(folder) : folder.name; }
+// (A feed's folder has one list; changed to a site's it begins with Mine.)
+guint ListIndex(const live::Folder& folder) { return folder.service == live::Service::Feed ? 0 : static_cast<guint>(folder.list); }
 
 GtkWidget* Label(const std::string& text, const char* style = nullptr)
 {
@@ -42,16 +43,23 @@ struct FolderDialog : std::enable_shared_from_this<FolderDialog> {
     std::string here; // the window's space
     std::function<void(bool added)> saved;
     AdwDialog* dialog = nullptr;
-    GtkWidget *name, *service, *host, *kind, *list, *query, *space, *problem;
+    GtkWidget *name, *service, *host, *kind, *list, *query, *feed, *drafts, *space, *problem;
+    std::vector<std::pair<std::string, std::string>> feeds;
 
     void read()
     {
         folder.name = gtk_editable_get_text(GTK_EDITABLE(name));
-        folder.service = adw_combo_row_get_selected(ADW_COMBO_ROW(service)) ? live::Service::GitLab : live::Service::GitHub;
+        folder.service = static_cast<live::Service>(adw_combo_row_get_selected(ADW_COMBO_ROW(service)));
         folder.host = gtk_editable_get_text(GTK_EDITABLE(host));
         folder.kind = adw_combo_row_get_selected(ADW_COMBO_ROW(kind)) ? live::Kind::Issues : live::Kind::Pulls;
         folder.list = static_cast<live::List>(adw_combo_row_get_selected(ADW_COMBO_ROW(list)));
         folder.query = gtk_editable_get_text(GTK_EDITABLE(query));
+        folder.hideDrafts = adw_switch_row_get_active(ADW_SWITCH_ROW(drafts));
+        if (folder.service == live::Service::Feed) {
+            const guint chosen = adw_combo_row_get_selected(ADW_COMBO_ROW(feed));
+            folder.query = chosen < feeds.size() ? feeds[chosen].first : std::string();
+            folder.list = live::List::Query;
+        }
         folder.space = adw_combo_row_get_selected(ADW_COMBO_ROW(space)) ? here : "";
     }
     void update()
@@ -59,7 +67,12 @@ struct FolderDialog : std::enable_shared_from_this<FolderDialog> {
         read();
         const bool lab = folder.service == live::Service::GitLab;
         gtk_widget_set_visible(host, lab);
-        gtk_widget_set_visible(query, folder.list == live::List::Query);
+        const bool site = folder.service != live::Service::Feed;
+        gtk_widget_set_visible(kind, site);
+        gtk_widget_set_visible(list, site);
+        gtk_widget_set_visible(drafts, site && folder.kind == live::Kind::Pulls);
+        gtk_widget_set_visible(feed, !site);
+        gtk_widget_set_visible(query, site && folder.list == live::List::Query);
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(query), lab ? "Project, such as group/name" : "Search, such as repo:owner/name label:bug");
         gtk_widget_set_visible(problem, FALSE);
     }
@@ -67,7 +80,9 @@ struct FolderDialog : std::enable_shared_from_this<FolderDialog> {
     {
         read();
         const bool added = folder.id.empty();
-        if (const auto wrong = folders().save(folder); !wrong.empty()) {
+        const bool none = folder.service == live::Service::Feed && feeds.empty();
+        if (const auto wrong = none ? std::string("Summit follows no feed yet. The button for a page's feed, in the address field, adds one.") : folders().save(folder);
+            !wrong.empty()) {
             gtk_label_set_text(GTK_LABEL(problem), wrong.c_str());
             gtk_widget_set_visible(problem, TRUE);
             Announce(GTK_ACCESSIBLE(problem), wrong.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_HIGH);
@@ -122,7 +137,8 @@ void BrowserWindow::editLiveFolder(const std::string& id)
 
     auto* group = adw_preferences_group_new();
     adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(group),
-        "Lists pull requests or issues, asked from the site with the sign-in Summit has there. Refreshed every five minutes while it shows.");
+        "Lists pull requests or issues, asked from the site with the sign-in Summit has there and refreshed every five minutes while it shows, "
+        "or the newest posts of a feed Summit follows.");
     auto choice = [&](const char* title, std::initializer_list<const char*> names, guint selected) {
         auto* row = adw_combo_row_new();
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
@@ -143,11 +159,28 @@ void BrowserWindow::editLiveFolder(const std::string& id)
         adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), row);
         return row;
     };
-    self->service = choice("Service", { "GitHub", "GitLab" }, folder.service == live::Service::GitLab);
+    self->service = choice("Service", { "GitHub", "GitLab", "A feed" }, static_cast<guint>(folder.service));
     self->host = field("Server (empty for gitlab.com)", folder.host);
     self->kind = choice("List", { "Pull or merge requests", "Issues" }, folder.kind == live::Kind::Issues);
-    self->list = choice("Which", { "Mine", "Reviews for me", "Assigned to me", "A search or project" }, static_cast<guint>(folder.list));
-    self->query = field("Search", folder.query);
+    self->list = choice("Which", { "Mine", "Reviews for me", "Assigned to me", "A search or project" }, ListIndex(folder));
+    const bool ofFeed = folder.service == live::Service::Feed;
+    self->query = field("Search", ofFeed ? std::string() : folder.query);
+    self->feeds = folders().feeds();
+    self->feed = choice("Feed", {}, 0);
+    auto* titles = gtk_string_list_new(nullptr);
+    guint followed = self->feeds.empty() || !ofFeed ? 0 : GTK_INVALID_LIST_POSITION;
+    for (guint i = 0; i < self->feeds.size(); ++i) {
+        gtk_string_list_append(titles, self->feeds[i].second.c_str());
+        if (ofFeed && self->feeds[i].first == folder.query)
+            followed = i;
+    }
+    adw_combo_row_set_model(ADW_COMBO_ROW(self->feed), G_LIST_MODEL(titles));
+    g_object_unref(titles);
+    adw_combo_row_set_selected(ADW_COMBO_ROW(self->feed), followed);
+    self->drafts = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(self->drafts), "Hide drafts");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(self->drafts), folder.hideDrafts);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), self->drafts);
     self->name = field("Name (optional)", folder.name);
     self->space = choice("Show in", { "Every space", folder.space.empty() ? "This space" : "One space" }, !folder.space.empty());
     gtk_widget_set_visible(self->space, Browser::shared().spaces().size() > 1);
@@ -235,7 +268,7 @@ void BrowserWindow::liveFoldersChanged()
     };
     for (const auto& folder : shown) {
         const auto& state = folders().state(folder.id);
-        const std::string name = Name(folder);
+        const std::string name = folders().name(folder);
         auto* top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
         auto* head = gtk_button_new();
         gtk_widget_add_css_class(head, "flat");
@@ -271,7 +304,8 @@ void BrowserWindow::liveFoldersChanged()
             g_object_unref(each);
         };
         item("Refresh", "win.live-refresh");
-        item(folder.service == live::Service::GitLab ? "Open the List on GitLab" : "Open the List on GitHub", "win.live-page");
+        item(folder.service == live::Service::Feed ? "Open Feeds" : folder.service == live::Service::GitLab ? "Open the List on GitLab"
+            : "Open the List on GitHub", "win.live-page");
         item("Edit…", "win.live-edit");
         item("Remove", "win.live-remove");
         auto* more = gtk_menu_button_new();
@@ -322,9 +356,11 @@ void BrowserWindow::liveFoldersChanged()
         };
         for (const auto& each : state.rows) {
             const std::string status = live::StateName(each.state);
-            auto* button = row(each.title, status + " · " + each.place, each.url, each.state == live::Row::State::Open ? "success"
+            // A post has its author instead.
+            const bool post = each.state == live::Row::State::Post;
+            auto* button = row(each.title, post ? each.author : status + " · " + each.place, each.url, each.state == live::Row::State::Open ? "success"
                 : each.state == live::Row::State::Closed ? "error" : each.state == live::Row::State::Merged ? "merged" : "dim-label");
-            std::string tip = each.title + "\n" + each.place + " · " + status;
+            std::string tip = post ? each.title : each.title + "\n" + each.place + " · " + status;
             if (!each.author.empty())
                 tip += "\nBy " + each.author;
             if (each.comments > 0)
