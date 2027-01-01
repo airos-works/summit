@@ -12097,7 +12097,7 @@ index 42a08f454800d74ae105fa80b756742858002199..50f93b2e5b8a18ce00b3af0eac14ce25
      return true;
  }
 diff --git a/Source/WebCore/CMakeLists.txt b/Source/WebCore/CMakeLists.txt
-index 2c48fbc2ad8b1392f8501544f8f03b37db982277..20b3f030f014a9cfcb6f4b71f4cc64dcd1b7cf8c 100644
+index 2c48fbc2ad8b1392f8501544f8f03b37db982277..63a2c70dac1f2d105256ece2c49c363388cd7463 100644
 --- a/Source/WebCore/CMakeLists.txt
 +++ b/Source/WebCore/CMakeLists.txt
 @@ -68,6 +68,7 @@ set(WebCore_PRIVATE_INCLUDE_DIRECTORIES
@@ -12186,7 +12186,16 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..20b3f030f014a9cfcb6f4b71f4cc64dc
  set(WebCore_IDL_INCLUDES
      css
      dom
-@@ -592,6 +597,7 @@ set(WebCore_NON_SVG_IDL_FILES
+@@ -510,6 +515,8 @@ set(WebCore_NON_SVG_IDL_FILES
+     Modules/mediacapabilities/MediaCapabilitiesDecodingInfo.idl
+     Modules/mediacapabilities/MediaCapabilitiesEncodingInfo.idl
+     Modules/mediacapabilities/MediaCapabilitiesInfo.idl
++    Modules/mediacapabilities/MediaCapabilitiesKeySystemConfiguration.idl
++    Modules/mediacapabilities/MediaCapabilitiesKeySystemTrackConfiguration.idl
+     Modules/mediacapabilities/MediaConfiguration.idl
+     Modules/mediacapabilities/MediaDecodingConfiguration.idl
+     Modules/mediacapabilities/MediaDecodingType.idl
+@@ -592,6 +599,7 @@ set(WebCore_NON_SVG_IDL_FILES
      Modules/mediastream/RTCErrorEvent.idl
      Modules/mediastream/RTCIceCandidate.idl
      Modules/mediastream/RTCIceCandidateInit.idl
@@ -12194,7 +12203,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..20b3f030f014a9cfcb6f4b71f4cc64dc
      Modules/mediastream/RTCIceCandidateType.idl
      Modules/mediastream/RTCIceComponent.idl
      Modules/mediastream/RTCIceConnectionState.idl
-@@ -618,6 +624,7 @@ set(WebCore_NON_SVG_IDL_FILES
+@@ -618,6 +626,7 @@ set(WebCore_NON_SVG_IDL_FILES
      Modules/mediastream/RTCRtpCodingParameters.idl
      Modules/mediastream/RTCRtpContributingSource.idl
      Modules/mediastream/RTCRtpEncodingParameters.idl
@@ -12202,7 +12211,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..20b3f030f014a9cfcb6f4b71f4cc64dc
      Modules/mediastream/RTCRtpHeaderExtensionParameters.idl
      Modules/mediastream/RTCRtpParameters.idl
      Modules/mediastream/RTCRtpReceiver.idl
-@@ -711,6 +718,23 @@ set(WebCore_NON_SVG_IDL_FILES
+@@ -711,6 +720,23 @@ set(WebCore_NON_SVG_IDL_FILES
      Modules/screen-wake-lock/WakeLockSentinel.idl
      Modules/screen-wake-lock/WakeLockType.idl
  
@@ -12226,7 +12235,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..20b3f030f014a9cfcb6f4b71f4cc64dc
      Modules/speech/SpeechRecognitionErrorEvent.idl
      Modules/speech/SpeechRecognition.idl
      Modules/speech/SpeechRecognitionAlternative.idl
-@@ -2160,6 +2184,7 @@ set(WebCore_SUPPLEMENTAL_IDL_FILES
+@@ -2160,6 +2186,7 @@ set(WebCore_SUPPLEMENTAL_IDL_FILES
  
      html/canvas/CanvasCompositing.idl
      html/canvas/CanvasDrawElementImage.idl
@@ -12234,7 +12243,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..20b3f030f014a9cfcb6f4b71f4cc64dc
      html/canvas/CanvasDrawElementImageOptions.idl
      html/canvas/CanvasDrawImage.idl
      html/canvas/CanvasDrawPath.idl
-@@ -2192,6 +2217,7 @@ set(WebCore_SUPPLEMENTAL_IDL_FILES
+@@ -2192,6 +2219,7 @@ set(WebCore_SUPPLEMENTAL_IDL_FILES
      page/DOMWindow+VisualViewport.idl
      page/Navigator+LoginStatus.idl
      page/Navigator+UserActivation.idl
@@ -12242,7 +12251,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..20b3f030f014a9cfcb6f4b71f4cc64dc
      page/NavigatorCookies.idl
      page/NavigatorGlobalPrivacyControl.idl
      page/NavigatorID.idl
-@@ -2257,6 +2283,69 @@ if (USE_APPLE_INTERNAL_SDK)
+@@ -2257,6 +2285,69 @@ if (USE_APPLE_INTERNAL_SDK)
      )
  endif ()
  
@@ -12312,7 +12321,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..20b3f030f014a9cfcb6f4b71f4cc64dc
  set(WebCore_IDL_FILES
      ${WebCore_NON_SVG_IDL_FILES}
      ${WebCore_SVG_IDL_FILES}
-@@ -2411,6 +2500,9 @@ endif ()
+@@ -2411,6 +2502,9 @@ endif ()
  list(APPEND WebCore_CSS_VALUE_KEYWORDS
      ${WEBCORE_DIR}/css/SVGCSSValueKeywords.in
  )
@@ -12322,7 +12331,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..20b3f030f014a9cfcb6f4b71f4cc64dc
  
  if (ENABLE_WEBGL)
      list(APPEND WebCore_SOURCES
-@@ -2625,6 +2717,26 @@ if (USE_WOFF2)
+@@ -2625,6 +2719,26 @@ if (USE_WOFF2)
      list(APPEND WebCore_LIBRARIES WOFF2::dec)
  endif ()
  
@@ -12349,7 +12358,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..20b3f030f014a9cfcb6f4b71f4cc64dc
  if (USE_XDGMIME)
      list(APPEND WebCore_PRIVATE_INCLUDE_DIRECTORIES "${THIRDPARTY_DIR}/xdgmime/src")
      list(APPEND WebCore_LIBRARIES xdgmime)
-@@ -2632,7 +2744,8 @@ endif ()
+@@ -2632,7 +2746,8 @@ endif ()
  
  if (USE_LIBWEBRTC)
      add_definitions(-DWEBRTC_ALLOW_DEPRECATED_NAMESPACES)
@@ -12359,7 +12368,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..20b3f030f014a9cfcb6f4b71f4cc64dc
          "${THIRDPARTY_DIR}/libwebrtc/Source"
          "${THIRDPARTY_DIR}/libwebrtc/Source/webrtc"
          "${THIRDPARTY_DIR}/libwebrtc/Source/third_party/libvpx/source/libvpx"
-@@ -3081,13 +3194,17 @@ add_custom_command(
+@@ -3081,13 +3196,17 @@ add_custom_command(
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/CSSValueKeywords.cpp)
  
  # Generate code and maps for CSS pseudo class & element selectors.
@@ -12378,7 +12387,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..20b3f030f014a9cfcb6f4b71f4cc64dc
      VERBATIM)
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/SelectorPseudoClassAndCompatibilityElementMap.cpp)
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/SelectorPseudoElementMap.cpp)
-@@ -3095,11 +3212,15 @@ list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentParts.cpp)
+@@ -3095,11 +3214,15 @@ list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentParts.cpp)
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentParts.h)
  
  # Generate user agent styles
@@ -12395,7 +12404,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..20b3f030f014a9cfcb6f4b71f4cc64dc
      VERBATIM)
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentStyleSheetsData.cpp)
  
-@@ -3120,6 +3241,9 @@ if (WebCore_USER_AGENT_SCRIPTS)
+@@ -3120,6 +3243,9 @@ if (WebCore_USER_AGENT_SCRIPTS)
  endif ()
  
  set(FEATURE_DEFINES_JAVASCRIPT "LANGUAGE_JAVASCRIPT ${FEATURE_DEFINES_WITH_SPACE_SEPARATOR}")
@@ -12405,7 +12414,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..20b3f030f014a9cfcb6f4b71f4cc64dc
  
  set(SETTINGS_TEMPLATES
      ${WEBCORE_DIR}/Scripts/SettingsTemplates/InternalSettingsGenerated.cpp.erb
-@@ -3353,6 +3477,19 @@ endif ()
+@@ -3353,6 +3479,19 @@ endif ()
  
  WEBKIT_COMPUTE_SOURCES(WebCore)
  
@@ -12425,7 +12434,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..20b3f030f014a9cfcb6f4b71f4cc64dc
  WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreJSBindings
      PREFIX WebCoreJSBindingsPrefix.h
      PREFIX_LANGUAGES CXX
-@@ -3383,6 +3520,7 @@ WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreAVFoundation
+@@ -3383,6 +3522,7 @@ WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreAVFoundation
  WEBKIT_ADD_PREFIX_HEADER(WebCore WebCorePrefix.h PREFIX_LANGUAGES CXX OBJCXX)
  
  list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
@@ -20624,20 +20633,113 @@ index 3cafcacc3ebb2b339119dd57997a308d11809e78..e23f0c42a42c17ada7058a06135597bc
      NODELETE WEBCORE_EXPORT bool isVersionChangeTransactionFinishingOrFinished(const IDBResourceIdentifier& transactionIdentifier) const;
  
 diff --git a/Source/WebCore/Modules/mediacapabilities/MediaCapabilities.cpp b/Source/WebCore/Modules/mediacapabilities/MediaCapabilities.cpp
-index 15a6fa208a2edeb6fdcb5ea8760c04d3ceb378e5..d677c7515d0b1dd194aef638a7d1b3109e1de258 100644
+index 15a6fa208a2edeb6fdcb5ea8760c04d3ceb378e5..46819443482c3892d7558dfdd0c0f294d4f25407 100644
 --- a/Source/WebCore/Modules/mediacapabilities/MediaCapabilities.cpp
 +++ b/Source/WebCore/Modules/mediacapabilities/MediaCapabilities.cpp
-@@ -25,6 +25,9 @@
+@@ -25,6 +25,16 @@
  
  #include "config.h"
  #include "MediaCapabilities.h"
 +#if USE(SUMMIT)
 +#include "AdvancedPrivacyProtections.h"
 +#endif
++
++#if ENABLE(SUMMIT_WIDEVINE)
++#include "CDM.h"
++#include "DocumentQuirks.h"
++#include "PermissionsPolicy.h"
++#include "Quirks.h"
++#endif
  
  #include "DocumentPage.h"
  #include "JSDOMConvertDictionary.h"
-@@ -260,6 +263,11 @@ void MediaCapabilities::decodingInfo(ScriptExecutionContext& context, MediaDecod
+@@ -228,6 +238,50 @@ static void gatherEncodingInfo(Document& document, PlatformMediaEncodingConfigur
+     PlatformMediaEngineConfigurationFactory::createEncodingConfiguration(WTF::move(configuration), WTF::move(encodingCallback));
+ }
+ 
++#if ENABLE(SUMMIT_WIDEVINE)
++// The platform answers for the codec. An encrypted track also needs usable
++// key-system access, even when the player has already played another track.
++static void checkEncryptedDecodingSupport(Document& document, MediaCapabilitiesDecodingInfo&& info, Ref<DeferredPromise>&& promise)
++{
++    auto& configuration = info.configuration;
++    auto& keys = *configuration.keySystemConfiguration;
++    if (!info.supported || !document.settings().encryptedMediaAPIEnabled() || document.quirks().hasBrokenEncryptedMediaAPISupportQuirk()
++        || keys.keySystem != "com.widevine.alpha"_s || !CDM::supportsKeySystem(keys.keySystem)) {
++        static_cast<MediaCapabilitiesInfo&>(info) = { };
++        promise->resolve<IDLDictionary<MediaCapabilitiesDecodingInfo>>(WTF::move(info));
++        return;
++    }
++
++    MediaKeySystemConfiguration candidate;
++    if (!keys.initDataType.isEmpty())
++        candidate.initDataTypes.append(AtomString { keys.initDataType });
++    candidate.distinctiveIdentifier = keys.distinctiveIdentifier;
++    candidate.persistentState = keys.persistentState;
++    candidate.sessionTypes = keys.sessionTypes;
++    auto capability = [](const String& contentType, const std::optional<MediaCapabilitiesKeySystemTrackConfiguration>& track) {
++        return CDMMediaCapability { contentType, track ? track->robustness : emptyString(), track ? track->encryptionScheme : std::nullopt };
++    };
++    if (configuration.audio)
++        candidate.audioCapabilities.append(capability(configuration.audio->contentType, keys.audio));
++    if (configuration.video)
++        candidate.videoCapabilities.append(capability(configuration.video->contentType, keys.video));
++
++    // As in NavigatorEME, check the configuration without an identity. Only
++    // createMediaKeys() may ask permission and obtain the site's salt.
++    Ref cdm = CDM::create(document, keys.keySystem, { });
++    cdm->getSupportedConfiguration(WTF::move(candidate), [weakDocument = WeakPtr { document }, cdm, info = WTF::move(info), promise = WTF::move(promise)](std::optional<MediaKeySystemConfiguration> supported) mutable {
++        RefPtr document = weakDocument.get();
++        if (!document)
++            return;
++        if (supported)
++            info.keySystemAccess = MediaKeySystemAccess::create(*document, cdm->keySystem(), WTF::move(*supported), cdm.copyRef());
++        else
++            static_cast<MediaCapabilitiesInfo&>(info) = { };
++        promise->resolve<IDLDictionary<MediaCapabilitiesDecodingInfo>>(WTF::move(info));
++    });
++}
++#endif
++
+ void MediaCapabilities::decodingInfo(ScriptExecutionContext& context, MediaDecodingConfiguration&& configuration, Ref<DeferredPromise>&& promiseMoveIn)
+ {
+     Ref promise = WTF::move(promiseMoveIn);
+@@ -255,11 +309,46 @@ void MediaCapabilities::decodingInfo(ScriptExecutionContext& context, MediaDecod
+         return;
+     }
+ 
++#if ENABLE(SUMMIT_WIDEVINE)
++    if (auto& keys = configuration.keySystemConfiguration) {
++        if (configuration.type == MediaDecodingType::WebRTC || (keys->audio && !configuration.audio) || (keys->video && !configuration.video)) {
++            promise->reject(ExceptionCode::TypeError);
++            return;
++        }
++        RefPtr document = dynamicDowncast<Document>(context);
++        if (!document) {
++            promise->reject(ExceptionCode::InvalidStateError);
++            return;
++        }
++        if (!document->isSecureContext() || !PermissionsPolicy::isFeatureEnabled(PermissionsPolicy::Feature::EncryptedMedia, *document)) {
++            promise->reject(ExceptionCode::SecurityError);
++            return;
++        }
++
++        // The key-system configuration stays on the document thread.
++        auto platformConfiguration = toPlatform(MediaDecodingConfiguration { configuration });
++        gatherDecodingInfo(*document, WTF::move(platformConfiguration), [document, configuration = WTF::move(configuration), promise = WTF::move(promise)](PlatformMediaCapabilitiesDecodingInfo&& result) mutable {
++            if (document->advancedPrivacyProtections().contains(AdvancedPrivacyProtections::FingerprintingProtections))
++                result.powerEfficient = false;
++            MediaCapabilitiesDecodingInfo info { fromPlatform(static_cast<PlatformMediaCapabilitiesInfo&&>(result)), WTF::move(configuration) };
++            document->queueTask(TaskSource::MediaElement, [document, info = WTF::move(info), promise = WTF::move(promise)] mutable {
++                checkEncryptedDecodingSupport(*document, WTF::move(info), WTF::move(promise));
++            });
++        });
++        return;
++    }
++#endif
++
+     // 4. Let p be a new promise.
+     // 5. In parallel, run the create a MediaCapabilitiesInfo algorithm with configuration and resolve p with its result.
      // 6. Return p.
  
      PlatformMediaEngineConfigurationFactory::DecodingConfigurationCallback callback = [promise = WTF::move(promise), context = protect(context)](PlatformMediaCapabilitiesDecodingInfo&& info) mutable {
@@ -20649,7 +20751,7 @@ index 15a6fa208a2edeb6fdcb5ea8760c04d3ceb378e5..d677c7515d0b1dd194aef638a7d1b310
          context->queueTask(TaskSource::MediaElement, [promise = WTF::move(promise), info = WTF::move(info)] mutable {
              promise->resolve<IDLDictionary<MediaCapabilitiesDecodingInfo>>(fromPlatform(WTF::move(info)));
          });
-@@ -318,6 +326,11 @@ void MediaCapabilities::encodingInfo(ScriptExecutionContext& context, MediaEncod
+@@ -318,6 +407,11 @@ void MediaCapabilities::encodingInfo(ScriptExecutionContext& context, MediaEncod
      // 6. Return p.
  
      PlatformMediaEngineConfigurationFactory::EncodingConfigurationCallback callback = [promise = WTF::move(promise), context = protect(context)](PlatformMediaCapabilitiesEncodingInfo&& info) mutable {
@@ -20661,6 +20763,171 @@ index 15a6fa208a2edeb6fdcb5ea8760c04d3ceb378e5..d677c7515d0b1dd194aef638a7d1b310
          context->queueTask(TaskSource::MediaElement, [promise = WTF::move(promise), info = WTF::move(info)] mutable {
              promise->resolve<IDLDictionary<MediaCapabilitiesEncodingInfo>>(fromPlatform(WTF::move(info)));
          });
+diff --git a/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesDecodingInfo.h b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesDecodingInfo.h
+index fd025bd4ca59760e39ba2d016de9b85d458bf1bf..2c1d82ca15105768c24d7a932dfc5d5889b7795b 100644
+--- a/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesDecodingInfo.h
++++ b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesDecodingInfo.h
+@@ -29,10 +29,17 @@
+ #include "MediaDecodingConfiguration.h"
+ #include "PlatformMediaCapabilitiesDecodingInfo.h"
+ 
++#if ENABLE(SUMMIT_WIDEVINE)
++#include "MediaKeySystemAccess.h"
++#endif
++
+ namespace WebCore {
+ 
+ struct MediaCapabilitiesDecodingInfo : MediaCapabilitiesInfo {
+     MediaDecodingConfiguration configuration;
++#if ENABLE(SUMMIT_WIDEVINE)
++    RefPtr<MediaKeySystemAccess> keySystemAccess { nullptr };
++#endif
+ };
+ 
+ inline PlatformMediaCapabilitiesDecodingInfo toPlatform(MediaCapabilitiesDecodingInfo&& value)
+@@ -53,5 +60,7 @@ inline MediaCapabilitiesDecodingInfo fromPlatform(PlatformMediaCapabilitiesDecod
+ 
+ } // namespace WebCore
+ 
++#if !ENABLE(SUMMIT_WIDEVINE)
+ template<> inline constexpr bool WTF::isCrossThreadShareable<WebCore::MediaCapabilitiesDecodingInfo> = true;
++#endif
+ 
+diff --git a/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesDecodingInfo.idl b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesDecodingInfo.idl
+index 769624302650990a96d08102649247b9c5d2fd61..57fa37719dbc080f485935094cf8973e5d1a68bb 100644
+--- a/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesDecodingInfo.idl
++++ b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesDecodingInfo.idl
+@@ -29,4 +29,5 @@
+     JSGenerateToJSObject,
+ ] dictionary MediaCapabilitiesDecodingInfo : MediaCapabilitiesInfo {
+     [EnabledBySetting=MediaCapabilitiesExtensionsEnabled] required MediaDecodingConfiguration configuration;
++    [Conditional=SUMMIT_WIDEVINE] required MediaKeySystemAccess? keySystemAccess;
+ };
+diff --git a/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemConfiguration.h b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemConfiguration.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..56605236dcb362974a1e0abfe562f1b60af63f33
+--- /dev/null
++++ b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemConfiguration.h
+@@ -0,0 +1,26 @@
++#pragma once
++
++#if ENABLE(SUMMIT_WIDEVINE)
++
++#include "MediaCapabilitiesKeySystemTrackConfiguration.h"
++#include "MediaKeySessionType.h"
++#include "MediaKeysRequirement.h"
++#include <optional>
++#include <wtf/Vector.h>
++#include <wtf/text/WTFString.h>
++
++namespace WebCore {
++
++struct MediaCapabilitiesKeySystemConfiguration {
++    String keySystem;
++    String initDataType;
++    MediaKeysRequirement distinctiveIdentifier { MediaKeysRequirement::Optional };
++    MediaKeysRequirement persistentState { MediaKeysRequirement::Optional };
++    Vector<MediaKeySessionType> sessionTypes;
++    std::optional<MediaCapabilitiesKeySystemTrackConfiguration> audio;
++    std::optional<MediaCapabilitiesKeySystemTrackConfiguration> video;
++};
++
++} // namespace WebCore
++
++#endif
+diff --git a/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemConfiguration.idl b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemConfiguration.idl
+new file mode 100644
+index 0000000000000000000000000000000000000000..6e857cdb8cafb0b172b5087722b10e52e5521a62
+--- /dev/null
++++ b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemConfiguration.idl
+@@ -0,0 +1,14 @@
++// https://www.w3.org/TR/media-capabilities/#dictdef-mediacapabilitieskeysystemconfiguration
++[
++    Conditional=SUMMIT_WIDEVINE,
++    JSGenerateToJSObject,
++    JSGenerateToNativeObject,
++] dictionary MediaCapabilitiesKeySystemConfiguration {
++    required DOMString keySystem;
++    DOMString initDataType = "";
++    MediaKeysRequirement distinctiveIdentifier = "optional";
++    MediaKeysRequirement persistentState = "optional";
++    [ImplementationDefaultValue=[]] sequence<MediaKeySessionType> sessionTypes;
++    MediaCapabilitiesKeySystemTrackConfiguration audio;
++    MediaCapabilitiesKeySystemTrackConfiguration video;
++};
+diff --git a/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemTrackConfiguration.h b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemTrackConfiguration.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..f75940cc966d450e2b7d1cc62d2d8fea8d37265d
+--- /dev/null
++++ b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemTrackConfiguration.h
+@@ -0,0 +1,18 @@
++#pragma once
++
++#if ENABLE(SUMMIT_WIDEVINE)
++
++#include "MediaKeyEncryptionScheme.h"
++#include <optional>
++#include <wtf/text/WTFString.h>
++
++namespace WebCore {
++
++struct MediaCapabilitiesKeySystemTrackConfiguration {
++    String robustness;
++    std::optional<MediaKeyEncryptionScheme> encryptionScheme;
++};
++
++} // namespace WebCore
++
++#endif
+diff --git a/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemTrackConfiguration.idl b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemTrackConfiguration.idl
+new file mode 100644
+index 0000000000000000000000000000000000000000..b49069d01f8ac15232f3b1b27a49da5ffec4c7e0
+--- /dev/null
++++ b/Source/WebCore/Modules/mediacapabilities/MediaCapabilitiesKeySystemTrackConfiguration.idl
+@@ -0,0 +1,9 @@
++// https://www.w3.org/TR/media-capabilities/#dictdef-mediacapabilitieskeysystemtrackconfiguration
++[
++    Conditional=SUMMIT_WIDEVINE,
++    JSGenerateToJSObject,
++    JSGenerateToNativeObject,
++] dictionary MediaCapabilitiesKeySystemTrackConfiguration {
++    DOMString robustness = "";
++    MediaKeyEncryptionScheme? encryptionScheme = null;
++};
+diff --git a/Source/WebCore/Modules/mediacapabilities/MediaDecodingConfiguration.h b/Source/WebCore/Modules/mediacapabilities/MediaDecodingConfiguration.h
+index e702b8ecaa3872948edc3c3e03b810bf105cc8c5..2b6bb05057d6c01fe82e34d139a3d88c4cec0373 100644
+--- a/Source/WebCore/Modules/mediacapabilities/MediaDecodingConfiguration.h
++++ b/Source/WebCore/Modules/mediacapabilities/MediaDecodingConfiguration.h
+@@ -30,10 +30,17 @@
+ #include "PageIdentifier.h"
+ #include "PlatformMediaDecodingConfiguration.h"
+ 
++#if ENABLE(SUMMIT_WIDEVINE)
++#include "MediaCapabilitiesKeySystemConfiguration.h"
++#endif
++
+ namespace WebCore {
+ 
+ struct MediaDecodingConfiguration : MediaConfiguration {
+     MediaDecodingType type;
++#if ENABLE(SUMMIT_WIDEVINE)
++    std::optional<MediaCapabilitiesKeySystemConfiguration> keySystemConfiguration { std::nullopt };
++#endif
+ };
+ 
+ inline PlatformMediaDecodingConfiguration toPlatform(MediaDecodingConfiguration&& value)
+diff --git a/Source/WebCore/Modules/mediacapabilities/MediaDecodingConfiguration.idl b/Source/WebCore/Modules/mediacapabilities/MediaDecodingConfiguration.idl
+index 562a208e0033d88d7334686543cb9eb08f70d9d0..68c71ec6d14409096eb9c69f5f8913675589da31 100644
+--- a/Source/WebCore/Modules/mediacapabilities/MediaDecodingConfiguration.idl
++++ b/Source/WebCore/Modules/mediacapabilities/MediaDecodingConfiguration.idl
+@@ -30,6 +30,5 @@
+     JSGenerateToNativeObject,
+ ] dictionary MediaDecodingConfiguration : MediaConfiguration {
+   required MediaDecodingType type;
+-  // FIXME: Add support for `keySystemConfiguration`.
+-  // MediaCapabilitiesKeySystemConfiguration keySystemConfiguration;
++  [Conditional=SUMMIT_WIDEVINE] MediaCapabilitiesKeySystemConfiguration keySystemConfiguration;
+ };
 diff --git a/Source/WebCore/Modules/mediarecorder/MediaRecorder.cpp b/Source/WebCore/Modules/mediarecorder/MediaRecorder.cpp
 index d583a5b19a7596eccc65751d8ae6afee26fe742e..984822759d995834fb6ddce318a94c6edbc32234 100644
 --- a/Source/WebCore/Modules/mediarecorder/MediaRecorder.cpp
@@ -36537,7 +36804,7 @@ index e93453006a316a6e85462bd71aa2b7303836de76..1442c0d814c39712fa0a0cecfea78e11
      platform/glib/SelectionData.h
      platform/glib/SystemSettings.h
 diff --git a/Source/WebCore/Sources.txt b/Source/WebCore/Sources.txt
-index 4b6879d20fb7d2ac4a9706d8a4a7d6c131c39029..c3397c519446058268fb0107a1473d8499cb3c61 100644
+index 4b6879d20fb7d2ac4a9706d8a4a7d6c131c39029..6b6b07e71ae91cab7deac7ec4840a6498acaf24d 100644
 --- a/Source/WebCore/Sources.txt
 +++ b/Source/WebCore/Sources.txt
 @@ -385,6 +385,7 @@ Modules/push-api/ServiceWorkerRegistrationPushAPI.cpp
@@ -36639,7 +36906,16 @@ index 4b6879d20fb7d2ac4a9706d8a4a7d6c131c39029..c3397c519446058268fb0107a1473d84
  JSOTPCredentialRequestOptions.cpp
  JSCrypto.cpp
  JSCryptoAesKeyAlgorithm.cpp
-@@ -5005,6 +5033,7 @@ JSQueuingStrategy.cpp
+@@ -4759,6 +4787,8 @@ JSMediaCapabilities.cpp
+ JSMediaCapabilitiesDecodingInfo.cpp
+ JSMediaCapabilitiesEncodingInfo.cpp
+ JSMediaCapabilitiesInfo.cpp
++JSMediaCapabilitiesKeySystemConfiguration.cpp
++JSMediaCapabilitiesKeySystemTrackConfiguration.cpp
+ JSMediaController.cpp
+ JSMediaControlsContextMenuItem.cpp
+ JSMediaControlsHost.cpp
+@@ -5005,6 +5035,7 @@ JSQueuingStrategy.cpp
  JSQueuingStrategySize.cpp
  JSQuotaExceededError.cpp
  JSQuotaExceededErrorOptions.cpp
@@ -36647,7 +36923,7 @@ index 4b6879d20fb7d2ac4a9706d8a4a7d6c131c39029..c3397c519446058268fb0107a1473d84
  JSRTCAnswerOptions.cpp
  JSRTCCertificate.cpp
  JSRTCConfiguration.cpp
-@@ -5022,6 +5051,7 @@ JSRTCErrorDetailType.cpp
+@@ -5022,6 +5053,7 @@ JSRTCErrorDetailType.cpp
  JSRTCErrorEvent.cpp
  JSRTCIceCandidate.cpp
  JSRTCIceCandidateInit.cpp
@@ -36655,7 +36931,7 @@ index 4b6879d20fb7d2ac4a9706d8a4a7d6c131c39029..c3397c519446058268fb0107a1473d84
  JSRTCIceCandidateType.cpp
  JSRTCIceComponent.cpp
  JSRTCIceConnectionState.cpp
-@@ -5049,6 +5079,7 @@ JSRTCRtpCodec.cpp
+@@ -5049,6 +5081,7 @@ JSRTCRtpCodec.cpp
  JSRTCRtpCodecParameters.cpp
  JSRTCRtpContributingSource.cpp
  JSRTCRtpEncodingParameters.cpp
@@ -36663,7 +36939,7 @@ index 4b6879d20fb7d2ac4a9706d8a4a7d6c131c39029..c3397c519446058268fb0107a1473d84
  JSRTCRtpHeaderExtensionParameters.cpp
  JSRTCRtpParameters.cpp
  JSRTCRtpReceiver.cpp
-@@ -5238,6 +5269,9 @@ JSScrollTimelineOptions.cpp
+@@ -5238,6 +5271,9 @@ JSScrollTimelineOptions.cpp
  JSScrollToOptions.cpp
  JSSecurityPolicyViolationEvent.cpp
  JSSecurityPolicyViolationEventDisposition.cpp
@@ -39202,6 +39478,22 @@ index cf87beabfa5586f0c78ce7b551f23dbd4f9b0d59..bd847f3eeca5435f9825d363f22442d3
      if (returnedException) {
          auto throwScope = DECLARE_THROW_SCOPE(vm);
          throwException(&lexicalGlobalObject, throwScope, returnedException);
+diff --git a/Source/WebCore/config.h b/Source/WebCore/config.h
+index ca38f3fc23689057da25962af5dbdd457792b12e..413904f26e27236abbf32a5385cb7c5125536a2a 100644
+--- a/Source/WebCore/config.h
++++ b/Source/WebCore/config.h
+@@ -25,6 +25,11 @@
+ 
+ #include <wtf/Platform.h>
+ 
++// Also used by the generated Media Capabilities bindings.
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(ENCRYPTED_MEDIA)
++#define ENABLE_SUMMIT_WIDEVINE 1
++#endif
++
+ #if PLATFORM(COCOA)
+ #define USE_FILE_LOCK 1
+ #endif
 diff --git a/Source/WebCore/contentextensions/CompiledContentExtension.h b/Source/WebCore/contentextensions/CompiledContentExtension.h
 index f0b17b027bd8ac497a00f3fabc59d55fff098290..69099bae300798218663fcc29f1ec322e5e59d8a 100644
 --- a/Source/WebCore/contentextensions/CompiledContentExtension.h

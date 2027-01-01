@@ -11,7 +11,7 @@
 <div id="log"></div>
 <script>
 // tools/android/test-widevine.py fills this in:
-// tracks: [{file, type, scheme}], certificate, seek, abort, license, pssh.
+// tracks: [{file, type, scheme}], certificate, capabilities, seek, abort, license, pssh.
 const test = /*TEST*/null;
 const video = document.querySelector('video');
 const log = document.querySelector('#log');
@@ -37,6 +37,37 @@ async function license(session, message) {
     return response.arrayBuffer();
 }
 
+// A player can ask about a new track through Media Capabilities even if it
+// used requestMediaKeySystemAccess() to start. Use the second answer to play.
+async function audioAccess(config) {
+    const {contentType, encryptionScheme, robustness} = config.audioCapabilities[0];
+    const media = {type: 'media-source', audio: {contentType, channels: '2', samplerate: 44100}};
+    const keys = {keySystem: system, initDataType: config.initDataTypes[0], sessionTypes: ['temporary'],
+        audio: {encryptionScheme, robustness}};
+    const query = change => navigator.mediaCapabilities.decodingInfo({...media, keySystemConfiguration: {...keys, ...change}});
+    const clear = await navigator.mediaCapabilities.decodingInfo(media);
+    if (!clear.supported || clear.keySystemAccess) throw new Error('bad clear audio result');
+    if (await query({video: {}}).then(() => true, error => error.name !== 'TypeError'))
+        throw new Error('accepted video constraints without video');
+    for (const change of [{keySystem: 'invalid'}, {sessionTypes: ['persistent-license']},
+        {persistentState: 'not-allowed'}, {audio: {robustness: 'HW_SECURE_ALL'}}]) {
+        const info = await query(change);
+        if (info.supported || info.smooth || info.powerEfficient || info.keySystemAccess !== null)
+            throw new Error('bad result for ' + JSON.stringify(change));
+    }
+    let access;
+    for (let i = 0; i < 2; ++i) {
+        const info = await query({});
+        if (!info.supported || info.keySystemAccess?.keySystem !== system)
+            throw new Error('missing Widevine access on query ' + (i + 1));
+        access = info.keySystemAccess;
+        const audio = access.getConfiguration().audioCapabilities[0];
+        if (audio.encryptionScheme !== encryptionScheme || audio.robustness !== robustness)
+            throw new Error('lost audio constraints');
+    }
+    return access;
+}
+
 async function run() {
     if (!navigator.requestMediaKeySystemAccess) return report('FAIL EME unavailable');
     const capabilities = kind => test.tracks.filter(t => t.type.startsWith(kind))
@@ -54,7 +85,9 @@ async function run() {
     }
     step = 'request access';
     // No question yet: many sites only want to know what there is.
-    const access = await navigator.requestMediaKeySystemAccess(system, [config]);
+    const direct = await navigator.requestMediaKeySystemAccess(system, [config]);
+    if (test.capabilities) step = 'decodingInfo';
+    const access = test.capabilities ? await audioAccess(config) : direct;
     const chosen = access.getConfiguration();
     report(`Access granted, identifier ${chosen.distinctiveIdentifier}, state ${chosen.persistentState}`);
     step = 'create keys';

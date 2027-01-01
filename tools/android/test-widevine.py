@@ -48,6 +48,7 @@ def main():
     parser.add_argument("--allow", action="store_true", help="Tap Allow in the permission question")
     parser.add_argument("--block", action="store_true", help="Tap Block; the page must then be refused")
     parser.add_argument("--certificate", action="store_true", help="Give the server's certificate first, as Netflix does")
+    parser.add_argument("--capabilities", action="store_true", help="Obtain access twice through MediaCapabilities for one audio file")
     parser.add_argument("--seek", action="store_true", help="Seek near the end while playing")
     parser.add_argument("--pssh", help="Base64 Widevine PSSH from the manifest for WebM or MP4 without an embedded PSSH")
     parser.add_argument("--abort", action="store_true", help="Call abort() between two files of a kind, as dash.js does")
@@ -56,6 +57,8 @@ def main():
     args = parser.parse_args()
     if not os.environ.get("ANDROID_SERIAL"):
         sys.exit("Set ANDROID_SERIAL to the test device")
+    if args.capabilities and (not args.file or len(args.file) != 1 or not args.file[0][1].startswith("audio/")):
+        parser.error("--capabilities needs one audio file")
     files, tracks = {}, []
     for index, (path, kind, scheme) in enumerate(args.file or DEMO):
         name = f"{index}.mp4"
@@ -65,7 +68,8 @@ def main():
             with urllib.request.urlopen(SHAKA + path, timeout=30) as response:
                 files[name] = response.read(20_000_000)
         tracks.append({"file": name, "type": kind, "scheme": scheme})
-    test = {"tracks": tracks, "certificate": args.certificate, "seek": args.seek, "abort": args.abort, "license": args.license, "pssh": args.pssh}
+    test = {"tracks": tracks, "certificate": args.certificate, "capabilities": args.capabilities,
+            "seek": args.seek, "abort": args.abort, "license": args.license, "pssh": args.pssh}
     page = Path(__file__).with_name("widevine.html").read_text().replace("/*TEST*/null", json.dumps(test)).encode()
     token = "/" + secrets.token_urlsafe(16) + "/"
     messages = []

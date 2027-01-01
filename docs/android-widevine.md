@@ -29,14 +29,21 @@ downloads nor contains a Widevine module, key or certificate.
 - `distinctiveIdentifier` and `persistentState` are always `required`, as in
   Chrome for Android: a site that allows neither is refused.
 
+A player may ask for access again when changing tracks. With a
+`keySystemConfiguration`, `navigator.mediaCapabilities.decodingInfo()` checks
+both the codec and Widevine. A supported result includes a
+`MediaKeySystemAccess` the player can use to create keys. Unsupported
+combinations return `supported: false` and `keySystemAccess: null`.
+
 Whether a service plays also depends on the service, which chooses the browsers
 it serves.
 
 ## Asking the user
 
-`requestMediaKeySystemAccess()` answers without a question, because many sites
-that play nothing protected call it to see what there is. The first
-`createMediaKeys()` asks "SITE wants to play protected video and audio", and says
+Both `requestMediaKeySystemAccess()` and `decodingInfo()` answer without a
+question. Many sites check support even when they play nothing protected.
+The first call to `createMediaKeys()` asks "SITE wants to play protected video
+and audio", and says
 that the site can recognize the browser by the certificate until its data is
 cleared.
 
@@ -136,6 +143,11 @@ again; that is a full build).
   ```sh
   tools/android/test-widevine.py --certificate --pssh "$PSSH" --file audio.mp4 'audio/mp4; codecs="flac"' cenc
   ```
+
+  For one audio file, add `--capabilities` to check clear audio, invalid
+  constraints and unsupported key systems, then ask for Widevine access
+  twice through `decodingInfo()` and play with the second answer. Try both
+  FLAC and AAC (`audio/mp4; codecs="mp4a.40.2"`).
 
   `--abort` calls `abort()` between two files of a kind, as
   dash.js does when it changes the quality.
