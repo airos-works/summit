@@ -227,7 +227,10 @@ int main()
             auto inner = [layout groupTabs:@[ids[3]] into:0 title:@"Notes" parent:group];
             [layout collapse:inner state:YES];
             CHECK([layout rows:ids selected:ids[1].longLongValue].count == 5);
-            CHECK(([[SummitCore openTabs:tabs matching:@"Ideas"] isEqual:@[@1]]));
+            CHECK(([[SummitCore openTabs:tabs matching:@"Ideas" limit:3] isEqual:@[@1]]));
+            CHECK(([[SummitCore openTabs:tabs matching:@"EXAMPLE" limit:3] isEqual:@[@0, @1, @2]]));
+            CHECK(([[SummitCore openTabs:tabs matching:@"example" limit:tabs.count] isEqual:@[@0, @1, @2, @3]]));
+            CHECK(([[SummitCore openTabs:tabs matching:@"IDEAS org/1" limit:tabs.count] isEqual:@[@1]]));
             auto commands = [core commands:@"split view" available:@[@"split-view"] page:YES privateMode:NO];
             CHECK(commands.count == 1 && [commands[0].identifier isEqual:@"split-view"]);
             CHECK(![core commands:@"next pane" available:@[] page:YES privateMode:NO].count);

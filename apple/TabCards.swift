@@ -6,7 +6,19 @@ import WebKit
 // navigations, closing a tab or clearing history cannot reuse a previous image.
 @MainActor
 final class TabCards: ObservableObject {
-    @Published private(set) var detail: Int64?
+    private enum Preview: Equatable {
+        case tab(Int64)
+        case group(Int64)
+    }
+    @Published private var preview: Preview?
+    var detail: Int64? {
+        if case .tab(let number) = preview { return number }
+        return nil
+    }
+    var group: Int64? {
+        if case .group(let number) = preview { return number }
+        return nil
+    }
     @Published private(set) var switcher = false
     private(set) var recent: [Int64] = []
     private var pendingDetail: Task<Void, Never>?
@@ -14,7 +26,7 @@ final class TabCards: ObservableObject {
     private var pictures: [UUID: (NSImage, Int)] = [:]
     private var age: [UUID] = []
     private var generation = 0
-    private(set) var locked = false
+    @Published private(set) var locked = false
 
     func selected(_ tab: Tab) {
         recent.removeAll { $0 == tab.number }
@@ -71,27 +83,54 @@ final class TabCards: ObservableObject {
     func dismissDetail() {
         pendingDetail?.cancel()
         pendingDetail = nil
-        locked = false
-        if detail != nil { detail = nil }
+        if locked { locked = false }
+        if preview != nil { preview = nil }
     }
 
     func show(_ tab: Tab) {
         guard let browser = tab.browser, browser.active.hidden == tab.hidden else { return }
         dismissDetail()
         locked = true
-        detail = tab.number
+        preview = .tab(tab.number)
     }
 
     func hover(_ tab: Tab, inside: Bool) {
         guard !locked, let browser = tab.browser, browser.core.hoverCards, browser.layout.cycleCurrent == 0,
               browser.active.hidden == tab.hidden, browser.panel == nil else { return }
+        hover(.tab(tab.number), in: browser, inside: inside)
+    }
+
+    func showGroup(_ number: Int64, in browser: Browser) {
+        guard !browser.groupPages(number).isEmpty else { return }
         pendingDetail?.cancel()
-        if inside && detail != nil { detail = tab.number; return }
-        pendingDetail = Task { [weak self, weak tab] in
-            try? await Task.sleep(for: .milliseconds(inside ? 450 : 200))
-            guard !Task.isCancelled, let self, let tab else { return }
-            if inside { detail = tab.number }
-            else if detail == tab.number { dismissDetail() }
+        locked = true
+        preview = .group(number)
+    }
+
+    func hoverGroup(_ number: Int64, in browser: Browser, inside: Bool) {
+        guard !locked else { return }
+        hover(.group(number), in: browser, inside: inside)
+    }
+
+    private func hover(_ target: Preview, in browser: Browser, inside: Bool) {
+        pendingDetail?.cancel()
+        pendingDetail = Task { [weak self, weak browser] in
+            let delay = inside ? (self?.preview == nil ? 450 : 0) : 200
+            try? await Task.sleep(for: .milliseconds(delay))
+            guard !Task.isCancelled, let self, let browser, !locked else { return }
+            if !inside {
+                if preview == target { dismissDetail() }
+                return
+            }
+            guard browser.panel == nil, browser.layout.cycleCurrent == 0 else { return }
+            switch target {
+            case .tab(let id):
+                guard browser.tabByID(id)?.hidden == browser.active.hidden else { return }
+            case .group(let id):
+                guard browser.nativeWindow?.isKeyWindow == true, NSEvent.pressedMouseButtons == 0,
+                      !browser.groupPages(id).isEmpty else { return }
+            }
+            if preview != target { preview = target }
         }
     }
 
@@ -181,7 +220,7 @@ private struct TabKeys: NSViewRepresentable {
                 }
                 return event
             }
-            if event.keyCode == 53 && (browser.layout.cycleCurrent != 0 || cards.detail != nil) {
+            if event.keyCode == 53 && (browser.layout.cycleCurrent != 0 || cards.detail != nil || cards.group != nil) {
                 cards.dismissDetail()
                 cards.finish(browser, commit: false)
                 return nil
@@ -301,6 +340,20 @@ struct CardOverlay: View {
                     .frame(maxWidth: min(940, box.size.width - 80), maxHeight: min(520, box.size.height - 80))
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 17))
                 }
+            } else if let id = cards.group,
+                      let group = browser.layout.groups(browser.visibleTabs.numbers).first(where: { $0.number == id }) {
+                let anchor = bounds[id].map { box[$0] }
+                let width = min(312, box.size.width)
+                let height = min(84 + 28 * CGFloat(min(group.count, 12)), box.size.height)
+                let x = anchor.map { browser.verticalTabs ? $0.maxX + width / 2 : $0.midX } ?? box.size.width / 2
+                let y = anchor.map { browser.verticalTabs ? $0.minY + height / 2 : $0.maxY + height / 2 } ?? box.size.height / 2
+                if cards.locked {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { cards.dismissDetail() }
+                }
+                GroupPanel(browser: browser, group: group, locked: cards.locked).id(id)
+                    .frame(width: width, height: height)
+                    .position(x: max(width / 2, min(box.size.width - width / 2, x)),
+                              y: max(height / 2, min(box.size.height - height / 2, y)))
             } else if let id = cards.detail, let tab = browser.tabByID(id), tab.hidden == browser.active.hidden {
                 let anchor = bounds[id].map { box[$0] }
                 let vertical = browser.verticalTabs
@@ -311,6 +364,9 @@ struct CardOverlay: View {
             }
         }
         .background(TabKeys(browser: browser).frame(width: 0, height: 0))
+        .onChange(of: browser.panel) { _, panel in
+            if panel != nil { cards.dismissDetail() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
             cards.dismissDetail()
             cards.finish(browser, commit: false)

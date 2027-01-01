@@ -688,7 +688,7 @@ private struct Chrome: View {
         let tabs = browser.tabs.filter {
             $0 !== tab && $0.hidden == tab.hidden && $0.page != nil && !SummitCore.isSyncAuthorization($0.address)
         }
-        return SummitCore.openTabs(tabs.compactMap(\.page), matching: text).map { tabs[$0.intValue] }
+        return SummitCore.openTabs(tabs.compactMap(\.page), matching: text, limit: 3).map { tabs[$0.intValue] }
     }
 
     @ViewBuilder private var suggestions: some View {

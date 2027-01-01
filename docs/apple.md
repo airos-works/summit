@@ -496,6 +496,13 @@ You can also type **Undo Tab Change** or **Redo Tab Change** in the address
 field. Removing a custom name shows the latest page title, even if the
 page changed after the edit.
 
+On Mac, rest the pointer on a collapsed group or choose **List Tabs
+in Group** from its menu. The list includes nested groups. Hovering
+leaves the keyboard with the page. Click the filter or use the menu
+to start typing. Each word must match the tab label or address. Use
+Up and Down to choose a match, Return to switch and Escape to dismiss.
+Selecting a tab leaves the group collapsed.
+
 Drag a group header along the strip or sidebar. Drop on the first or
 second half of a tab to place the group before or after it. The middle
 half of another header nests the group inside it. Use either end of the

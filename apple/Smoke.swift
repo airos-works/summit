@@ -409,8 +409,17 @@ extension Browser {
         throw CocoaError(.fileReadUnknown)
     }
 
-    private func clickLink(in view: WKWebView, modifiers: NSEvent.ModifierFlags = []) async throws {
-        guard let window = view.window else { throw CocoaError(.fileReadUnknown) }
+    private func clickLink(in view: WKWebView, modifiers: NSEvent.ModifierFlags = [], line: Int = #line) async throws {
+        // Selecting a tab schedules SwiftUI to attach it. Evaluating a script
+        // can already succeed while the view is still off screen.
+        for _ in 0..<100 {
+            if view.window != nil, !view.visibleRect.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard let window = view.window, !view.visibleRect.isEmpty else {
+            print("Link test at line \(line) has no visible web view")
+            throw CocoaError(.fileReadUnknown)
+        }
         let point = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: modifiers,
@@ -1232,12 +1241,17 @@ extension Browser {
         }
         try await clickLink(in: tab.view)
         for _ in 0..<200 {
-            if active !== tab, active.existingView?.title == "Page 4" { break }
+            // WebKit's title can arrive before the tab observer publishes it.
+            if active !== tab, active.existingView?.title == "Page 4", active.title == "Page 4" { break }
             try await Task.sleep(for: .milliseconds(50))
         }
-        guard active !== tab, active !== start, active.title == "Page 4", active.pinID.isEmpty,
+        guard active !== tab, active !== start, active.existingView?.title == "Page 4",
+              active.title == "Page 4", active.pinID.isEmpty,
               active.container == tab.container, tab.address == pin.page.address else {
-            print("Cross-site link did not leave the pinned page in place")
+            print("Cross-site pin check failed, new tab=\(active !== tab && active !== start), "
+                  + "view title=\(active.existingView?.title == "Page 4"), tab title=\(active.title == "Page 4"), "
+                  + "unpinned=\(active.pinID.isEmpty), same container=\(active.container == tab.container), "
+                  + "pin unchanged=\(tab.address == pin.page.address)")
             throw CocoaError(.fileReadCorruptFile)
         }
         userClose(active)
@@ -2333,6 +2347,55 @@ extension Browser {
             throw CocoaError(.fileReadCorruptFile)
         }
         print("Group drag verified tab and group providers, nesting, order, undo, redo, stale membership and private boundaries")
+        #if os(macOS)
+        // A group list includes children of folded subgroups, even when
+        // name and icon were set before the first page loaded.
+        customize(b, name: "Field notes", icon: "FN")
+        customize(c, name: "Lab notes", icon: "")
+        add(secret, to: 0, title: "Private")
+        cards.showGroup(layout.groupOf(secret.number), in: self)
+        guard cards.group == nil, groupPages(outer, matching: "  ") == [a, b, c],
+              groupPages(outer, matching: "NOTES") == [b, c],
+              groupPages(outer, matching: "notes field") == [b],
+              groupPages(outer, matching: "absent").isEmpty else { throw CocoaError(.fileReadUnknown) }
+        cards.showGroup(outer, in: self)
+        guard cards.group == outer, cards.locked, active === start else { throw CocoaError(.fileReadUnknown) }
+        func searchField(_ view: NSView) -> GroupSearchField? {
+            if let field = view as? GroupSearchField { return field }
+            for child in view.subviews {
+                if let field = searchField(child) { return field }
+            }
+            return nil
+        }
+        guard let root = nativeWindow?.contentView else { throw CocoaError(.fileReadUnknown) }
+        for _ in 0..<60 {
+            if searchField(root)?.currentEditor() != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard let field = searchField(root), let editor = field.currentEditor() as? NSTextView,
+              nativeWindow?.firstResponder === editor, let delegate = field.delegate else {
+            print("Group filter focus failed, presented=\(cards.group == outer), locked=\(cards.locked), "
+                  + "attached=\(searchField(root)?.window != nil), key=\(nativeWindow?.isKeyWindow == true), "
+                  + "editing=\(searchField(root)?.currentEditor() != nil), "
+                  + "responder=\(String(describing: nativeWindow?.firstResponder.map { type(of: $0) }))")
+            throw CocoaError(.fileReadUnknown)
+        }
+        editor.insertText("notes", replacementRange: editor.selectedRange())
+        try await Task.sleep(for: .milliseconds(150))
+        guard editor.string == "notes",
+              delegate.control?(field, textView: editor, doCommandBy: #selector(NSResponder.moveDown(_:))) == true else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        guard delegate.control?(field, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:))) == true else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        guard cards.group == nil, !cards.locked, active === c,
+              stripRows.contains(where: { $0.header && $0.number == child && $0.collapsed }) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        print("Group list verified folded children, blank tabs, private exclusion, filter focus, word matching, Down and Return")
+        #endif
     }
 
     // Verify the actual web views in the scene, not just the layout model.

@@ -385,7 +385,7 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 - (NSArray<SummitCommand *> *)commands:(NSString *)typed available:(NSArray<NSString *> *)available
     page:(BOOL)page privateMode:(BOOL)hidden;
 - (void)pickCommand:(NSString *)identifier typed:(NSString *)typed;
-+ (NSArray<NSNumber *> *)openTabs:(NSArray<SummitPage *> *)pages matching:(NSString *)typed;
++ (NSArray<NSNumber *> *)openTabs:(NSArray<SummitPage *> *)pages matching:(NSString *)typed limit:(NSUInteger)limit;
 @property(nonatomic) BOOL verticalTabs;
 @property(nonatomic) BOOL compactMode;
 @property(nonatomic) BOOL verticalTabsCollapsed;

@@ -56,7 +56,7 @@ list(APPEND resources
 
 list(APPEND interface PageCapture.swift Spaces.swift SpaceTheme.swift Containers.swift)
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    list(APPEND interface ResponsiveDesign.swift
+    list(APPEND interface GroupPanel.swift ResponsiveDesign.swift
         DeveloperTools.swift LinkMenu.swift PageEditing.swift PageExport.swift SmallWindow.swift TabSound.swift WindowChrome.swift)
 else()
     list(APPEND resources PrivacyInfo.xcprivacy)

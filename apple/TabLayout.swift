@@ -329,6 +329,14 @@ struct GroupActions: View {
     private var first: Tab? { browser.groupMembers(number).first }
 
     var body: some View {
+        #if os(macOS)
+        if first?.hidden == browser.active.hidden {
+            Button("List Tabs in Group", systemImage: "list.bullet") {
+                browser.panel = nil
+                browser.cards.showGroup(number, in: browser)
+            }
+        }
+        #endif
         Button("New Tab in Group", systemImage: "plus") {
             if let first {
                 let tab = browser.newTab(hidden: first.hidden, source: first)
@@ -480,6 +488,9 @@ struct GroupChip: View {
     }
     var body: some View {
         Button {
+            #if os(macOS)
+            browser.cards.dismissDetail()
+            #endif
             browser.layout.collapse(group.number, state: !group.collapsed)
             browser.layoutChanged()
         } label: {
@@ -501,6 +512,12 @@ struct GroupChip: View {
         .accessibilityLabel(group.path)
         .contextMenu { GroupActions(browser: browser, group: group) }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+        #if os(macOS)
+        .anchorPreference(key: CardBounds.self, value: .bounds) { [group.number: $0] }
+        .onHover { inside in
+            if group.collapsed { browser.cards.hoverGroup(group.number, in: browser, inside: inside) }
+        }
+        #endif
         .draggable(browser.groupDrag(group.number))
         .overlay {
             if targeted {

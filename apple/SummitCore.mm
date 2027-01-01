@@ -1412,13 +1412,13 @@ return true;
     [self save];
 }
 
-+ (NSArray<NSNumber *> *)openTabs:(NSArray<SummitPage *> *)pages matching:(NSString *)typed
++ (NSArray<NSNumber *> *)openTabs:(NSArray<SummitPage *> *)pages matching:(NSString *)typed limit:(NSUInteger)limit
 {
     std::vector<OpenTab> tabs;
     for (SummitPage *page in pages)
         tabs.push_back({ int64_t(tabs.size()), Native(page.address), Native(page.tabName) + " " + Native(page.title), {} });
     AddressMatches matches;
-    AddOpenTabs(matches, tabs, Native(typed), 3);
+    AddOpenTabs(matches, tabs, Native(typed), limit);
     auto result = [NSMutableArray<NSNumber *> array];
     for (const auto& match : matches.pages) [result addObject:@(match.tabID)];
     return result;
