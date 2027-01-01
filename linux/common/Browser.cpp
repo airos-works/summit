@@ -2683,7 +2683,7 @@ std::string Browser::open(WPEDisplay* display)
     loadContainers();
     // What containers left that were deleted by an older version.
     if (const auto list = fProfileWritable ? sincelastvisit::ReadContainerList(fDataDir / "containers" / "containers.json") : std::nullopt)
-        forgetContainerTabs([&](uint32_t id) { return list->Gone(id); });
+        forgetContainers([&](uint32_t id) { return list->Gone(id); });
     openContainerHistories();
     resolveContainerRules();
     fTabCards = std::make_unique<TabCards>(*this);

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <set>
 #include <string>
@@ -31,6 +32,9 @@ void Start(const std::filesystem::path& cacheFolder);
 // Of the folder Start() was given; nothing before that.
 void Remove(const Removal&);
 
+// Those of containers that are gone.
+void RemoveContainers(const std::function<bool(uint32_t container)>& gone);
+
 // Before what is cleared at quit: the engine can write no more in this run. It
 // writes a script some seconds after it ran, in another process, and would do
 // so behind the clearing. The folder gets another name, which Remove() then
@@ -39,6 +43,7 @@ void Seal();
 
 // The work of Remove().
 void RemoveIn(const std::filesystem::path& folder, const Removal&);
+void RemoveContainersIn(const std::filesystem::path& folder, const std::function<bool(uint32_t container)>& gone);
 
 // The site and container of a folder's name; none: not one of the engine's.
 struct Owner {

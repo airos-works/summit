@@ -28,6 +28,10 @@
 
 namespace summit {
 
+// What the question before a container is deleted says; also for the one in
+// docs/webextensions-containers.md, which lists what stays.
+std::string DeleteContainerText(bool ownHistory);
+
 // One owner, which serializes the calls; a thread of its own writes the files.
 class ContainerHistories {
 public:

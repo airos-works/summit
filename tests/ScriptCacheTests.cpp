@@ -61,6 +61,15 @@ int main()
     }
     {
         Files files;
+        const auto apart = File("e1/1000000000003/SITE/one.script"), other = File("e1/1000000000004/SITE/one.script"), own = File("e1/1/SITE/one.script");
+        RemoveContainersIn(gRoot, [](uint32_t container) { return container != 4; });
+        Check(!fs::exists(files.contained) && !fs::exists(apart), "those of containers that are gone");
+        Check(fs::exists(other) && fs::exists(own) && fs::exists(files.a) && fs::exists(files.b) && fs::exists(files.foreign), "others stay");
+        fs::remove_all(gRoot / "e1" / "1000000000004");
+        fs::remove_all(gRoot / "e1" / "1");
+    }
+    {
+        Files files;
         RemoveIn(gRoot, { 0, { }, { "a.example" }, 0 });
         Check(fs::exists(files.a) && !fs::exists(files.b) && fs::exists(files.contained), "all but the kept sites");
     }

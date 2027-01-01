@@ -223,7 +223,7 @@ the page, so that its text never reaches the browser's process.
     containers, as its cookies are apart. Deleting a container, or the end of a
     temporary one, forgets its pages. At start Summit forgets those of containers
     that are no longer in the list, as older versions left them, but only when it
-    could read the whole list. A new container begins without any. (Linux and
+    could read the whole list and no lost one lies beside it. A new container begins without any. (Linux and
     air/OS. On Windows and Android containers can't be deleted.)
 
   What the page can't see: the counter's contents (a closed shadow root), the

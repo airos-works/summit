@@ -8,6 +8,8 @@
 // reach Browser::containersChanged).
 #include "Browser.h"
 
+#include "ScriptCache.h"
+
 #include "core/ContainerHistory.h"
 #include "core/ContainerRules.h"
 #include "core/LinkPrivacy.h"
@@ -460,7 +462,7 @@ void Browser::removeUnusedTemporaryContainers()
 void Browser::forgetContainerRecords(uint32_t id)
 {
     fSinceLastVisit->forgetContainer(id);
-    forgetContainerTabs([id](uint32_t container) { return container == id; });
+    forgetContainers([id](uint32_t container) { return container == id; });
 }
 
 bool Browser::containerGone(uint32_t id) const
@@ -468,11 +470,14 @@ bool Browser::containerGone(uint32_t id) const
     return id && !findContainer(id);
 }
 
-void Browser::forgetContainerTabs(const std::function<bool(uint32_t container)>& gone)
+void Browser::forgetContainers(const std::function<bool(uint32_t container)>& gone)
 {
     std::erase_if(fClosedContainers, [&](const auto& entry) { return gone(entry.second.container); });
+    std::erase_if(fAllowedContainerCertificates, [&](const auto& entry) { return gone(entry.first); });
+    scriptcache::RemoveContainers(gone);
     if (!fProfile.ForgetContainers(gone))
         return;
+    refreshSpaces();
     saveSoon();
     if (fExtensions)
         fExtensions->sessionsChanged();

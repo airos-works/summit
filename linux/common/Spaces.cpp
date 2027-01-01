@@ -458,6 +458,8 @@ void Browser::deleteSpace(Window& window, const std::string& id)
         const std::string first = spaces().front().id;
         if (!summit::RestoreSpace(fProfile.spaces, fProfile.spaceContainers, entry))
             return;
+        if (containerGone(entry.container))
+            fProfile.spaceContainers.erase(entry.id);
         refreshSpaces();
         for (const auto& each : fWindows) {
             for (const auto& tab : each->fTabs)

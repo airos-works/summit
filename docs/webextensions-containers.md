@@ -49,9 +49,29 @@ containers. Links, Open Link in New Tab and tabs that already have a
 container are not affected; private and Tor windows never use one.
 
 The closed tabs and windows and the archived tabs of a deleted container leave
-their lists, and Undo does not bring its tabs back: a tab never opens again
+their lists, and Undo does not bring its tabs back: none of them opens again
 outside the container it was in. The same is done at start for containers that an
-older version deleted, when the whole list of containers could be read.
+older version deleted, when the whole list of containers could be read and none
+that was lost lies beside it (`containers.json.bad`).
+
+With a deleted container also go: the history of its own if it has one, its
+website rules, its choice for new tabs and for a space's new tabs (none then),
+the pages it tracked for Since Last Visit, its proxy with its sign-in (air/OS),
+its HSTS hosts, its cache with site icons and compiled scripts (Linux), and its
+unfinished downloads.
+
+These belong to the profile and stay:
+
+- pages in the shared history, typed addresses and what was typed into forms;
+- the downloads list and the files;
+- pins (one names its container, and opens without one while there is none of
+  that name) and bookmarks;
+- what is set for a site: page tweaks, zoom, shields, permissions, feeds,
+  certificate exceptions;
+- the reading list with its copies;
+- the profile's backups of the last days;
+- site icons on air/OS;
+- what extensions keep in their own storage.
 
 These changes go through the engine as an extension's
 `contextualIdentities.create`, `update` and `remove` do, so extensions hear

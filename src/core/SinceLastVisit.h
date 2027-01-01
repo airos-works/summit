@@ -75,7 +75,8 @@ struct ContainerList {
     bool Gone(uint64_t id) const { return id && id < next && !containers.contains(id); }
 };
 // Nothing unless the whole list was read: not for one that is missing, damaged
-// or a newer version's.
+// or a newer version's. Nor while one that was damaged or could not be read
+// lies beside it (.bad, .unreadable): what is in the new one may not be all.
 std::optional<ContainerList> ReadContainerList(const std::filesystem::path& file);
 
 // The tracked pages' hashes, one small file per page under a folder of the

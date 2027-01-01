@@ -202,8 +202,7 @@ std::string SharedProfile::EndOwnHistoryText(uint32_t container) const
 
 std::string SharedProfile::DeleteContainerText(uint32_t container) const
 {
-    return HasOwnHistory(container) ? "Its tabs close, and its cookies, website data and own history are deleted."
-        : "Its tabs close, and its cookies and website data are deleted.";
+    return summit::DeleteContainerText(HasOwnHistory(container));
 }
 
 std::string SharedProfile::ClearsHistoriesText() const

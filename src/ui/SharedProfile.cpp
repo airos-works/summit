@@ -11,6 +11,7 @@
 #include <set>
 #include <Message.h>
 #include <algorithm>
+#include <charconv>
 #include <cstdio>
 
 namespace summit {
@@ -76,6 +77,22 @@ SharedProfile::SharedProfile(std::filesystem::path path) : fPath(std::move(path)
         // opens the list.
         auto containers = sincelastvisit::ReadContainerList(fPath.parent_path() / "WebKit" / "Containers" / "containers.json");
         if (containers && fProfile.ForgetContainers([&](uint32_t id) { return containers->Gone(id); })) { ++fRevision; fUnsavedOtherChanges = true; }
+        // And their HSTS files, before the network process reads them (older
+        // versions had them in the profile folder).
+        if (containers)
+            for (const auto& folder : { fPath.parent_path(), fPath.parent_path() / "WebKit" / "Network" }) {
+                std::error_code error;
+                std::vector<std::filesystem::path> gone;
+                for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+                    constexpr std::string_view kStart = "hsts-container-";
+                    const auto name = it->path().filename().string();
+                    uint32_t id = 0;
+                    if (!name.starts_with(kStart)) continue;
+                    const auto [after, bad] = std::from_chars(name.data() + kStart.size(), name.data() + name.size(), id);
+                    if (bad == std::errc() && std::string_view(after).starts_with(".txt") && containers->Gone(id)) gone.push_back(it->path());
+                }
+                for (const auto& path : gone) std::filesystem::remove(path, error);
+            }
         std::thread([store = fSinceLastVisit.get(), keepDays, enabled, containers = std::move(containers)] {
             store->Load();
             if (containers) store->ForgetGoneContainers(*containers);

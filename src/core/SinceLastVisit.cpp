@@ -405,6 +405,8 @@ size_t Store::ForgetContainer(uint64_t container)
 
 std::optional<ContainerList> ReadContainerList(const fs::path& file)
 {
+    for (const auto* aside : { ".bad", ".unreadable" })
+        if (std::error_code error; fs::exists(fs::symlink_status(fs::path(file) += aside, error)) || (error && error != std::errc::no_such_file_or_directory)) return std::nullopt;
     std::ifstream in(file, std::ios::binary);
     if (!in) return std::nullopt;
     // Unlike an iterator, << does not throw where reading fails.

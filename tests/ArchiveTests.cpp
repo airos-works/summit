@@ -237,7 +237,11 @@ static void InContainers()
     profile.RecordClosedSession({ closed("https://b.test/", 3) }, false, 0);
     profile.RecordClosedSession({ closed("https://c.test/", 2), closed("https://d.test/", 3), closed("https://e.test/", 0) }, true, 0);
     profile.RecordClosedSession({ closed("https://f.test/", 2), closed("https://g.test/", 2) }, true, 0);
+    profile.containerProxies[2].mode = profile.containerProxies[3].mode = "direct";
+    profile.spaceContainers = { { "one", 2 }, { "two", 3 } };
     Check(profile.ForgetContainers([](uint32_t container) { return container == 2; }), "a container gone");
+    Check(profile.containerProxies.size() == 1 && profile.containerProxies.contains(3), "its proxy too");
+    Check(profile.spaceContainers == SpaceContainers { { "two", 3 } }, "a space opens new tabs in none then");
     Check(containers(profile) == "3 0 ", "its cleaned tabs go, others stay");
     Check(profile.closedSessions.size() == 2 && profile.closedSessions[0].tabs[0].url == "https://b.test/" && profile.closedSessions[1].tabs.size() == 2
         && profile.closedSessions[1].tabs[0].url == "https://d.test/", "its closed tabs too");

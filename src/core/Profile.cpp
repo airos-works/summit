@@ -3197,6 +3197,8 @@ bool Profile::ForgetContainers(const std::function<bool(uint32_t)>& gone)
     size_t removed = std::erase_if(recentlyCleaned, was);
     for (auto& session : closedSessions) removed += std::erase_if(session.tabs, was);
     std::erase_if(closedSessions, [](const ClosedSession& session) { return session.tabs.empty(); });
+    removed += std::erase_if(containerProxies, [&](const auto& entry) { return gone(entry.first); });
+    removed += std::erase_if(spaceContainers, [&](const auto& entry) { return entry.second && gone(entry.second); });
     return removed;
 }
 

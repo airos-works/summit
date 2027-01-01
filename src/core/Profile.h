@@ -603,7 +603,8 @@ struct Profile {
     // "Clear": all but those of locked spaces. How many went.
     size_t ClearCleanedTabs();
     // Containers that are gone: their closed tabs and windows and cleaned tabs
-    // go, which would otherwise open again outside them. Whether any did.
+    // go, which would otherwise open again outside them, and their proxies; the
+    // spaces that opened new tabs in them open them in none. Whether any did.
     bool ForgetContainers(const std::function<bool(uint32_t container)>& gone);
     // Push messages (#148) arrive only while Summit runs: closing the last
     // window leaves it running without windows while a site may notify.

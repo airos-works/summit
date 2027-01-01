@@ -4042,15 +4042,19 @@ private:
         if (!fWebKitContext || fWebKitContext->GetContainers(engine) != B_OK) return false;
         return std::any_of(engine.begin(), engine.end(), [&](const BWebKitContainer& entry) { return entry.identifier == container; });
     }
-    // What is remembered of a container's pages and its closed tabs.
+    // What is remembered of a container's pages, its closed tabs and what only it used.
     void ForgetContainerRecords(uint32 container)
     {
         fShared->SinceLastVisit().ForgetContainer(container);
         bool closed = false;
         fShared->Change([&](summit::Profile& profile) -> uint32 {
             closed = profile.ForgetContainers([&](uint32_t gone) { return gone == container; });
-            return closed ? summit::SharedProfile::kClosedSessionsChanged : 0;
+            return closed ? summit::SharedProfile::kClosedSessionsChanged | summit::SharedProfile::kSettingsChanged : 0;
         });
+        // The network process empties its file at about the same time and may
+        // write that; SharedProfile removes it at the next start.
+        std::error_code ignored;
+        std::filesystem::remove(NetworkFilesDirectory() / ("hsts-container-" + std::to_string(container) + ".txt"), ignored);
         if (closed && fWebKitContext) fWebKitContext->NotifySessionsChanged();
     }
     // A container that is gone: its rules, the choice of it for new tabs,

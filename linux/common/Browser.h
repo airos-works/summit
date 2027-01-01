@@ -3071,10 +3071,11 @@ private:
     // from the list (a closed window with them).
     void dropClosedTabs(const std::function<bool(uint32_t container, int64_t closed)>& drop);
     // Containers that are gone: closed tabs and windows and cleaned tabs of
-    // theirs go too, and none opens again outside its container.
+    // theirs go too, and none opens again outside its container; and what only
+    // they used (Profile::ForgetContainers, compiled scripts).
     bool containerGone(uint32_t id) const;
-    void forgetContainerTabs(const std::function<bool(uint32_t container)>& gone);
-    // What is remembered of a container's pages and its closed tabs.
+    void forgetContainers(const std::function<bool(uint32_t container)>& gone);
+    // What is remembered of a container's pages, its closed tabs and what only it used.
     void forgetContainerRecords(uint32_t id);
     void dropOfGoneContainers(std::vector<summit::PageRecord>& pages, Window* window);
     // When each temporary container was made (monotonic seconds): one no

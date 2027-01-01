@@ -462,4 +462,10 @@ void ContainerHistories::Run()
     }
 }
 
+std::string DeleteContainerText(bool ownHistory)
+{
+    return ownHistory ? "Its tabs close, and its cookies, website data and own history are deleted. Its downloads and the settings of its sites stay."
+        : "Its tabs close, and its cookies and website data are deleted. Its pages in the history, its downloads and the settings of its sites stay.";
+}
+
 } // namespace summit

@@ -277,6 +277,12 @@ int main()
             CHECK(!ReadContainerList(file));
         }
         write(whole);
+        for (const auto* aside : { ".bad", ".unreadable" }) {
+            const auto lost = file.string() + aside;
+            std::ofstream(lost) << "x";
+            CHECK(!ReadContainerList(file));
+            std::filesystem::remove(lost);
+        }
         const auto list = ReadContainerList(file);
         CHECK(list && list->next == 31 && list->containers == std::set<uint64_t> { 1 });
         // 31 was made after the list was read.

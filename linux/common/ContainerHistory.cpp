@@ -157,8 +157,7 @@ std::string Browser::endOwnHistoryText(uint32_t container) const
 
 std::string Browser::deleteContainerText(uint32_t container) const
 {
-    return hasOwnHistory(container) ? "Its tabs close, and its cookies, website data and own history are deleted."
-                                    : "Its tabs close, and its cookies and website data are deleted.";
+    return summit::DeleteContainerText(hasOwnHistory(container));
 }
 
 std::vector<std::pair<std::optional<uint32_t>, std::string>> Browser::clearHistoryChoices() const
