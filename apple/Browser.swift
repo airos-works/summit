@@ -460,6 +460,7 @@ final class Browser: NSObject, ObservableObject {
     #if os(iOS)
     @Published var printedPDF: PrintedPDF?
     @Published var capturePrompt: CapturePrompt?
+    @Published var capturingFromAddress = false
     #endif
     @Published var panel: Panel?
     @Published var extensionPopup: ExtensionPopup? {

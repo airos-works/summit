@@ -83,6 +83,10 @@ struct BrowserView: View {
     var body: some View {
         Chrome(browser: browser, tab: browser.active)
             #if os(iOS)
+            // SwiftUI can keep the keyboard inset after UIKit has resigned
+            // the address field. Lay out the page at its unobstructed size
+            // throughout capture, without changing keyboard avoidance in forms.
+            .ignoresSafeArea(browser.capturingFromAddress ? .keyboard : [], edges: .bottom)
             .modifier(PrintExport(browser: browser))
             #endif
             .overlay(alignment: .bottom) { CloseNotice(browser: browser) }

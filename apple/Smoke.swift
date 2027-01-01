@@ -1511,8 +1511,11 @@ extension Browser {
         }
         guard let root = web.window?.rootViewController else { throw CocoaError(.fileReadUnknown) }
         capture(.visible)
-        guard !focusAddress, !commands("capture").contains("capture-visible") else { throw CocoaError(.fileReadUnknown) }
+        guard !focusAddress, capturingFromAddress, !commands("capture").contains("capture-visible") else {
+            throw CocoaError(.fileReadUnknown)
+        }
         try await wait("preview") { captured != nil && captureTask == nil }
+        guard !capturingFromAddress else { throw CocoaError(.fileReadUnknown) }
         let previewHeight = captured?.image.height ?? 0
         try await wait("present preview") { root.presentedViewController != nil }
         try await Task.sleep(for: .milliseconds(450))

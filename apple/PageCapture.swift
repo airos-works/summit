@@ -186,29 +186,39 @@ extension Browser {
         #else
         let document = tab.document
         let dismissAddress = fromAddress || focusAddress
+        capturingFromAddress = dismissAddress
         if dismissAddress { focusAddress = false }
         #endif
         captureMode = mode
         captureTask = Task {
-            defer { captureTask = nil; captureMode = nil }
+            defer {
+                #if os(iOS)
+                capturingFromAddress = false
+                #endif
+                captureTask = nil
+                captureMode = nil
+            }
             do {
                 #if os(iOS)
                 if dismissAddress, let web = tab.existingView, let window = web.window {
                     // The software keyboard shrinks the page while entering a
                     // command. The keyboard guide can clear before SwiftUI
                     // has resized the page, so wait for stable bounds too.
+                    let keyboard = window.keyboardLayoutGuide
                     window.endEditing(true)
                     var stable = 0
                     for _ in 0..<30 {
                         let size = web.bounds.size
                         try await Task.sleep(for: .milliseconds(50))
-                        if window.keyboardLayoutGuide.layoutFrame.height <= window.safeAreaInsets.bottom + 1,
+                        window.layoutIfNeeded()
+                        if keyboard.layoutFrame.height <= window.safeAreaInsets.bottom + 1,
                            web.bounds.size == size {
                             stable += 1
                             if stable == 4 { break }
                         } else { stable = 0 }
                     }
-                    guard tab.document == document, active === tab else { return }
+                    guard tab.document == document, active === tab, web.window === window else { return }
+                    guard stable == 4 else { throw CocoaError(.fileReadUnknown) }
                 }
                 #endif
                 captured = try await tab.picture(mode)
