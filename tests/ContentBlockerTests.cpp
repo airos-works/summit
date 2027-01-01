@@ -901,6 +901,22 @@ int main(int argc, char** argv)
             "exceptions win");
         Expect(pages.ListFor("https://regex1.example/").empty() && pages.ListFor("not a url").empty(), "no regular expressions");
         Expect(pages.Hosts() == 8 && pages.Patterns() == 4, "counts " + std::to_string(pages.Hosts()) + " " + std::to_string(pages.Patterns()));
+        // Overlapping lists, a mixed-case path key, and exceptions in
+        // both the host index and the unanchored patterns.
+        DocumentBlocks mixed;
+        mixed.Build({ { "first", "||CDN.example/Foo/one^$doc\n/loose-path^$doc\n" },
+            { "second", "||cdn.example/foo/*$doc\n||cdn.example/bar/*$doc\n" },
+            { "allowed", "@@||cdn.example/foo/safe^$doc\n@@/bar/free^$doc\n" } });
+        Expect(mixed.Patterns() == 6 && !mixed.Hosts(), "all anchored and free patterns counted");
+        Expect(mixed.ListFor("https://sub.cdn.example/FOO/one?x") == "first", "earliest overlapping path on a subdomain");
+        Expect(mixed.ListFor("https://cdn.example/foo/two") == "second", "same path key, later match");
+        Expect(mixed.ListFor("https://cdn.example/foo/safe").empty()
+                && mixed.ListFor("https://cdn.example/bar/free").empty(), "both kinds of exception override a path");
+        Expect(mixed.ListFor("https://other.test/loose-path") == "first"
+                && mixed.ListFor("https://other.test/foo/one").empty(), "only unanchored patterns apply elsewhere");
+        mixed.Build({ { "new", "||new.example^$doc\n" } });
+        Expect(!mixed.Patterns() && mixed.Hosts() == 1 && mixed.ListFor("https://cdn.example/foo/one").empty()
+                && mixed.ListFor("https://other.test/loose-path").empty(), "rebuild replaces both groups");
         // The longest literal can be near the end of a 16-bit pattern,
         // well beyond 64 KiB from the start of the index's text.
         DocumentBlocks offsets;

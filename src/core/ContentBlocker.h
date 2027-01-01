@@ -424,7 +424,7 @@ public:
     std::string ListFor(std::string_view url) const;
     // Whole hosts (||host^$document) and the other patterns.
     size_t Hosts() const { return fHosts.size(); }
-    size_t Patterns() const { return fPatterns.size(); }
+    size_t Patterns() const { return fAnchored.size() + fFree.size(); }
     void clear();
 
 private:
@@ -445,9 +445,12 @@ private:
     std::vector<std::pair<uint64_t, uint16_t>> fHosts;
     // Patterns anchored at a host (||host/path...), by its digest, sorted,
     // and the others.
-    std::vector<std::pair<uint64_t, uint32_t>> fAnchored;
-    std::vector<uint32_t> fFree;
-    std::vector<Pattern> fPatterns;
+    struct AnchoredPattern {
+        uint64_t digest;
+        Pattern pattern;
+    };
+    std::vector<AnchoredPattern> fAnchored;
+    std::vector<Pattern> fFree;
     std::string fText;
     std::vector<std::string> fNames;
     static constexpr uint16_t kException = 0xffff;

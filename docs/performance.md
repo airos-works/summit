@@ -1,5 +1,27 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 1 January 2027 — Whole-page blocking rules
+
+The [document index](../src/core/ContentBlocker.cpp) now keeps each
+anchored pattern beside its 64-bit host digest. On Linux x86-64 this
+takes 24 bytes per rule, down from 32 with a separate index and its
+padding. Free patterns also no longer need an index. Rules keyed on
+the first path segment continue the host digest with that segment,
+saving a temporary string on both insertion and lookup.
+
+With 230,000 anchored patterns, 150 free patterns and 3,300 whole
+hosts, the [allocation probe](../tools/bench/core-memory.cpp) measured
+11,149,635 bytes retained, down from 12,990,235. Peak requests fell
+from 20,854,652 to 19,732,833 bytes. These counts exclude the input
+lists and allocator overhead.
+
+In 16 alternating pairs on one Linux x86-64 CPU with GCC 15.2 at
+`-O2`, building that index took 12% less thread CPU. Looking up
+100,000 matching addresses and 100,000 misses took 7% less including
+address construction (median paired changes). The before and after
+indexes returned identical list names for another 300,000 lookups
+across 100 generated sets of rules and exceptions.
+
 ## 1 January 2027 — Moving through History
 
 The History page shows 100 visits at a time. From page two onward it

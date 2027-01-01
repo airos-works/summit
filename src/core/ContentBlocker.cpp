@@ -6,6 +6,7 @@
 #include <cstring>
 #include <deque>
 #include <memory>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -2288,10 +2289,9 @@ Converted Converter::Finish(bool keepAlone)
     return result;
 }
 
-uint64_t HostDigest(std::string_view host)
+// FNV-1a. Continue from the host digest for rules with a path segment.
+uint64_t HostDigest(std::string_view host, uint64_t hash = 1469598103934665603ull)
 {
-    // FNV-1a.
-    uint64_t hash = 1469598103934665603ull;
     for (unsigned char c : host) {
         hash ^= static_cast<unsigned char>(std::tolower(c));
         hash *= 1099511628211ull;
@@ -3547,6 +3547,7 @@ void DocumentBlocks::Build(const std::vector<std::pair<std::string, std::string_
                 || (pattern.size() > 1 && pattern.front() == '/' && pattern.back() == '/'))
                 continue;
             const uint16_t list = exception ? kException : uint16_t(index);
+            std::optional<uint64_t> anchor;
             // ||host^ (or ||host): the whole host.
             if (StartsWith(pattern, "||")) {
                 std::string_view rest = pattern.substr(2);
@@ -3563,25 +3564,25 @@ void DocumentBlocks::Build(const std::vector<std::pair<std::string, std::string_
                     // Keyed by the host and the first part of the path when
                     // the pattern spells it out (the malware URL lists hold
                     // a quarter of a million addresses, most on two hosts).
-                    std::string key = Lower(host);
+                    anchor = HostDigest(host);
                     if (tail.front() == '/') {
                         const size_t segmentEnd = tail.find_first_of("/^*|?", 1);
                         if (segmentEnd != std::string_view::npos && segmentEnd > 1 && tail[segmentEnd] == '/')
-                            key += tail.substr(0, segmentEnd);
+                            anchor = HostDigest(tail.substr(0, segmentEnd), *anchor);
                     }
-                    fAnchored.emplace_back(HostDigest(key), uint32_t(fPatterns.size()));
-                } else
-                    fFree.push_back(uint32_t(fPatterns.size()));
-            } else
-                fFree.push_back(uint32_t(fPatterns.size()));
+                }
+            }
             Pattern entry {};
             entry.offset = uint32_t(fText.size());
             entry.length = uint16_t(std::min<size_t>(pattern.size(), 0xffff));
             entry.list = list;
             // Find the literal within the stored pattern. Both offsets
             // within that view and its length fit in 16 bits.
-            const auto lower = Lower(pattern.substr(0, entry.length));
-            const std::string_view stored(lower);
+            const size_t start = fText.size();
+            fText.append(pattern.substr(0, entry.length));
+            for (size_t i = start; i < fText.size(); ++i)
+                fText[i] = char(std::tolower(static_cast<unsigned char>(fText[i])));
+            const auto stored = std::string_view(fText).substr(start);
             for (size_t at = 0; at < stored.size();) {
                 const size_t stop = std::min(stored.find_first_of("*^|", at), stored.size());
                 if (stop - at > entry.literalLength) {
@@ -3593,17 +3594,19 @@ void DocumentBlocks::Build(const std::vector<std::pair<std::string, std::string_
             const auto literal = stored.substr(entry.literalOffset, entry.literalLength);
             entry.firstTrigram = literal.size() >= 3 ? Trigram(literal, 0) : 0xffff;
             entry.lastTrigram = literal.size() >= 3 ? Trigram(literal, literal.size() - 3) : 0xffff;
-            fText.append(stored);
-            fPatterns.push_back(entry);
+            if (anchor) fAnchored.push_back({ *anchor, entry });
+            else fFree.push_back(entry);
         }
     }
     std::sort(fHosts.begin(), fHosts.end());
     fHosts.erase(std::unique(fHosts.begin(), fHosts.end()), fHosts.end());
-    std::sort(fAnchored.begin(), fAnchored.end());
+    // Text offsets give the original list order within one digest.
+    std::sort(fAnchored.begin(), fAnchored.end(), [](const AnchoredPattern& a, const AnchoredPattern& b) {
+        return a.digest != b.digest ? a.digest < b.digest : a.pattern.offset < b.pattern.offset;
+    });
     fHosts.shrink_to_fit();
     fAnchored.shrink_to_fit();
     fFree.shrink_to_fit();
-    fPatterns.shrink_to_fit();
     fText.shrink_to_fit();
 }
 
@@ -3628,7 +3631,7 @@ bool DocumentBlocks::Matches(const Pattern& entry, std::string_view url, const u
 
 std::string DocumentBlocks::ListFor(std::string_view address) const
 {
-    if (fHosts.empty() && fPatterns.empty())
+    if (fHosts.empty() && !Patterns())
         return { };
     const std::string lowered = Lower(address);
     const std::string_view url = lowered;
@@ -3672,9 +3675,10 @@ std::string DocumentBlocks::ListFor(std::string_view address) const
             blocked = entry.list;
     };
     auto lookAnchored = [&](uint64_t digest) {
-        for (auto found = std::lower_bound(fAnchored.begin(), fAnchored.end(), std::make_pair(digest, uint32_t(0)));
-             found != fAnchored.end() && found->first == digest; ++found)
-            checkPattern(fPatterns[found->second]);
+        auto first = std::lower_bound(fAnchored.begin(), fAnchored.end(), digest,
+            [](const AnchoredPattern& entry, uint64_t key) { return entry.digest < key; });
+        for (; first != fAnchored.end() && first->digest == digest && !excepted; ++first)
+            checkPattern(first->pattern);
     };
     for (std::string_view part = host; !part.empty() && !excepted;) {
         const uint64_t digest = HostDigest(part);
@@ -3687,14 +3691,16 @@ std::string DocumentBlocks::ListFor(std::string_view address) const
         }
         lookAnchored(digest);
         if (!segment.empty())
-            lookAnchored(HostDigest(std::string(part).append(segment)));
+            lookAnchored(HostDigest(segment, digest));
         const size_t dot = part.find('.');
         if (dot == std::string_view::npos)
             break;
         part.remove_prefix(dot + 1);
     }
-    for (size_t i = 0; i < fFree.size() && !excepted; ++i)
-        checkPattern(fPatterns[fFree[i]]);
+    for (const auto& pattern : fFree) {
+        if (excepted) break;
+        checkPattern(pattern);
+    }
     if (excepted || blocked == kException)
         return { };
     return fNames[blocked];
