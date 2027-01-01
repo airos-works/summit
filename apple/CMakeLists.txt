@@ -55,7 +55,8 @@ list(APPEND resources
     ../resources/reader/NOTICE-Readability)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    list(APPEND interface DeveloperTools.swift LinkMenu.swift PageCapture.swift PageEditing.swift PageExport.swift SmallWindow.swift TabSound.swift WindowChrome.swift)
+    list(APPEND interface ../linux/common/Responsive.cpp ResponsiveDesign.swift
+        DeveloperTools.swift LinkMenu.swift PageCapture.swift PageEditing.swift PageExport.swift SmallWindow.swift TabSound.swift WindowChrome.swift)
 else()
     list(APPEND resources PrivacyInfo.xcprivacy)
     list(APPEND interface PullToReload.swift)

@@ -286,6 +286,9 @@ private struct Chrome: View {
             #else
             if let editor = browser.pageEditor { ReplaceBar(editor: editor) }
             else if browser.finding { findBar }
+            if let viewport = tab.viewport, let web = tab.existingView {
+                ResponsiveBar(tab: tab, viewport: viewport, web: web).id(tab.number)
+            }
             #endif
             pageArea
             #if os(iOS)
@@ -479,6 +482,7 @@ private struct Chrome: View {
             if tab.existingView != nil && tab.failure == nil { available.append("picture-in-picture") }
             if !tab.loading && tab.failure == nil { available += ["find-selection", "jump-to-selection", "find-replace"] }
             if tab.canExport { available += ["save-page", "save-pdf"] }
+            if tab.canEnterViewport || tab.viewport != nil { available.append("responsive-design") }
             if tab.canInspect {
                 available.append("developer-tools")
                 if tab.canExport { available.append("view-source") }
@@ -518,6 +522,7 @@ private struct Chrome: View {
         case "mute-site": tab.toggleSiteMute()
         case "picture-in-picture": tab.togglePicture()
         case "developer-tools": tab.inspect(.tools)
+        case "responsive-design": tab.toggleViewport()
         case "view-source": tab.inspect(.source)
         case "new-small-window": browser.openSmallWindow()
         case "small-window": browser.smallWindowCommand()
@@ -767,6 +772,10 @@ private struct PageContent: View {
                             .accessibilityRepresentation { ProgressView("Loading page", value: tab.progress) }
                     }
                 }
+                .frame(maxWidth: tab.viewport.map { CGFloat($0.width) } ?? .infinity,
+                       maxHeight: tab.viewport.map { CGFloat($0.height) } ?? .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(tab.viewport == nil ? Color.clear : Color.secondary.opacity(0.15))
             #else
             WebSurface(web: tab.view, pane: tiled ? tab : nil)
                 .simultaneousGesture(TapGesture().onEnded { if tiled && browser.active !== tab { browser.select(tab) } })
@@ -1441,6 +1450,29 @@ struct BrowserCommands: Commands {
             Button("Close Tab") { if let browser { browser.close(browser.active) } }.keyboardShortcut("w")
         }
         #if os(macOS)
+        desktopCommands
+        #endif
+        CommandMenu("Bookmarks") {
+            if let browser { BookmarkMenu(browser: browser, tab: browser.active) }
+        }
+        CommandMenu("Navigate") {
+            Button("Open Location") { browser?.focusAddress = true }.keyboardShortcut("l")
+            Button("Back") { browser?.active.backOrForward(false) }.keyboardShortcut("[")
+            Button("Forward") { browser?.active.backOrForward(true) }.keyboardShortcut("]")
+            Button("Reload") { browser?.active.reload() }.keyboardShortcut("r")
+            Button("Find on Page") { browser?.finding = true }.keyboardShortcut("f")
+            Button("Next Tab") { browser?.cycle(1) }.keyboardShortcut("]", modifiers: [.command, .shift])
+            Button("Previous Tab") { browser?.cycle(-1) }.keyboardShortcut("[", modifiers: [.command, .shift])
+            Button("Zoom In") { browser?.active.adjustZoom(1) }.keyboardShortcut("=")
+            Button("Zoom Out") { browser?.active.adjustZoom(-1) }.keyboardShortcut("-")
+            Button("Actual Size") { browser?.active.adjustZoom(0) }.keyboardShortcut("0")
+        }
+    }
+
+    #if os(macOS)
+    // The SwiftUI SDK on the hosted Mac accepts at most ten entries
+    // per CommandsBuilder. Keep the desktop additions in their own block.
+    @CommandsBuilder private var desktopCommands: some Commands {
         CommandGroup(after: .sidebar) {
             if let browser {
                 Button("Picture in Picture") { browser.active.togglePicture() }
@@ -1546,23 +1578,8 @@ struct BrowserCommands: Commands {
         CommandMenu("Develop") {
             if let tab = browser?.active { DeveloperActions(tab: tab) }
         }
-        #endif
-        CommandMenu("Bookmarks") {
-            if let browser { BookmarkMenu(browser: browser, tab: browser.active) }
-        }
-        CommandMenu("Navigate") {
-            Button("Open Location") { browser?.focusAddress = true }.keyboardShortcut("l")
-            Button("Back") { browser?.active.backOrForward(false) }.keyboardShortcut("[")
-            Button("Forward") { browser?.active.backOrForward(true) }.keyboardShortcut("]")
-            Button("Reload") { browser?.active.reload() }.keyboardShortcut("r")
-            Button("Find on Page") { browser?.finding = true }.keyboardShortcut("f")
-            Button("Next Tab") { browser?.cycle(1) }.keyboardShortcut("]", modifiers: [.command, .shift])
-            Button("Previous Tab") { browser?.cycle(-1) }.keyboardShortcut("[", modifiers: [.command, .shift])
-            Button("Zoom In") { browser?.active.adjustZoom(1) }.keyboardShortcut("=")
-            Button("Zoom Out") { browser?.active.adjustZoom(-1) }.keyboardShortcut("-")
-            Button("Actual Size") { browser?.active.adjustZoom(0) }.keyboardShortcut("0")
-        }
     }
+    #endif
 }
 
 private struct SpacePanel: View {

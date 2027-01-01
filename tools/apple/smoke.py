@@ -2,6 +2,7 @@
 """Run the debug application's isolated WebKit check on Mac, iPhone and iPad."""
 import argparse
 import base64
+import html
 from contextlib import contextmanager
 import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -45,11 +46,15 @@ red.m4s
 class Fixture(BaseHTTPRequestHandler):
     """Observe what the networking process sends on a real navigation."""
     def do_POST(self):
-        if self.path != '/submit' or self.headers.get('Content-Length') != '10' or self.rfile.read(10) != b'item=apple':
+        if self.path not in ('/submit', '/viewport') or self.headers.get('Content-Length') != '10' or self.rfile.read(10) != b'item=apple':
             self.send_error(400)
             return
-        self.server.posts += 1
-        body = f'<!doctype html><title>Received {self.server.posts}</title>'.encode()
+        if self.path == '/viewport':
+            self.server.viewport_posts += 1
+            body = b'<!doctype html><title>Viewport form result</title>'
+        else:
+            self.server.posts += 1
+            body = f'<!doctype html><title>Received {self.server.posts}</title>'.encode()
         self.send_response(200)
         self.send_header('Content-Type', 'text/html')
         self.send_header('Cache-Control', 'no-store')
@@ -66,6 +71,10 @@ class Fixture(BaseHTTPRequestHandler):
         if self.path == '/form':
             body = (b'<!doctype html><title>Test form</title><form method="POST" action="/submit">'
                     b'<input name="item" value="apple"><button>Submit</button></form>')
+        if self.path == '/viewport':
+            agent = html.escape(self.headers.get('User-Agent', ''))
+            body = (f'<!doctype html><title>Viewport</title><p>{agent}</p>'
+                    '<form method="POST"><input name="item" value="apple"></form>').encode()
         if self.path.startswith('/tile/') and self.path[6:] in ('1', '2', '3', '4'):
             title = 'Page ' + self.path[6:]
             body = f'<!doctype html><title>{title}</title><h1>{title}</h1>'.encode()
@@ -142,6 +151,7 @@ def check(sdk, device=None, filters=False, sync=None, stores=False):
     with drive(sync) as options, ThreadingHTTPServer(('127.0.0.1', 0), Fixture) as server:
         server.media = encrypted_video(video)
         server.posts = 0
+        server.viewport_posts = 0
         server.moved = Event()
         Thread(target=server.serve_forever, daemon=True).start()
         try:
@@ -171,6 +181,8 @@ def check(sdk, device=None, filters=False, sync=None, stores=False):
         raise SystemExit(f'Summit smoke test failed on {device or sdk} (exit {process.returncode})')
     if server.posts != 2:
         raise SystemExit(f'Expected the initial form and one confirmed resend, got {server.posts} submissions')
+    if sdk == 'macosx' and server.viewport_posts != 1:
+        raise SystemExit(f'Expected one submission in Responsive Design Mode test, got {server.viewport_posts}')
 
 
 def main():

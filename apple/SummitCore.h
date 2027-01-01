@@ -17,6 +17,20 @@ typedef NS_ENUM(NSInteger, SummitLoadStart) {
 @end
 
 #if TARGET_OS_OSX
+// Immutable so the window's last choices can be shared by several tabs.
+@interface SummitViewport : NSObject
++ (NSArray<NSString *> *)devices;
++ (NSArray<NSString *> *)agents;
+@property(nonatomic, readonly) NSInteger device;
+@property(nonatomic, readonly) NSInteger agent;
+@property(nonatomic, readonly) NSInteger width;
+@property(nonatomic, readonly) NSInteger height;
+@property(nonatomic, readonly, nullable) NSString *userAgent;
+- (SummitViewport *)choosingDevice:(NSInteger)index NS_SWIFT_NAME(choosingDevice(_:));
+- (SummitViewport *)choosingAgent:(NSInteger)index NS_SWIFT_NAME(choosingAgent(_:));
+- (SummitViewport *)sized:(int)width height:(int)height NS_SWIFT_NAME(sized(_:_:));
+@end
+
 @interface SummitCapture : NSObject
 + (NSString *)metrics;
 + (NSString *)prepare;

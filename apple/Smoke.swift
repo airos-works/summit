@@ -802,6 +802,88 @@ extension Browser {
         print("Small windows verified focus, pin, session exclusion, new contexts, live move, history and private routing")
     }
 
+    private func checkResponsiveDesign(port: UInt16) async throws {
+        let start = active!
+        let previous = lastViewport
+        let page = newTab()
+        let web = page.view
+        defer {
+            select(start)
+            close(page)
+            lastViewport = previous
+        }
+        func waitForPage(after old: UUID? = nil) async throws -> String {
+            for _ in 0..<250 {
+                if web.window != nil, web.title == "Viewport", page.canEnterViewport, !web.isLoading,
+                   page.document != old, let agent = try? await web.evaluateJavaScript("""
+                    navigator.userAgent === document.querySelector("p").textContent ? navigator.userAgent : ""
+                    """) as? String, !agent.isEmpty { return agent }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            print("Responsive page and request identity did not agree", web.title ?? "-", page.loading)
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        func verifySize(_ width: Int, _ height: Int) async throws {
+            for _ in 0..<100 {
+                if try await web.evaluateJavaScript("""
+                    innerWidth === \(width) && innerHeight === \(height) &&
+                    matchMedia('(width: \(width)px) and (height: \(height)px)').matches
+                    """) as? Bool == true { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            print("Responsive size mismatch", width, height, web.bounds)
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        lastViewport = SummitViewport()
+        page.open("http://127.0.0.1:\(port)/viewport")
+        let normal = try await waitForPage()
+        let initial = page.document
+        let full = web.bounds.size
+        page.toggleViewport()
+        let phone = try await waitForPage(after: initial)
+        guard phone.contains("iPhone"), let preset = page.viewport,
+              preset.width == 393, preset.height == 852, preset.userAgent == phone else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let loaded = page.document
+        guard let phoneIndex = SummitViewport.agents().indices.first(where: {
+            preset.choosingAgent($0).sized(247, 173).userAgent == phone
+        }) else { throw CocoaError(.fileReadCorruptFile) }
+        let custom = preset.choosingAgent(phoneIndex).sized(247, 173)
+        guard custom.device == -1, custom.userAgent == phone, custom.sized(0, 9999).height == 8192,
+              custom.sized(0, 9999).width == 50, preset.sized(852, 393).device == preset.device else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        page.applyViewport(custom)
+        try await verifySize(247, 173)
+        page.applyViewport(custom.sized(173, 247))
+        try await verifySize(173, 247)
+        select(start)
+        guard start.viewport == nil, lastViewport.width == 173, !page.canEnterViewport else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        select(page)
+        try await verifySize(173, 247)
+        guard page.document == loaded else { throw CocoaError(.fileReadCorruptFile) }
+        page.toggleViewport()
+        let restored = try await waitForPage(after: loaded)
+        guard normal == restored, page.viewport == nil else { throw CocoaError(.fileReadCorruptFile) }
+        try await verifySize(Int(full.width), Int(full.height))
+        _ = try await web.evaluateJavaScript("document.forms[0].submit()")
+        for _ in 0..<250 {
+            if web.title == "Viewport form result" && page.postPage && page.canEnterViewport { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard page.postPage, page.canEnterViewport else { throw CocoaError(.fileReadUnknown) }
+        let result = page.document
+        page.toggleViewport()
+        try await verifySize(173, 247)
+        page.toggleViewport()
+        try await verifySize(Int(full.width), Int(full.height))
+        guard page.document == result, resend == nil, !web.isLoading else { throw CocoaError(.fileReadNoPermission) }
+        print("Responsive Design verified request and page agents, media queries, rotation, tab isolation, exit and POST")
+    }
+
     private func checkInspector(port: UInt16) async throws {
         let start = active!
         let page = newTab()
@@ -1206,6 +1288,10 @@ extension Browser {
         #endif
         _ = try await tab.view.evaluateJavaScript("document.forms[0].submit()")
         try await wait("initial POST") { tab.view.title == "Received 1" && tab.postPage && !tab.loading }
+        #if os(macOS)
+        tab.toggleViewport()
+        guard tab.viewport == nil else { throw CocoaError(.fileReadNoPermission) } // Private tab.
+        #endif
         tab.reloadAfterSettingChange()
         guard resend == nil, !tab.view.isLoading else { throw CocoaError(.fileReadNoPermission) }
         tab.reload()
@@ -2177,6 +2263,7 @@ extension Browser {
             #if os(macOS)
             try await checkWindowTransfers(port: port)
             try await checkSmallWindows(port: port)
+            try await checkResponsiveDesign(port: port)
             try await checkInspector(port: port)
             #endif
         }

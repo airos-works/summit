@@ -416,6 +416,14 @@ Tools** (⇧⌘I), **Show JavaScript Console** (⌥⌘J) and **Select Element**
 (⌥⌘I) act on the focused pane. These commands leave remote inspection
 unchanged. Close the inspector before unloading that tab.
 
+In **Develop → Enter Responsive Design Mode** (⌥⌘R), choose a device
+or type a width and height and press Return. At 100% zoom the page sees
+those dimensions in CSS pixels, limited to the available space. The
+display scale and input devices stay the same. The browser identity
+menu can be set independently. Changing the identity reloads an ordinary
+page and leaves a form result alone. Choose **Exit** to restore the
+whole pane and the normal browser identity.
+
 On Mac, right-click a tab and choose **Mute Tab** to silence its whole
 page. **Mute Site** applies to all windows and survives a restart. It
 matches the host, including its www variant. Try **Unmute Tab** on one

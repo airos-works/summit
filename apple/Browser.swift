@@ -291,6 +291,7 @@ final class Browser: NSObject, ObservableObject {
         }
     }
     @Published var pageEditor: PageEditor?
+    var lastViewport = SummitViewport()
     weak var nativeWindow: NSWindow?
     var requestWindow: ((WindowRequest) -> Void)?
     #endif

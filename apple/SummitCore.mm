@@ -37,6 +37,7 @@
 #include "core/PageSelection.h"
 #include "core/PageCapture.h"
 #include "core/FindReplace.h"
+#include "../linux/common/Responsive.h"
 #endif
 #include "core/ProfileLock.h"
 #include "core/Protocol.h"
@@ -82,6 +83,76 @@ template<class Pages> NSArray<SummitPage *> *Rows(const Pages& pages)
 }
 
 #if TARGET_OS_OSX
+@implementation SummitViewport {
+    desktop::ResponsiveState _state;
+}
++ (NSArray<NSString *> *)devices
+{
+    auto labels = [NSMutableArray<NSString *> array];
+    for (auto& device : desktop::ResponsiveDevices())
+        [labels addObject:[NSString stringWithFormat:@"%s (%d × %d)", device.name, device.width, device.height]];
+    return labels;
+}
++ (NSArray<NSString *> *)agents
+{
+    auto labels = [NSMutableArray<NSString *> array];
+    for (auto& agent : desktop::ResponsiveAgents()) [labels addObject:String(agent.name)];
+    return labels;
+}
+- (instancetype)init
+{
+    if ((self = [super init])) _state.active = true;
+    return self;
+}
+- (NSInteger)device { return _state.device; }
+- (NSInteger)agent
+{
+    NSInteger index = 0;
+    for (auto& agent : desktop::ResponsiveAgents()) {
+        if (_state.agent == agent.id) return index;
+        ++index;
+    }
+    return 0;
+}
+- (NSInteger)width { return _state.width; }
+- (NSInteger)height { return _state.height; }
+- (NSString *)userAgent
+{
+    auto agent = desktop::ResponsiveUserAgent(_state);
+    return agent ? String(agent) : nil;
+}
+- (SummitViewport *)choosingDevice:(NSInteger)index
+{
+    auto devices = desktop::ResponsiveDevices();
+    auto next = [SummitViewport new];
+    next->_state = _state;
+    if (index >= 0 && static_cast<size_t>(index) < devices.size()) {
+        next->_state.device = static_cast<int>(index);
+        next->_state.width = devices[index].width;
+        next->_state.height = devices[index].height;
+    } else next->_state.device = -1;
+    return next;
+}
+- (SummitViewport *)choosingAgent:(NSInteger)index
+{
+    auto agents = desktop::ResponsiveAgents();
+    if (index < 0 || static_cast<size_t>(index) >= agents.size()) return self;
+    auto next = [SummitViewport new];
+    next->_state = _state;
+    next->_state.agent = agents[index].id;
+    return next;
+}
+- (SummitViewport *)sized:(int)width height:(int)height
+{
+    auto next = [SummitViewport new];
+    auto state = _state;
+    state.width = width;
+    state.height = height;
+    next->_state = desktop::ResponsiveNormalized(state);
+    return next;
+}
+@end
+
 @implementation SummitCapture
 + (NSString *)metrics { return String(pagecapture::kMetricsScript); }
 + (NSString *)prepare { return String(pagecapture::kPrepareScript); }

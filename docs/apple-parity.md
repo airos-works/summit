@@ -218,7 +218,7 @@ between windows still need separate checks.
 ## Address field commands
 
 Of the 80 browser commands in `src/core/Commands.cpp` referenced by
-`src/ui/BrowserWindowCommands.cpp`, 66 have an address field entry and
+`src/ui/BrowserWindowCommands.cpp`, 67 have an address field entry and
 handler on Mac. This count includes Settings, whose title comes from a
 macro. It excludes settings subpages, calculations and quick-create
 addresses. It measures source coverage. Availability depends on the
@@ -231,14 +231,14 @@ selection on a loaded document without overwriting the system clipboard.
 
 Clear History in the address field asks before clearing the profile's
 history and recently closed tabs. Test cancellation first. The remaining
-14 command IDs fall into these groups.
+13 command IDs fall into these groups.
 
 | Area | Missing from the address field |
 | --- | --- |
 | Windows and tabs | New Live Folder |
 | Privacy and routing | New Private Window with Tor, New Tor Connection for This Site, Lock Private Windows, Privacy Report |
 | Page actions | Translate Page, Read Aloud, Page Tweaks |
-| Development | Responsive Design Mode, Task Manager |
+| Development | Task Manager |
 | Data and sites | Import from Another Browser, Add Search Engine, Show Feeds, Install as App |
 
 ## Developer tools
@@ -249,8 +249,17 @@ Sources. The air/OS source viewer has a separate window. Compare opening
 the inspector on a tiled page, docking on different sides, switching
 between windows, selecting an element, viewing the console and inspecting
 a page after it navigates. Private pages, Reader and Sync authorization
-pages are excluded from the Mac commands. Check developer extensions
-and responsive design separately.
+pages are excluded from these commands. Check developer extensions separately.
+
+**Develop → Enter Responsive Design Mode** (⌥⌘R) resizes the focused
+page inside its pane. The device and browser choices use the same code
+as Windows and Linux in `linux/common/Responsive.cpp`. Compare against
+[the air/OS behavior](developer-tools.md#responsive-design-mode).
+Try a custom size, rotate it and switch between two tabs. Each tab
+keeps its own choices. The next tab to enter the mode starts with the
+last choices made in that window. Test with the inspector docked and
+undocked, a non-default site zoom and several tiles. A docked inspector
+shares the requested area with the page.
 
 ## Page capture
 

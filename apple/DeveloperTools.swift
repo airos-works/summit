@@ -43,5 +43,11 @@ struct DeveloperActions: View {
             Button("Select Element") { tab.inspect(.pick) }
                 .keyboardShortcut("i", modifiers: [.command, .option])
         }.disabled(!tab.canInspect)
+        Divider()
+        Button(tab.viewport == nil ? "Enter Responsive Design Mode" : "Exit Responsive Design Mode") {
+            tab.toggleViewport()
+        }
+        .keyboardShortcut("r", modifiers: [.command, .option])
+        .disabled(tab.viewport == nil && !tab.canEnterViewport)
     }
 }

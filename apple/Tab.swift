@@ -21,6 +21,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     }
     #if os(macOS)
     @Published var sound = TabSound()
+    @Published var viewport: SummitViewport?
     private(set) var pageContainer: NSView?
     var soundRetry: Task<Void, Never>?
     #endif
@@ -144,6 +145,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         #endif
         #if os(macOS)
         web.allowsMagnification = true
+        if let viewport { web.customUserAgent = viewport.userAgent }
         // WebKit docks its inspector as a sibling of the inspected view.
         // SwiftUI can replace a host on every tab switch or split change.
         // Keep both views together when the tab moves to a new host.
@@ -632,6 +634,10 @@ extension Tab: WKNavigationDelegate {
         if let url = webView.url, SummitCore.isSyncAuthorization(url.absoluteString) {
             webView.summitInspector?.close()
             webView.configuration.preferences.summitDeveloperExtras(false)
+            if viewport != nil {
+                viewport = nil
+                webView.customUserAgent = nil
+            }
         }
         browser?.cards.drop(document)
         if browser?.pageEditor?.tab === self { browser?.pageEditor?.close(returnFocus: false) }
