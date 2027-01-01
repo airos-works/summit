@@ -870,8 +870,13 @@ private class AddressInput {
   }
 }
 
+/** A locked tab keeps its page: what was typed or chosen opens beside it, in a tab of the same kind. */
+private fun besideLocked(browser: Browser, tab: Tab) = if (!browser.hides(tab)) tab
+  else browser.newTab(private = tab.private, tor = tab.tor).also { it.focusAddress = false }
+
 /** Return, and the list's first row: the site's search, or where the text goes. */
-private fun submitAddress(browser: Browser, tab: Tab?, input: AddressInput, text: String) {
+private fun submitAddress(browser: Browser, shown: Tab?, input: AddressInput, text: String) {
+  val tab = shown?.let { besideLocked(browser, it) }
   if (input.site == null) return browser.go(text, tab, typed = true)
   val url = JSONArray(AddressNative.siteSearchURL(text)).getString(0)
   input.leaveSite()
@@ -1194,7 +1199,11 @@ private fun SiteAddress(url: String, modifier: Modifier) {
 }
 
 private fun choosePage(browser: Browser, tab: Tab?, page: SummitCore.Page, typed: String) {
-  if (tab == null || browser.selected !== tab || browser.hides(tab)) return
+  if (tab == null || browser.selected !== tab) return
+  if (browser.hides(tab)) {
+    if (page.command.isEmpty() && page.tabID == 0L) browser.go(page.url, besideLocked(browser, tab))
+    return
+  }
   if (page.command.isNotEmpty()) browser.commands.run(tab, page, typed)
   else if (page.tabID == 0L) browser.go(page.url, tab)
   else browser.peers(tab).firstOrNull { it.id == page.tabID }?.let { browser.select(it) }
