@@ -262,7 +262,7 @@ bool BrowserWindow::ResetPinnedTab(int64 id, CloseAction action)
         } else {
             // As a pin just opened: its page, no back list.
             tab->sessionState.clear();
-            tab->url = target;
+            tab->url = tab->answeredURL = target;
             tab->title = tab->pinTitle.empty() ? DisplayAddress(AddressHost(target)) : tab->pinTitle;
             tab->deferredURL = LoadableURL(target);
             fWebKitContext->SetBrowserTabDiscarded(tab->view, true, tab->url.c_str(), tab->title.c_str());
@@ -355,8 +355,8 @@ void BrowserWindow::CloseTabsWithUndo(const std::vector<int64>& ids, const std::
 
 void BrowserWindow::NoteTabClosing(const Tab& tab, size_t index)
 {
-    if (!fBulkClose.pending.contains(tab.id) || LeavesNoRecord(tab)) return;
-    fBulkClose.closed.push_back({ index, tab.url, tab.title, tab.sessionState, tab.group, tab.container, tab.id, tab.name, tab.icon, tab.space });
+    const auto page = fBulkClose.pending.contains(tab.id) ? ListedPage(tab) : std::nullopt;
+    if (page) fBulkClose.closed.push_back({ index, page->url, page->title, tab.sessionState, tab.group, tab.container, tab.id, tab.name, tab.icon, tab.space });
 }
 
 void BrowserWindow::BulkCloseSettled(int64 id)
@@ -429,7 +429,7 @@ void BrowserWindow::ScheduleTabCleanUp()
             entry.tiled = TilingOf(tab.id) != nullptr;
             entry.audible = tab.playingAudio;
             entry.capturing = tab.capturingCamera || tab.capturingMicrophone || tab.capturingScreen;
-            entry.shown = TabOnScreen(tab.id) || tab.hidden || tab.offTheRecord;
+            entry.shown = TabOnScreen(tab.id) || tab.hidden || Unanswered(tab);
             tabs.push_back(entry);
         }
         due = NextCleanUpTime(tabs, int64(hours) * 3600);
@@ -451,7 +451,9 @@ void BrowserWindow::CleanUpUnusedTabs()
     fCleanUpDue = 0;
     const int hours = CloseUnusedHours(fTabPrefs.closeUnusedHours);
     if (hours && !fPrivate && fBulkClose.pending.empty()) {
-        const auto ids = TabsToCleanUp(HygieneTabs(), TabUseNow(), int64(hours) * 3600);
+        auto tabs = HygieneTabs();
+        for (size_t i = 0; i < tabs.size(); ++i) if (Unanswered(fTabs[i])) tabs[i].shown = true;
+        const auto ids = TabsToCleanUp(tabs, TabUseNow(), int64(hours) * 3600);
         CloseTabsWithUndo(ids, " not used for " + UnusedLabel(hours), true);
     }
     ScheduleTabCleanUp();
@@ -539,7 +541,7 @@ void BrowserWindow::TabHygieneCommand(const BMessage& message)
         // An unloaded pin at its old page waits at the new one.
         if (atOld && !tab->deferredURL.empty() && tab->url != url) {
             tab->sessionState.clear();
-            tab->url = url;
+            tab->url = tab->answeredURL = url;
             tab->deferredURL = LoadableURL(url);
             fWebKitContext->SetBrowserTabDiscarded(tab->view, true, tab->url.c_str(), tab->title.c_str());
         }

@@ -362,6 +362,9 @@ private:
         // (#821), and the address the user asked for last while that is under
         // way (the generation it was asked in): what Reload loads.
         bool hasPage = false;
+        // The last web page that its site answered with, also before a restart
+        // (ListedPage).
+        std::string answeredURL { }, answeredTitle { };
         std::string askedURL { };
         // Typed without a scheme and loaded over https, because the host has had
         // it: the http address its error page offers (#1016).
@@ -682,8 +685,16 @@ private:
     // record, nor the address of one that asks or is on its way there.
     // (A private window's stay in the window, all of them.)
     bool LeavesNoRecord(const Tab& tab) const;
+    // What the lists of closed tabs and the other devices get of a tab. An https
+    // site can ask for no record when it answers: until then it is the page
+    // that answered before in the tab, or nothing.
+    std::optional<PageRecord> ListedPage(const Tab& tab) const;
+    // Nothing: and the clean-up leaves such a tab open.
+    bool Unanswered(const Tab& tab) const { return !ListedPage(tab); }
 #else
     bool LeavesNoRecord(const Tab&) const { return false; }
+    std::optional<PageRecord> ListedPage(const Tab& tab) const { return PageRecord { tab.url, tab.title }; }
+    bool Unanswered(const Tab&) const { return false; }
     bool Unrecorded(const Tab&) const { return fPrivate; }
     bool Unrecorded(const Tab*) const { return fPrivate; }
 #endif

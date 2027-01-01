@@ -779,6 +779,8 @@ void BrowserWindow::ShareTabs(SharedTabs& strip, const std::vector<BrowserWindow
             if (tab->mirror) {
                 tab->url = live->offTheRecord ? std::string() : live->url;
                 tab->title = live->offTheRecord ? std::string() : live->title;
+                tab->answeredURL = live->answeredURL;
+                tab->answeredTitle = live->answeredTitle;
                 tab->space = live->space;
                 tab->pinned = live->pinned;
                 tab->pinID = live->pinID;

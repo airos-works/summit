@@ -78,7 +78,7 @@ void BrowserWindow::ListUnusedPins()
         if (pin.folder || fUsedPins.contains(placed.id)) continue;
         Tab tab { };
         tab.id = PinNumber(placed.id);
-        tab.url = tab.pinTarget = pin.url;
+        tab.url = tab.pinTarget = tab.answeredURL = pin.url;
         tab.title = pin.pageTitle.empty() ? DisplayAddress(AddressHost(pin.url)) : pin.pageTitle;
         // A file has no host.
         if (tab.title.empty()) tab.title = DisplayURL(pin.url);
@@ -213,7 +213,7 @@ bool BrowserWindow::RefreshPins(bool always)
         tab.pinTarget = pin.url;
         if (!atOld) continue;
         tab.sessionState.clear();
-        tab.url = pin.url;
+        tab.url = tab.answeredURL = pin.url;
         tab.deferredURL = LoadableURL(pin.url);
         fWebKitContext->SetBrowserTabDiscarded(tab.view, true, tab.url.c_str(), tab.title.c_str());
     }

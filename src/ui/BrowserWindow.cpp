@@ -3041,7 +3041,16 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
         created.deferredURL = LoadableURL(address.url);
         if (!fRestoringTitle.empty()) created.title = fRestoringTitle;
         else if (fOpenDiscarded) created.title = fDiscardedTitle.empty() ? address.url : fDiscardedTitle;
+        else {
+            // Saved without a title: its site had not answered (SaveSession).
+            created.title = DisplayURL(address.url);
+        }
         fWebKitContext->SetBrowserTabDiscarded(webView, true, address.url.c_str(), created.title.c_str());
+    }
+    // A tab that comes back (an extension's tabs.create has a command).
+    if (!created.sessionState.empty() || (deferred && !command && !(fOpenDiscarded ? fDiscardedTitle : fRestoringTitle).empty())) {
+        created.answeredURL = address.url;
+        created.answeredTitle = created.title;
     }
     // The site's remembered zoom is set before its page loads.
     created.zoomKey = WindowZoomKey(address.url);
@@ -3307,6 +3316,7 @@ std::string BrowserWindow::DiscardTab(int64 id, bool force)
         return "The tab is busy.";
     // Its session would end with its page (#345).
     if (tab->offTheRecord || !tab->offTheRecordPending.empty()) return "The tab is off the record.";
+    if (Unanswered(*tab)) return "The tab is waiting for its site.";
     auto context = ContainerContext(tab->container);
     if (!context) return "The tab's container is gone.";
     auto* webView = new BWebKitView(PageCardFrame(), "web-page", BMessenger(this), B_FOLLOW_ALL, context);
@@ -3401,6 +3411,7 @@ bool BrowserWindow::MoveTabToSession(Tab& tab, std::shared_ptr<OffTheRecordVisit
     tab.loading = tab.back = tab.forward = false;
     tab.progress = 0;
     tab.hasPage = false;
+    tab.answeredURL.clear();
     tab.askedURL.clear();
     tab.processID = 0;
     tab.pageIdentifier = 0;
@@ -4172,8 +4183,8 @@ void BrowserWindow::WebKitCloseCommitted(const BMessage& message)
 #if SUMMIT_MODERN_WEBKIT
         {
             std::vector<PageRecord> closed;
-            for (const auto& tab : fTabs) if (!LeavesNoRecord(tab)) {
-                closed.push_back({tab.url, tab.title});
+            for (const auto& tab : fTabs) if (auto page = ListedPage(tab)) {
+                closed.push_back(std::move(*page));
                 closed.back().sessionState = tab.sessionState;
                 closed.back().tabName = tab.name;
                 closed.back().tabIcon = tab.icon;
@@ -4337,19 +4348,19 @@ void BrowserWindow::FinishCloseTab(int64 id)
 #else
         const bool forgotten = false;
 #endif
-        if (!LeavesNoRecord(fTabs[i]) && !forgotten) {
+        if (const auto page = ListedPage(fTabs[i]); page && !forgotten) {
 #if SUMMIT_MODERN_WEBKIT
             UpdateSessionState(fTabs[i]);
-            fClosedTabs.push_back({{fTabs[i].url, fTabs[i].title}, fTabs[i].container, system_time(), id, i});
+            fClosedTabs.push_back({*page, fTabs[i].container, system_time(), id, i});
             fClosedTabs.back().page.sessionState = fTabs[i].sessionState;
             fClosedTabs.back().page.tabName = fTabs[i].name;
             fClosedTabs.back().page.tabIcon = fTabs[i].icon;
             fClosedTabs.back().page.closedPlace = std::make_shared<const ClosedPlace>(PlaceOf(fTabs[i]));
-            fClosedDetails.push_back({i, fTabs[i].url, fTabs[i].title, fTabs[i].sessionState, fTabs[i].group, fTabs[i].container, id,
+            fClosedDetails.push_back({i, page->url, page->title, fTabs[i].sessionState, fTabs[i].group, fTabs[i].container, id,
                 fTabs[i].name, fTabs[i].icon, fTabs[i].space});
             LimitClosed(fClosedDetails, [](ClosedForUndo& closed) -> std::string& { return closed.sessionState; });
 #else
-            fClosedTabs.push_back({{fTabs[i].url, fTabs[i].title}});
+            fClosedTabs.push_back({*page});
 #endif
 #if SUMMIT_MODERN_WEBKIT
             LimitClosed(fClosedTabs, [](ClosedTab& closed) -> std::string& { return closed.page.sessionState; });
@@ -8672,9 +8683,12 @@ void BrowserWindow::SaveSession()
             else session.tabs.push_back({"summit:home", "New tab"});
         }
         else {
-            session.tabs.push_back({fTabs[i].url, fTabs[i].title});
+            // No title: its site has not answered, and sync keeps it from the
+            // other devices (SharedProfile::StartSync).
+            const auto page = ListedPage(fTabs[i]);
+            session.tabs.push_back(page ? *page : PageRecord { fTabs[i].url, "" });
 #if SUMMIT_MODERN_WEBKIT
-            session.tabs.back().sessionState = fTabs[i].sessionState;
+            if (page) session.tabs.back().sessionState = fTabs[i].sessionState;
             session.tabs.back().tabName = fTabs[i].name;
             session.tabs.back().tabIcon = fTabs[i].icon;
 #endif
@@ -12379,7 +12393,13 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
 #if SUMMIT_MODERN_WEBKIT
     // The progress passes its first tenth when a page is committed.
     if (const bool shown = tab->loading ? tab->progress > 0.11f : tab->loadOutcome == "succeeded" || tab->loadOutcome == "idle";
-        shown && *message.GetString("url", "")) tab->hasPage = true;
+        shown && *message.GetString("url", "")) {
+        tab->hasPage = true;
+        if ((tab->loading || tab->loadOutcome == "succeeded") && tab->url.starts_with("http")) {
+            tab->answeredURL = tab->url;
+            tab->answeredTitle = tab->title;
+        }
+    }
     if (tab->loadGeneration > tab->askedGeneration && (!tab->loading || tab->progress > 0.11f)) tab->askedURL.clear();
     if (tab->loadGeneration > tab->loadStartGeneration && (!tab->loading || tab->progress > 0.11f)) {
         tab->loadStart = LoadStart::Page;

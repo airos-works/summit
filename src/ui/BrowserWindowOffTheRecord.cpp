@@ -103,6 +103,14 @@ bool BrowserWindow::LeavesNoRecord(const Tab& tab) const
     return tab.safetyReason.starts_with("request-otr") && (!tab.safetyBack || tab.url == tab.safetyURL);
 }
 
+std::optional<PageRecord> BrowserWindow::ListedPage(const Tab& tab) const
+{
+    if (LeavesNoRecord(tab)) return std::nullopt;
+    if (fPrivate || !tab.url.starts_with("https://") || tab.url == tab.answeredURL) return PageRecord { tab.url, tab.title };
+    if (tab.answeredURL.empty()) return std::nullopt;
+    return PageRecord { tab.answeredURL, tab.answeredTitle };
+}
+
 bool BrowserWindow::OffTheRecordMessage(BMessage& message)
 {
     switch (message.what) {

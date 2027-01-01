@@ -27,6 +27,12 @@ Summit way.
     tabs, not in Recently Cleaned, and the session keeps the tab as a New Tab.
     A tab that showed another page before keeps that one (air/OS,
     `BrowserWindow::LeavesNoRecord`).
+  - An https site can ask only when it answers. Until a page of it is there,
+    the lists of closed tabs and the tabs that other devices see have the page
+    that answered before in the tab (`BrowserWindow::ListedPage`). A tab
+    without one, also one that failed, was stopped or has not loaded since a
+    restart, is left out, and Summit doesn't close it for its age. The session
+    file marks it by an empty title.
 - **Reload Off the Record** in the tab's menu and in the page's context menu
   starts a visit for any http(s) page, asked or not. In an off-the-record tab
   both menus offer **End Off-the-Record Visit** instead.

@@ -103,6 +103,8 @@ void SharedProfile::StartSync(const std::filesystem::path& helper, sync::Stores 
         for (const auto& [key, session] : fSessions)
             for (size_t i = 0; i < session.tabs.size(); ++i) {
                 if (fContainerHistories && i < session.containers.size() && fContainerHistories->Has(session.containers[i])) continue;
+                // Its site has not answered yet and can still ask for no record.
+                if (session.tabs[i].title.empty() && session.tabs[i].sessionState.empty() && session.tabs[i].url.starts_with("https://")) continue;
                 tabs.push_back({session.tabs[i].url,
                     // A page still on its way has no title of its own yet.
                     session.tabs[i].title == "Loading…" ? "" : session.tabs[i].title, i < session.lastUsed.size() ? session.lastUsed[i] : 0});
