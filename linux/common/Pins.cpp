@@ -301,6 +301,7 @@ std::unique_ptr<Tab> Window::unloadedTab(const std::string& url, const std::stri
     auto tab = std::unique_ptr<Tab>(new Tab(*this, fBrowser->fNextTabId++, fPrivate));
     tab->fUrl = url;
     tab->fTitle = title;
+    tab->fAwaitsAnswer = false;
     tab->fContainer = !fPrivate && fBrowser->findContainer(container) ? container : 0;
     fBrowser->startSiteMute(*tab);
     return tab;

@@ -53,7 +53,7 @@ void Window::setTabIcon(Tab& tab, const std::string& typed)
 
 summit::PageRecord Browser::closedPage(const Tab& tab) const
 {
-    summit::PageRecord page { tab.restorableURL(), tab.fTitle };
+    summit::PageRecord page { tab.closedURL(), tab.fTitle };
     page.sessionState = tab.sessionState();
     page.tabName = tab.fName;
     page.tabIcon = tab.fChosenIcon;
@@ -184,6 +184,7 @@ void Window::keepGone(const Tab& tab, uint64_t closedSession)
     place.container = tab.fContainer;
     place.pinned = tab.fPinned;
     place.cleaned = fCleaning;
+    place.awaitsAnswer = tab.fAwaitsAnswer;
     place.pinTarget = tab.fPinTarget;
     place.pinTitle = tab.fPinTitle;
     place.pinID = tab.fPinID;
@@ -214,6 +215,7 @@ Tab* Window::reopenGone(uint64_t key)
         return nullptr;
     Tab& tab = newTab(place.page.url, false, nullptr, 0, place.container, place.page.title, place.page.sessionState);
     tab.fStripKey = key;
+    tab.fAwaitsAnswer = place.awaitsAnswer;
     // (A pin of the profile's that was removed since: an ordinary tab.)
     if (place.pinned && (!pinsOn() || (fBrowser->fProfile.pins.contains(place.pinID) && !tabOfPin(place.pinID)))) {
         fBrowser->markPinned(tab, true, place.pinTarget);

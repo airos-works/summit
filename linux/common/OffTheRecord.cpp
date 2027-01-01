@@ -164,6 +164,7 @@ void Browser::moveTabToVisit(Tab& tab, std::shared_ptr<OffTheRecordVisit> visit,
     destroyPage(tab, false);
     tab.fOtr = std::move(visit);
     tab.fUrl = url;
+    tab.fAwaitsAnswer = true;
     tab.fTitle.clear();
     tab.fIcon = { };
     tab.fCanGoBack = tab.fCanGoForward = false;

@@ -187,6 +187,10 @@ public:
     // Whether it shows a page, whose address url() then is.
     bool showsPage() const { return fView && fAddress.HasPage(); }
     bool entering() const { return !fAddress.EnteredAddress().empty(); }
+    // A page has come from its site, in this session or before, and no question
+    // stands in its place. Until then its address is not among the closed or
+    // cleaned-up tabs nor those other devices see; Undo has it in memory.
+    bool answered() const;
     const std::string& title() const { return fTitle; }
     // What lists of tabs show (#632): a pinned tab's own name (Edit Pin…),
     // else the title without its unread count (shown as a badge), else for
@@ -403,6 +407,9 @@ private:
     // until another page.
     std::string fReaderAutoShown;
     const std::string& restorableURL() const { return !fReaderURL.empty() && fUrl == fReaderURL && !entering() ? fReaderSource : entering() ? fAddress.EnteredAddress() : fUrl; }
+    // What a closed tab is kept with: the page it shows, not an address typed
+    // over it that has not answered yet.
+    const std::string& closedURL() const;
     bool fExtensionPage = false;
     bool fStoreOfferShown = false;
     // The page is Summit's own about a load that failed, or the next one is.
@@ -424,6 +431,8 @@ private:
     bool fScriptNoAnswer = false; // the page is for an error of the script in use
     // The load that runs has its page already (WEBKIT_LOAD_COMMITTED).
     bool fCommitted = false;
+    // No page has come from the tab's address (answered()).
+    bool fAwaitsAnswer = true;
     gint64 fLoadStartedAt = 0; // g_get_monotonic_time()
     bool fAsked = false; // for a sign-in, since that load started
     // What the person answered about the local network without "Remember", by
@@ -1015,6 +1024,7 @@ public:
     // "Close tabs not used for" (#633): one timer, aimed at when the next
     // tab falls due; re-aimed when that changes. Never in private windows.
     void scheduleCleanUp();
+    std::vector<summit::HygieneTab> cleanableTabs() const;
     // Link preview (#645, core/LinkPreview.h): one page per window, outside
     // the tab list, for a link of the selected tab, in its session and
     // container. previewLink: false when it cannot (one is shown, source is
@@ -1477,7 +1487,7 @@ private:
     struct ClosedPlace {
         summit::PageRecord page;
         uint32_t container = 0;
-        bool pinned = false, cleaned = false;
+        bool pinned = false, cleaned = false, awaitsAnswer = false;
         std::string pinTarget, pinTitle, pinID, space;
         uint64_t closedSession = 0;
     };

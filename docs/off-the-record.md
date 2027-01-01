@@ -144,7 +144,12 @@ List, web apps, remembered permissions). The mask is a header-bar button
 Reload Off the Record and End Off-the-Record Visit are in the tab and page
 menus. See `kit/ui/steps/otr.txt` (GNOME),
 `otr-kde.txt`, with `PRE_SH` writing a `request-otr.json` that lists
-127.0.0.1.
+127.0.0.1. The lists of closed and cleaned-up tabs and the
+tabs other devices see leave out a tab until a page has come from its site
+(`Tab::answered`), also a background tab that was not shown yet and one whose
+question is open, and the clean-up doesn't close it; Undo brings it back from
+memory. A tab that loads its next page is listed with the page it shows. The
+session file marks an unanswered address by a last use of 0.
 
 **Android (WPE)** uses the list and a wpeview response-policy callback
 before committing a marked HTTPS document. Either choice opens the URL

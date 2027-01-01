@@ -435,6 +435,7 @@ Tab& Window::newTab(const std::string& url, bool select, Tab* after, uint64_t op
     tab->fUrl = url.empty() ? (fTor ? Browser::kTorPageURL : fBrowser->homeUrl()) : url;
     // A restored background tab has no page to supply a title until selected.
     tab->fTitle = savedTitle;
+    tab->fAwaitsAnswer = sessionState.empty(); // else it is opened again
     tab->fOpenerCommand = openerCommand;
     // In the space of the tab it opens beside, else in the window's (#685).
     if (spacesOn())
@@ -608,7 +609,7 @@ void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnA
         // A whole closing window already has a single sessions record; the
         // clean-up's tabs go to Recently Cleaned (#633).
         uint64_t closedSession = 0;
-        if (!tab.unrecorded() && !fForgetClosed && !fClosing && !fCleaning && !fBrowser->fQuitting && !tab.fUrl.empty()) {
+        if (!tab.unrecorded() && tab.answered() && !fForgetClosed && !fClosing && !fCleaning && !fBrowser->fQuitting && !tab.fUrl.empty()) {
             // Reopened in its container (#634).
             const auto before = fBrowser->fProfile.lastClosedSessionID;
             auto page = fBrowser->closedPage(tab);
@@ -955,8 +956,10 @@ void Window::unloadPinned(Tab& tab, bool reset)
         webkit_web_view_session_state_unref(tab.fState);
         tab.fState = nullptr;
     }
-    if (back)
+    if (back) {
         tab.fUrl = tab.fPinTarget;
+        tab.fAwaitsAnswer = false;
+    }
     if (fDelegate)
         fDelegate->tabChanged(tab, TitleChanged | AddressChanged | IconChanged | UnloadedChanged);
     fBrowser->tabsChanged();
@@ -1004,11 +1007,22 @@ void Window::separateFromPin(Tab& tab)
     unloadPinned(tab, true);
 }
 
+// One that no page has come to yet stays: the list would have its address.
+std::vector<summit::HygieneTab> Window::cleanableTabs() const
+{
+    auto tabs = hygieneTabs();
+    std::erase_if(tabs, [this](const auto& entry) {
+        const Tab* tab = find(static_cast<uint64_t>(entry.id));
+        return tab && !tab->answered();
+    });
+    return tabs;
+}
+
 void Window::scheduleCleanUp()
 {
     const int hours = summit::CloseUnusedHours(fBrowser->fProfile.tabPreferences.closeUnusedHours);
     const int64_t due = fPrivate || fClosing || !hours ? 0
-        : summit::NextCleanUpTime(hygieneTabs(), static_cast<int64_t>(hours) * 3600);
+        : summit::NextCleanUpTime(cleanableTabs(), static_cast<int64_t>(hours) * 3600);
     if (due == fCleanUpDue && (fCleanUpSource || !due))
         return;
     if (fCleanUpSource)
@@ -1036,14 +1050,14 @@ void Window::cleanUp()
         const int64_t now = summit::TabUseNow();
         std::vector<uint64_t> ids;
         std::vector<summit::PageRecord> records;
-        for (int64_t id : summit::TabsToCleanUp(hygieneTabs(), now, static_cast<int64_t>(hours) * 3600)) {
+        for (int64_t id : summit::TabsToCleanUp(cleanableTabs(), now, static_cast<int64_t>(hours) * 3600)) {
             Tab* tab = find(static_cast<uint64_t>(id));
             if (!tab)
                 continue;
             ids.push_back(tab->fId);
             // Its address and title (it comes back as a new page).
             if (!tab->unrecorded() && !tab->fUrl.empty())
-                records.push_back({ tab->restorableURL(), tab->fTitle });
+                records.push_back({ tab->closedURL(), tab->fTitle });
         }
         if (!ids.empty()) {
             g_message("Summit: closed %zu tabs not used for %d hours", ids.size(), hours);
@@ -3810,7 +3824,8 @@ void Browser::saveSession()
             }
             session.tabs.push_back(page);
             session.containers.push_back(tab->fContainer);
-            session.lastUsed.push_back(tab->fLastUsed);
+            // 0: no page has come from that address yet.
+            session.lastUsed.push_back(tab->answered() && tab->closedURL() == tab->restorableURL() ? tab->fLastUsed : 0);
             if (row.get() == window->selected())
                 session.selected = session.tabs.size() - 1;
             if (tab->fPinned) {
@@ -4130,7 +4145,7 @@ void Browser::closeWindow(Window& window)
         std::vector<summit::PageRecord> pages;
         std::vector<uint32_t> containers;
         for (auto& tab : window.tabs()) {
-            if (!tab->unrecorded() && !window.needsNoTab(*tab)) {
+            if (!tab->unrecorded() && tab->answered() && !window.needsNoTab(*tab)) {
                 pages.push_back(closedPage(*tab));
                 auto place = window.closedPlace(*tab);
                 place.selected = tab.get() == window.selected();
@@ -4481,6 +4496,19 @@ template<typename Step> static void StepIn(summit::PageAddress& address, Step&& 
     step();
 }
 
+bool Tab::answered() const
+{
+    const bool web = !g_ascii_strncasecmp(fUrl.c_str(), "http://", 7) || !g_ascii_strncasecmp(fUrl.c_str(), "https://", 8);
+    return fOtrPrompt.empty() && (!fAwaitsAnswer || !web);
+}
+
+const std::string& Tab::closedURL() const
+{
+    if (!entering() || !showsPage())
+        return restorableURL();
+    return !fReaderURL.empty() && fUrl == fReaderURL ? fReaderSource : fUrl;
+}
+
 unsigned Browser::takeAddress(Tab& tab, const std::string& url)
 {
     if (tab.fUrl == url)
@@ -4608,8 +4636,10 @@ void Browser::navigate(Tab& tab, const std::string& url, bool entered)
         fExtensions->preparePage(std::string());
     // The page's address stays the tab's until the next one shows.
     const bool keepsPage = tab.fView && extensionPage == tab.fExtensionPage && tab.fAddress.HasPage();
-    if (!keepsPage)
+    if (!keepsPage) {
         tab.fUrl = url;
+        tab.fAwaitsAnswer = true;
+    }
     if (tab.fState) {
         webkit_web_view_session_state_unref(tab.fState);
         tab.fState = nullptr;
@@ -5783,6 +5813,8 @@ void Browser::restoreTab(Tab& tab, const summit::WindowSession& saved, size_t in
         restoreName(tab, saved.tabs[index]);
     if (index < saved.lastUsed.size() && saved.lastUsed[index] > 0)
         tab.fLastUsed = saved.lastUsed[index];
+    // (0: none, as for a tab whose site had not answered.)
+    tab.fAwaitsAnswer = index >= saved.pinned && (index >= saved.lastUsed.size() || !saved.lastUsed[index]);
 }
 
 void Browser::tabPreferencesChanged()
@@ -5810,7 +5842,7 @@ void Browser::reopenCleaned(Window& window, std::optional<size_t> index)
         pages = std::exchange(cleaned, {});
     // Newest first, the first of them shown.
     for (auto it = pages.rbegin(); it != pages.rend(); ++it)
-        openTab(window, it->url, it == pages.rbegin(), 0, 0, it->sessionState);
+        openTab(window, it->url, it == pages.rbegin(), 0, 0, it->sessionState).fAwaitsAnswer = false;
     saveSoon();
 }
 
@@ -5951,6 +5983,7 @@ std::vector<Tab*> Browser::reopen(const ClosedSession& session, Window* window)
                 selected = tabs.size();
             // In its container again (#634), unless that is gone.
             tabs.push_back(&made->newTab(page.url, false, nullptr, 0, closedContainer(page.closedWindowTabID), page.title, page.sessionState));
+            tabs.back()->fAwaitsAnswer = false;
             restoreName(*tabs.back(), page);
             if (page.closedPlace)
                 made->restorePlace(*tabs.back(), *page.closedPlace, tabs.size() - 1);
@@ -5973,6 +6006,7 @@ std::vector<Tab*> Browser::reopen(const ClosedSession& session, Window* window)
     if (!window || session.tabs.empty())
         return { };
     Tab& tab = openTab(*window, session.tabs.front().url, true, 0, closedContainer(session.id), session.tabs.front().sessionState);
+    tab.fAwaitsAnswer = false;
     restoreName(tab, session.tabs.front());
     StripChange quiet(*window, {});
     if (const auto& place = session.tabs.front().closedPlace)
@@ -9185,7 +9219,9 @@ void Browser::configurePage(Tab& tab)
             break;
         case WEBKIT_LOAD_COMMITTED: {
             // The page that shows from now on.
+            const bool answered = tab->answered();
             tab->fCommitted = true;
+            tab->fAwaitsAnswer = false;
             tab->fNetworkAnswers.clear();
             tab->fRefused.clear();
             if (browser.fExtensions)
@@ -9237,6 +9273,9 @@ void Browser::configurePage(Tab& tab)
                 tab->fSafetyList.clear();
                 tab->fOtrPrompt.clear();
             }
+            // The clean-up passed over it until now.
+            if (answered != tab->answered())
+                tab->window().scheduleCleanUp();
             GTlsCertificate* certificate = nullptr;
             GTlsCertificateFlags errors = static_cast<GTlsCertificateFlags>(0);
             tab->fSecure = webkit_web_view_get_tls_info(view, &certificate, &errors) && !errors;
