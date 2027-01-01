@@ -1170,8 +1170,13 @@ return true;
 + (NSArray<NSNumber *> *)tabOrder:(NSArray<SummitPage *> *)pages byTitle:(BOOL)byTitle
 {
     std::vector<HygieneTab> tabs;
-    for (SummitPage *page in pages)
-        tabs.push_back({ static_cast<int64_t>(tabs.size()), Native(page.address), Native(page.title) });
+    tabs.reserve(pages.count);
+    for (SummitPage *page in pages) {
+        // Sorting only needs the original position and keys. Keep the
+        // default recording and cleanup policy for this transient list.
+        tabs.push_back({ .id = static_cast<int64_t>(tabs.size()),
+            .url = Native(page.address), .title = Native(page.title) });
+    }
     auto result = [NSMutableArray array];
     for (auto index : SortedTabs(tabs, byTitle ? TabSort::Title : TabSort::Site))
         [result addObject:@(index)];
