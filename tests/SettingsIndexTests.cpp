@@ -166,7 +166,7 @@ int main(int argc, char** argv)
     // the search in the list of shortcuts.
     const std::set<std::string> fields{"name", "color", "container-name", "container-colour", "container-icon", "rule-match", "rule-text",
         "rule-source", "rule-pages", "rule-target", "rule-container", "rule-space", "rule-profile", "rule-enabled", "rewrite-from",
-        "rewrite-to", "engine-name", "engine-keyword", "engine-address", "mouse-command", "fingerprinting-site", "kept-site", "section",
+        "rewrite-to", "engine-name", "engine-keyword", "engine-address", "mouse-command", "fingerprinting-site", "kept-site", "never-suggested-site", "section",
         "shortcuts-search"};
     const std::set<std::string> texts{"Hint", "hint", "wrapped", "BStringView", "BMessage", "GetString", "AddString", "BButton", "clearButton"};
     // Name("view-name", "Label": a control, or a helper that makes one.

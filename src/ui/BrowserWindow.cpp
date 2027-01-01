@@ -4784,6 +4784,34 @@ bool BrowserWindow::ChooseAddressAction(int32 index)
     return true;
 }
 
+namespace {
+// The name of a page's site, as "Never suggest" keeps it.
+std::string SuggestionSite(const std::string& url)
+{
+    const auto host = AddressHost(url);
+    return host.starts_with("www.") ? host.substr(4) : host;
+}
+}
+
+// A page that the list offers goes from the history, or its site from the
+// list and the completion for good (#1365).
+void BrowserWindow::RemoveSuggestion(const std::string& url, bool never)
+{
+    if (never) {
+        fShared->Change([&](Profile& profile) -> uint32 { return profile.NeverSuggest(url) ? SharedProfile::kSettingsChanged : 0; });
+        fStatus->SetText((SuggestionSite(url) + " is no longer suggested. Settings › Privacy has the list.").c_str());
+    } else {
+        fShared->ChangeHistory(HistoryContainer(), [&](Profile& records) { return records.RemoveSuggestion(url); }, BMessenger());
+        fStatus->SetText("Removed from the history.");
+    }
+    if (!fAddress->TextView()->IsFocus()) return;
+    auto* textView = fAddress->TextView();
+    const std::string typed = fAddressTyped;
+    textView->SetText(typed.c_str());
+    textView->Select(typed.size(), typed.size());
+    ShowSuggestions(typed, false);
+}
+
 void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
 {
 #if SUMMIT_MODERN_WEBKIT
@@ -4807,9 +4835,10 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
         if (keyword && !keyword->error.empty()) return AddressMatches{};
         openTabFirst = profile.openTabFirst;
         const std::vector<PageRecord> empty;
-        auto found = MatchAddress(fPrivate || fTor ? empty : records.history, profile.bookmarks.Pages(), typed, std::time(nullptr), 8, complete && !keyword);
+        auto found = MatchAddress(fPrivate || fTor ? empty : records.history, profile.bookmarks.Pages(), typed, std::time(nullptr), 8, complete && !keyword,
+            profile.neverSuggest);
         // Where typed addresses led (#722).
-        if (!keyword && recorded) AddTypedRedirects(found, records.typedRedirects, typed, 8, complete);
+        if (!keyword && recorded) AddTypedRedirects(found, records.typedRedirects, typed, 8, complete, profile.neverSuggest);
         return found;
     });
     if (keyword && !keyword->error.empty()) { HideSuggestions(); return; }
@@ -4902,6 +4931,8 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
             row.detail = ShortAddress(page.url);
             row.url = page.url;
             row.fill = DisplayURL(page.url);
+            row.removable = recorded && !page.tabID && page.kind == Suggestion::Kind::History;
+            row.avoidable = recorded && !page.tabID;
             if (page.tabID) {
                 row.tabID = page.tabID;
                 row.title = "Switch to " + page.label + " · " + row.title;
@@ -5099,10 +5130,16 @@ bool BrowserWindow::AddressKey(char key)
         LeaveSiteSearch(true);
         return true;
     case B_DELETE: {
-        // Shift+Delete on an extension's deletable suggestion (onDeleteSuggestion).
+        // Shift+Delete on a page of the history (#1365), or on an extension's
+        // deletable suggestion (onDeleteSuggestion).
         const int32 selected = fSuggestions->Selected();
-        if (fOmniboxExtension.empty() || !fSuggestions->IsShowing() || selected < 0) return false;
+        if (!fSuggestions->IsShowing() || selected < 0) return false;
         const auto& row = fSuggestions->Rows()[selected];
+        if (row.removable) {
+            RemoveSuggestion(row.url, false);
+            return true;
+        }
+        if (fOmniboxExtension.empty()) return false;
         if (row.kind != SuggestionRow::Kind::Extension || !row.deletable) return false;
         const std::string event = nlohmann::json{{"text", row.content}}.dump();
         fWebKitContext->NotifyExtensionUIEvent(fOmniboxExtension.c_str(), "omnibox.deleteSuggestion", event.c_str());
@@ -9184,6 +9221,29 @@ void BrowserWindow::MessageReceived(BMessage* message)
             }
             if (fMobile) RefreshMobileEditing();
             break;
+        case kSuggestionMenu: {
+            const std::string url = message->GetString("url", ""), site = SuggestionSite(url);
+            BPoint where;
+            if (site.empty() || message->FindPoint("where", &where) != B_OK) break;
+            auto item = [&](const std::string& label, bool never) {
+                auto* remove = new BMessage(kRemoveSuggestion);
+                remove->AddString("url", url.c_str());
+                remove->AddBool("never", never);
+                return new BMenuItem(label.c_str(), remove);
+            };
+            auto* menu = new BPopUpMenu("suggestion", false, false);
+            if (message->GetBool("removable", false)) {
+                auto* remove = item("Remove from history", false);
+                remove->SetShortcut(B_DELETE, B_SHIFT_KEY | B_NO_COMMAND_KEY);
+                menu->AddItem(remove);
+            }
+            menu->AddItem(item("Never suggest " + site, true));
+            menu->SetTargetForItems(this);
+            menu->SetAsyncAutoDestruct(true);
+            menu->Go(where, true, false, true);
+            break;
+        }
+        case kRemoveSuggestion: RemoveSuggestion(message->GetString("url", ""), message->GetBool("never", false)); break;
         case kSuggestionChosen: {
             const char* url = nullptr;
             if (message->FindString("url", &url) != B_OK || !fSuggestions->IsShowing()) break;

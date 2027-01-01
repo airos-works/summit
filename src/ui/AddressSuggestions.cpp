@@ -150,6 +150,15 @@ public:
     {
         const int32 row = RowAt(where);
         if (row < 0) return;
+        if (Window()->CurrentMessage()->GetInt32("buttons", 0) == B_SECONDARY_MOUSE_BUTTON) {
+            if (!fRows[row].avoidable) return;
+            BMessage menu(kSuggestionMenu);
+            menu.AddString("url", fRows[row].url.c_str());
+            menu.AddBool("removable", fRows[row].removable);
+            menu.AddPoint("where", ConvertToScreen(where));
+            fOwner.SendMessage(&menu);
+            return;
+        }
         BMessage chosen(kSuggestionChosen);
         chosen.AddInt32("index", row);
         chosen.AddInt64("tabID", fRows[row].tabID);

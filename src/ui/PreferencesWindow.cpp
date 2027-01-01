@@ -20,6 +20,7 @@
 #include "core/ContentBlockerService.h"
 #include "FingerprintingPreferences.h"
 #include "ForgettingPreferences.h"
+#include "NeverSuggestPreferences.h"
 #include "TorPreferences.h"
 #include "TorService.h"
 #include "LinkPrivacyPreferences.h"
@@ -887,6 +888,11 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .End()
             .Add(fCookieSiteProblem = new EntryProblem("cross-site-cookie-problem"))
             .Add(sitesHint)
+        .End()
+        .AddStrut(6)
+        .Add(SectionTitle("never-suggest-title", "Sites never suggested"))
+        .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .Add(new NeverSuggestPreferences(state.profile))
         .End()
         .AddStrut(6)
         .Add(SectionTitle("own-connections-title", "Summit's own connections"))

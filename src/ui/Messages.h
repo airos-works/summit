@@ -32,6 +32,9 @@ constexpr uint32 kAddressModified = 'admo';
 constexpr uint32 kAddressUndo = 'adun', kAddressRedo = 'adre';
 // A row of the address field's suggestion list was clicked ("index", "url").
 constexpr uint32 kSuggestionChosen = 'sgch';
+// A secondary click on a page: "url", "where" and "removable". What its
+// menu then sends: "url" and "never" (#1365).
+constexpr uint32 kSuggestionMenu = 'sgmn', kRemoveSuggestion = 'sgrm';
 // After a click: closes the suggestion list if the field lost the focus.
 constexpr uint32 kAddressFocusCheck = 'adfc';
 // Test input for the address field (needs SUMMIT_ENABLE_INPUT_SYNTHESIS=1):

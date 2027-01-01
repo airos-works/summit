@@ -35,6 +35,9 @@ struct SuggestionRow {
     std::vector<Run> runs;
     std::string content;
     bool deletable = false;
+    // A page that Shift+Delete takes out of the history, and one whose site
+    // need not be suggested again (#1365).
+    bool removable = false, avoidable = false;
     int64 tabID = 0;
     std::string engineID;
     // Kind::Command: the command's id, and its keys, drawn at the row's end.
