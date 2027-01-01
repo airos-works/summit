@@ -190,7 +190,9 @@ bool SyncAuthorizationURL(std::string_view url)
 static json EncodePage(const PageRecord& page)
 {
     if (SyncAuthorizationURL(page.url)) return {{"url", "about:blank"}, {"title", ""}};
-    json item = {{"url", page.url}, {"title", page.title}};
+    json item = json::object();
+    item["url"] = page.url;
+    item["title"] = page.title;
     if (page.visited) item["visited"] = page.visited;
     if (page.visits > 1 || page.visitCountKnown) item["visits"] = page.visits;
     if (page.visitCountKnown) item["visitCountKnown"] = true;
@@ -216,6 +218,7 @@ static json EncodeTab(const PageRecord& tab)
 static json Encode(const std::vector<PageRecord>& pages, json (*encode)(const PageRecord&) = EncodePage)
 {
     json result = json::array();
+    result.get_ref<json::array_t&>().reserve(pages.size());
     for (const auto& page : pages) result.push_back(encode(page));
     return result;
 }
@@ -340,6 +343,7 @@ static bool Storable(const std::string& url, const std::string& title)
 static json EncodeTabs(const std::vector<PageRecord>& tabs, size_t& budget)
 {
     json result = json::array();
+    result.get_ref<json::array_t&>().reserve(tabs.size());
     for (const auto& tab : tabs) {
         if (!Storable(tab.url, tab.title)) {
             result.push_back({{"url", "summit:home"}, {"title", ""}});
@@ -2625,6 +2629,13 @@ static std::string NewerSettings(const json& document)
     return text.size() <= Profile::kMaxNewerSettings ? text : std::string();
 }
 
+// The vendored json::dump creates a new string for every value. Use its
+// serializer with our own storage so we can reserve or reuse the buffer.
+static auto ProfileSerializer(std::string& output)
+{
+    return nlohmann::detail::serializer<json>(nlohmann::detail::output_adapter<char>(output), ' ', json::error_handler_t::replace);
+}
+
 std::string Profile::Serialize(uint64_t count) const
 {
     if (!count) count = saves;
@@ -2951,7 +2962,21 @@ std::string Profile::Serialize(uint64_t count) const
             if (auto newer = json::parse(newerSettings, nullptr, false); newer.is_object())
                 for (const auto& [name, value] : newer.items())
                     if (!saved.contains(name) && !WrittenApart(name)) saved[name] = value;
-        data = saved.dump(-1, ' ', false, json::error_handler_t::replace);
+        // Estimate the large parts of a save. Base64 uses four bytes per
+        // three input bytes. A visit in seconds normally takes 10 digits,
+        // a visit in microseconds 16, plus separators and any paired IDs.
+        // The actual size checks below still apply to the encoded text.
+        size_t bytes = (kMaxSessionStateTotal - stateBudget + 2) / 3 * 4;
+        for (const auto& page : history)
+            bytes += page.url.size() + page.title.size() + 96 + 11 * page.earlier.size()
+                + 17 * page.visitTimes.size() + 21 * page.visitTransitions.size() + 36 * page.visitReferrers.size();
+        if (bytes >= 65536) {
+            // Allow for settings and per-tab metadata, including legacy tabs.
+            size_t extra = 8192;
+            for (const auto& window : windows) extra += 160 * window.tabs.size();
+            data.reserve(std::min(kMaxProfileFile, bytes + std::max(extra, bytes / 16)));
+        }
+        ProfileSerializer(data).dump(saved, false, false, 0);
     }
     // Keep just one history row in the JSON tree at a time. The rest
     // of the object is already encoded, including its closing brace.
@@ -2959,13 +2984,18 @@ std::string Profile::Serialize(uint64_t count) const
     if (count) data += R"(,"saves":)" + std::to_string(count);
     if (!syncReceipt.empty()) data += R"(,"syncReceipt":)" + json(syncReceipt).dump();
     data += R"(,"history":[)";
-    for (const auto& page : history) {
-        // Text that was cut within a letter does not stop the saving.
-        const auto entry = EncodePage(page).dump(-1, ' ', false, json::error_handler_t::replace);
-        // The oldest visits go before the profile could not be saved at all.
-        if (data.size() + entry.size() + 3 > kMaxProfileFile) break;
-        if (data.back() != '[') data += ',';
-        data += entry;
+    if (!history.empty()) {
+        std::string entry;
+        auto writer = ProfileSerializer(entry);
+        for (const auto& page : history) {
+            // Text that was cut within a letter does not stop the saving.
+            entry.clear();
+            writer.dump(EncodePage(page), false, false, 0);
+            // The oldest visits go before the profile could not be saved at all.
+            if (data.size() + entry.size() + 3 > kMaxProfileFile) break;
+            if (data.back() != '[') data += ',';
+            data += entry;
+        }
     }
     data += "]}";
     if (data.size() > kMaxProfileFile) throw std::runtime_error("Profile is too large");

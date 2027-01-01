@@ -1,5 +1,35 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 1 January 2027 — Saving sessions and history
+
+The profile writer reserves space for larger saves using the size of
+the session data that fits the budget and an estimate for the history.
+It checks the file limit against the actual encoded bytes as before.
+It reuses one output buffer and JSON serializer across history rows.
+Base64 now fills four output bytes per complete group and handles the
+last one or two input bytes separately.
+
+These measurements cover `Profile::Serialize` alone on Linux x86-64
+with GCC 15.2 at -O2. Peak counts ordinary C++ allocation requests
+above the live profile, using the same counters as `summit_core_memory`.
+CPU times are the mean of 24 process medians per build. We alternated
+build order on one CPU and took three samples after one warm-up.
+The history cases have 2,000 URLs with 60 earlier visits apiece.
+The largest sessions reach the 4 MiB limit on saved back/forward lists.
+
+| Tabs | List per tab | History | Peak bytes before | After | CPU ms before | After |
+| ---: | ---: | :--- | ---: | ---: | ---: | ---: |
+| 100 | 4 KiB | No | 2,123,197 | 1,234,512 | 5.12 | 4.32 |
+| 100 | 256 KiB | No | 17,481,673 | 11,632,732 | 47.81 | 38.01 |
+| 100 | 256 KiB | Yes | 17,481,673 | 13,416,319 | 61.66 | 50.80 |
+| 10 | None | Yes | 2,950,083 | 1,823,069 | 14.59 | 12.81 |
+| 10,000 | None | No | 9,557,849 | 9,353,561 | 28.83 | 20.20 |
+| 0 | None | No | 38,181 | 38,181 | 0.237 | 0.246 |
+
+A separate byte comparison with the old writer matched on all 1,200
+generated profiles, including binary lists, invalid UTF-8, closed tabs
+and history with visit times, transitions and referrers.
+
 ## 1 January 2027 — Memory for cached text widths
 
 WebCore can reuse line breaks for a passage set in different fonts.

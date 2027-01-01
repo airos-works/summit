@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <stdexcept>
 
 // Sites that offer only an SVG favicon: Haiku has no SVG translator.
 #pragma GCC diagnostic push
@@ -359,16 +360,26 @@ std::string EncodePNG(const Image& image)
 std::string Base64(std::string_view data)
 {
     static constexpr char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const size_t groups = data.size() / 3 + (data.size() % 3 != 0);
     std::string out;
-    out.reserve((data.size() + 2) / 3 * 4);
-    for (size_t i = 0; i < data.size(); i += 3) {
-        uint32_t chunk = uint8_t(data[i]) << 16;
-        if (i + 1 < data.size()) chunk |= uint8_t(data[i + 1]) << 8;
-        if (i + 2 < data.size()) chunk |= uint8_t(data[i + 2]);
-        out += alphabet[(chunk >> 18) & 63];
-        out += alphabet[(chunk >> 12) & 63];
-        out += i + 1 < data.size() ? alphabet[(chunk >> 6) & 63] : '=';
-        out += i + 2 < data.size() ? alphabet[chunk & 63] : '=';
+    if (groups > out.max_size() / 4) throw std::length_error("Base64 output is too large");
+    out.resize(groups * 4);
+    size_t i = 0, pos = 0;
+    // Full groups always emit four characters. Only the tail needs padding.
+    for (; data.size() - i >= 3; i += 3) {
+        const uint32_t chunk = (uint8_t(data[i]) << 16) | (uint8_t(data[i + 1]) << 8) | uint8_t(data[i + 2]);
+        out[pos++] = alphabet[chunk >> 18];
+        out[pos++] = alphabet[(chunk >> 12) & 63];
+        out[pos++] = alphabet[(chunk >> 6) & 63];
+        out[pos++] = alphabet[chunk & 63];
+    }
+    if (i < data.size()) {
+        const bool two = data.size() - i == 2;
+        const uint32_t chunk = (uint8_t(data[i]) << 16) | (two ? uint8_t(data[i + 1]) << 8 : 0);
+        out[pos++] = alphabet[chunk >> 18];
+        out[pos++] = alphabet[(chunk >> 12) & 63];
+        out[pos++] = two ? alphabet[(chunk >> 6) & 63] : '=';
+        out[pos] = '=';
     }
     return out;
 }

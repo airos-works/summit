@@ -209,6 +209,31 @@ int main()
         std::ofstream(path, std::ios::binary) << text.substr(0, text.size() - 1);
         CHECK(Profile::Load(path, error).windows.empty() && !error.empty());
     }
+    {
+        // A large save can outgrow the estimate. Preserve long escaped
+        // fields, replace broken UTF-8 and reset the output for short rows.
+        Profile profile;
+        auto& tab = profile.windows.emplace_back().tabs.emplace_back();
+        tab.url = "https://example.test/one";
+        tab.sessionState = Blob(65537, 2);
+        tab.title = std::string(20000, '"') + "\xff";
+        PageRecord first { "https://example.test/two", std::string(16000, '\n') + "\xff" };
+        first.earlier = { 1799000000, 1798000000 };
+        first.visitTimes = { 1799000000000000 };
+        first.visitTransitions = { {1799000000000000, 3} };
+        first.visitReferrers = { {1799000000000000, 1798000000000000} };
+        PageRecord second { "https://example.test/three", "short" };
+        profile.history = { first, second };
+        const auto saved = nlohmann::json::parse(profile.Serialize(23));
+        CHECK(saved["saves"] == 23);
+        CHECK(saved["windows"][0]["tabs"][0]["title"] == std::string(20000, '"') + "\xef\xbf\xbd");
+        const auto& rows = saved.at("history");
+        CHECK(rows.size() == 2);
+        CHECK(rows[0]["title"] == std::string(16000, '\n') + "\xef\xbf\xbd");
+        CHECK(rows[0]["earlier"] == first.earlier && rows[0]["visitTimes"] == first.visitTimes);
+        CHECK(rows[0]["visitTransitions"] == first.visitTransitions && rows[0]["visitReferrers"] == first.visitReferrers);
+        CHECK(rows[1] == nlohmann::json({{"url", second.url}, {"title", second.title}}));
+    }
     std::filesystem::remove_all(directory);
     std::cout << checks << " checks, " << failures << " failures\n";
     return failures ? 1 : 0;

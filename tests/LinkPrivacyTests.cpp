@@ -61,6 +61,8 @@ int main(int argc, char** argv)
     ExpectEqual(Base64Decode("-_8="), std::string("\xfb\xff", 2), "URL alphabet");
     ExpectEqual(Base64Decode(std::string(4096, '=') + "YQ==\r\n"), "a", "ignored padding");
     Expect(!Base64Decode("YWJj ") && !Base64Decode(std::string("YWJj\0", 5)) && !Base64Decode("\xff"), "invalid input byte");
+    Expect(summit::Base64(std::string("\0\xff\xfe\x80", 4)) == "AP/+gA==", "binary tail with two padding characters");
+    Expect(summit::Base64(std::string("\0\xff\xfe\x80\xff", 5)) == "AP/+gP8=", "binary tail with one padding character");
     std::string bytes;
     for (int i = 0; i < 256; ++i) {
         bytes += char(i);
