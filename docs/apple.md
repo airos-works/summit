@@ -662,6 +662,23 @@ recovery on a test device. Verify that private tabs and insecure pages
 never show Summit offers. Summit passkeys and payment cards are not part
 of these controls.
 
+### Read Aloud
+
+With a page open, select text and choose **Read Aloud** from the page
+menu. On Mac it is also under **Edit**. The address command uses the same
+action. Without a selection Summit reads the article or main content,
+then tries the page body if there is no visible article. As on air/OS,
+reading is limited to the first 100,000 UTF-16 code units. The selection
+menu reads only selected text.
+
+Summit tries the language of the selected passage or article first, then
+uses its local language detector for untagged text. If a voice is missing,
+choose the default voice or cancel and add a voice in Accessibility settings.
+Private tabs use only Apple voices. **Stop Reading**, switching tabs and
+navigating away cancel the current request.
+
+### Browser checks
+
 For the Mac smoke test run `python3 tools/apple/smoke.py macosx --filters --sync`.
 The debug app uses a temporary profile, loads an in-memory document in a private tab,
 checks JavaScript execution, private history and tab closure, and compiles

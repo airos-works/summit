@@ -111,9 +111,11 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         return page
     }
 
-    var canExport: Bool {
+    var canExport: Bool { hasReadableDocument && browser?.active === self }
+
+    var hasReadableDocument: Bool {
         guard let page, !SummitCore.isSyncAuthorization(page.address), let web = existingView,
-              !loading, !web.isLoading, failure == nil, browser?.active === self else { return false }
+              !loading, !web.isLoading, failure == nil else { return false }
         return reader || web.url?.absoluteString == page.address
     }
 
@@ -149,7 +151,11 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         PagePrintRequest.install(configuration.userContentController, tab: self)
         #endif
         suppliedConfiguration = nil
+        #if os(iOS)
+        let web: WKWebView = MobileWebView(frame: .zero, configuration: configuration)
+        #else
         let web = WKWebView(frame: .zero, configuration: configuration)
+        #endif
         existingView = web
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -200,6 +206,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         }
         let nextLoading = web.isLoading, nextProgress = web.estimatedProgress
         let nextBack = web.canGoBack, nextForward = web.canGoForward
+        if nextLoading || oldAddress != address { browser?.stopReading(self) }
         if loading != nextLoading { loading = nextLoading }
         if progress != nextProgress { progress = nextProgress }
         if back != nextBack { back = nextBack }
@@ -287,6 +294,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     }
 
     func dispose() {
+        browser?.stopReading(self)
         cancelResend()
         #if os(iOS)
         MobilePrintJob.cancel(self)
@@ -379,6 +387,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
 
     func load(_ request: URLRequest) {
         guard let url = request.url, url.isWeb else { return }
+        browser?.stopReading(self)
         cancelResend()
         loadStart = .page
         suspendedHistory = nil
@@ -681,6 +690,7 @@ extension Tab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        browser?.stopReading(self)
         cancelResend()
         loadStart = .page
         refusedResend = false
@@ -747,6 +757,7 @@ extension Tab: WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        browser?.stopReading(self)
         cancelResend()
         #if os(iOS)
         MobilePrintJob.cancel(self)

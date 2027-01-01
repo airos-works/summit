@@ -248,7 +248,7 @@ between windows still need separate checks.
 ## Address field commands
 
 Of the 80 browser commands in `src/core/Commands.cpp` referenced by
-`src/ui/BrowserWindowCommands.cpp`, 67 have an address field entry and
+`src/ui/BrowserWindowCommands.cpp`, 68 have an address field entry and
 handler on Mac. This count includes Settings, whose title comes from a
 macro. It excludes settings subpages, calculations and quick-create
 addresses. It measures source coverage. Availability depends on the
@@ -261,15 +261,26 @@ selection on a loaded document without overwriting the system clipboard.
 
 Clear History in the address field asks before clearing the profile's
 shared and separate histories and recently closed tabs. Test cancellation first. The remaining
-13 command IDs fall into these groups.
+12 command IDs fall into these groups.
 
 | Area | Missing from the address field |
 | --- | --- |
 | Windows and tabs | New Live Folder |
 | Privacy and routing | New Private Window with Tor, New Tor Connection for This Site, Lock Private Windows, Privacy Report |
-| Page actions | Translate Page, Read Aloud, Page Tweaks |
+| Page actions | Translate Page, Page Tweaks |
 | Development | Task Manager |
 | Data and sites | Import from Another Browser, Add Search Engine, Show Feeds, Install as App |
+
+## Read Aloud
+
+Use **Edit → Read Aloud**, the page menu or the address command. Compare
+with **Start speaking** on air/OS. Select a paragraph, then try **Read
+Selection Aloud** from the context menu. Try the same in a text field and
+a same-origin frame. With no selection, the Apple app looks for visible
+article or main text before falling back to the body. It skips form controls
+during page reading. Compare mixed languages, long pages, Reader, offline
+copies and selections in a tiled window. Check that **Stop Reading**,
+a tab switch and navigation end the reading.
 
 ## Developer tools
 

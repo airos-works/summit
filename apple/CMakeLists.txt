@@ -54,7 +54,7 @@ list(APPEND resources
     ../resources/reader/LICENSE-DOMPurify ../resources/reader/LICENSE-Readability
     ../resources/reader/NOTICE-Readability)
 
-list(APPEND interface PageCapture.swift Spaces.swift SpaceTheme.swift Containers.swift)
+list(APPEND interface ReadAloud.swift PageCapture.swift Spaces.swift SpaceTheme.swift Containers.swift)
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     list(APPEND interface GroupPanel.swift ResponsiveDesign.swift
         DeveloperTools.swift LinkMenu.swift PageEditing.swift PageExport.swift SmallWindow.swift TabSound.swift WindowChrome.swift)

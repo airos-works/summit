@@ -237,6 +237,7 @@ final class Browser: NSObject, ObservableObject {
 
     func detach() {
         guard profile.browsers.contains(self) else { return }
+        stopReading()
         resend?.answer(false)
         recentClose = nil
         captureTask?.cancel()
@@ -456,7 +457,11 @@ final class Browser: NSObject, ObservableObject {
         if let width { core.verticalTabsWidth = Int(width) }
         for window in profile.browsers { window.objectWillChange.send() }
     }
-    @Published var active: Tab!
+    @Published var speech: ReadAloud?
+    @Published var missingVoice: String?
+    @Published var active: Tab! {
+        didSet { if oldValue !== active { stopReading() } }
+    }
     #if os(iOS)
     @Published var printedPDF: PrintedPDF?
     @Published var capturePrompt: CapturePrompt?

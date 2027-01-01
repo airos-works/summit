@@ -28,7 +28,15 @@ extension Tab {
             #endif
         }
         guard web === existingView, let browser, browser.active === self || browser.paneTabs.contains(self),
-              element.allowsFollowingLink, let url = element.hitTestResult.absoluteLinkURL,
+              browser.tabs.contains(self) else { return }
+        if element.hitTestResult.isSelected && hasReadableDocument {
+            let item = NSMenuItem(title: browser.speech == nil ? "Read Selection Aloud" : "Stop Reading",
+                                  action: #selector(speakSelection(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = document
+            menu.insertItem(item, at: 0)
+        }
+        guard element.allowsFollowingLink, let url = element.hitTestResult.absoluteLinkURL,
               url.isWeb, url.user == nil, url.password == nil,
               !SummitCore.isSyncAuthorization(url.absoluteString) else { return }
         let label = element.hitTestResult.linkLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -73,6 +81,14 @@ extension Tab {
         add("Bookmark Link", .bookmark)
         add("Add Link to Reading List", .read)
         menu.insertItem(.separator(), at: index)
+    }
+
+    @objc private func speakSelection(_ sender: NSMenuItem) {
+        guard let browser, sender.target === self, sender.representedObject as? UUID == document,
+              browser.active === self || browser.paneTabs.contains(self) else { return }
+        if browser.speech != nil { browser.stopReading(); return }
+        if browser.active !== self { browser.select(self) }
+        browser.readAloud(self, selectionOnly: true)
     }
 
     @objc private func openLink(_ sender: NSMenuItem) {

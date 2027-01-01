@@ -231,6 +231,11 @@ int main()
             CHECK(([[SummitCore openTabs:tabs matching:@"EXAMPLE" limit:3] isEqual:@[@0, @1, @2]]));
             CHECK(([[SummitCore openTabs:tabs matching:@"example" limit:tabs.count] isEqual:@[@0, @1, @2, @3]]));
             CHECK(([[SummitCore openTabs:tabs matching:@"IDEAS org/1" limit:tabs.count] isEqual:@[@1]]));
+            CHECK([[SummitCore speechLanguage:@" fr_CA " text:@"Hello"] isEqual:@"fr-CA"]);
+            CHECK(![SummitCore speechLanguage:@"und" text:@""].length);
+            CHECK(![SummitCore speechLanguage:@"invalid!" text:@""].length);
+            NSString *french = @"La maison se trouve dans la ville de Paris. Le soleil brille sur les arbres du jardin et les enfants jouent dans la rue. Les habitants du village se promènent autour du marché tous les samedis matins.";
+            CHECK([[SummitCore speechLanguage:@"mis" text:french] isEqual:@"fr"]);
             auto commands = [core commands:@"split view" available:@[@"split-view"] page:YES privateMode:NO];
             CHECK(commands.count == 1 && [commands[0].identifier isEqual:@"split-view"]);
             CHECK(![core commands:@"next pane" available:@[] page:YES privateMode:NO].count);

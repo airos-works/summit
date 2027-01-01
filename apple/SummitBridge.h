@@ -43,6 +43,7 @@
 // test result. Describe just their selectors without linking the hosted
 // SDK checks to the engine's concrete classes.
 @protocol SummitLinkHit <NSObject>
+@property(nonatomic, readonly, getter=isSelected) BOOL selected;
 @property(nonatomic, readonly, nullable) NSURL *absoluteLinkURL;
 @property(nonatomic, readonly, nullable) NSString *linkLabel;
 @end

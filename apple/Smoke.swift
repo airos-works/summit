@@ -1,6 +1,7 @@
 #if DEBUG
 import WebKit
 import PDFKit
+import AVFoundation
 import CryptoKit
 import SwiftUI
 #if os(macOS)
@@ -1638,6 +1639,108 @@ extension Browser {
     }
     #endif
 
+    private func checkSpeech(port: UInt16) async throws {
+        let original = active!
+        let tab = newTab(hidden: true)
+        let web = tab.view
+        defer { stopReading(); select(original); close(tab) }
+        tab.open("http://127.0.0.1:\(port)/tile/1")
+        for _ in 0..<400 {
+            if web.window != nil, web.title == "Page 1", tab.hasReadableDocument { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard tab.hasReadableDocument, addressCommands("Read Aloud", for: tab, compact: true)
+            .contains(where: { $0.identifier == "start-speaking" }) else {
+            print("Read Aloud unavailable on the test page")
+            throw CocoaError(.fileReadUnknown)
+        }
+        _ = try await web.evaluateJavaScript("""
+            document.documentElement.lang = 'en';
+            document.body.innerHTML = '<nav>Skip</nav><main lang="fr_CA">Bonjour <span lang="es">mundo</span>' +
+                '<span hidden>hidden</span><textarea>private</textarea><input type="password" value="secret"></main>';
+            window.getSelection = () => 'forged by the page';
+            true;
+            """)
+        let article = await tab.spokenText(selectionOnly: false)
+        guard article?.text.split(separator: " ") == ["Bonjour", "mundo"], article?.language == "fr-CA",
+              await tab.spokenText(selectionOnly: true) == nil else {
+            print("Read Aloud article or language mismatch")
+            throw CocoaError(.fileReadUnknown)
+        }
+        _ = try await web.evaluateJavaScript("""
+            const range = document.createRange();
+            range.selectNodeContents(document.querySelector('span'));
+            document.getSelection().removeAllRanges();
+            document.getSelection().addRange(range);
+            """)
+        let selection = await tab.spokenText(selectionOnly: true)
+        guard selection?.text == "mundo", selection?.language == "es" else {
+            print("Read Aloud missed the selection")
+            throw CocoaError(.fileReadUnknown)
+        }
+        _ = try await web.evaluateJavaScript("""
+            document.getSelection().removeAllRanges();
+            const password = document.querySelector('input');
+            password.focus(); password.select();
+            """)
+        guard await tab.spokenText(selectionOnly: false) == nil else {
+            print("Read Aloud did not exclude a password field")
+            throw CocoaError(.fileReadNoPermission)
+        }
+        let text = String(repeating: "hello 👨‍👦 ", count: 1024)
+        var rest = text[...], rebuilt = ""
+        while !rest.isEmpty {
+            let part = ReadAloud.takePart(&rest)
+            guard !part.isEmpty, part.count <= 3000 else { throw CocoaError(.fileReadUnknown) }
+            rebuilt += part
+        }
+        guard rebuilt == text else { throw CocoaError(.fileReadCorruptFile) }
+        readAloud(tab)
+        guard let first = speech, first.current,
+              !addressCommands("Read Aloud", for: tab, compact: true).contains(where: { $0.identifier == "start-speaking" })
+        else { throw CocoaError(.fileReadUnknown) }
+        select(original)
+        guard speech == nil, !first.current else { throw CocoaError(.fileReadUnknown) }
+        select(tab)
+        let pending = ReadAloud(tab)
+        speech = pending
+        tab.open("http://127.0.0.1:\(port)/tile/2")
+        for _ in 0..<400 {
+            if web.title == "Page 2", tab.hasReadableDocument, speech == nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard web.title == "Page 2", speech == nil, !pending.current else { throw CocoaError(.fileReadUnknown) }
+        print("Read Aloud verified selection, article, language, password exclusion, long text, tab switch and navigation")
+        #if os(macOS)
+        // Exercise a local voice without sending audio to the user's output.
+        if let voice = ReadAloud.installedVoice("en-US", privateMode: true) {
+            guard voice.identifier.hasPrefix("com.apple.") else { throw CocoaError(.fileReadNoPermission) }
+            let speaker = AVSpeechSynthesizer()
+            let phrase = AVSpeechUtterance(string: "Summit")
+            phrase.voice = voice
+            let (frames, output) = AsyncStream<Int>.makeStream()
+            speaker.write(phrase) { buffer in
+                let count = (buffer as? AVAudioPCMBuffer)?.frameLength ?? 0
+                if count > 0 { output.yield(Int(count)) }
+                else { output.finish() }
+            }
+            let deadline = Task {
+                try? await Task.sleep(for: .seconds(15))
+                output.finish()
+            }
+            var count = 0
+            for await size in frames { count += size }
+            deadline.cancel()
+            speaker.stopSpeaking(at: .immediate)
+            guard count > 0 else {
+                print("The installed voice did not synthesize a sample")
+                throw CocoaError(.fileReadUnknown)
+            }
+            print("Local speech voice rendered \(count) frames in memory")
+        } else { print("No installed English voice for audio rendering") }
+        #endif
+    }
+
     private func checkFormResend(port: UInt16) async throws {
         let start = active!
         let tab = newTab(hidden: true)
@@ -3169,6 +3272,7 @@ extension Browser {
             try await checkMobileFind(port: port)
             try await checkMobileCapture(port: port)
             #endif
+            try await checkSpeech(port: port)
             try await checkBookmarks(port: port)
             try await checkFormResend(port: port)
             try await checkOpenLinks(port: port)

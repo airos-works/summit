@@ -127,6 +127,7 @@ private struct BrowserScene: View {
             #endif
             .onChange(of: phase) { _, value in
                 if value != .active { browser.flush() }
+                if value == .background || (value != .active && browser.active.hidden) { browser.stopReading() }
                 if #available(macOS 15.4, iOS 18.4, *), value == .active {
                     browser.extensions.focus(browser.privateWindow ? nil : browser)
                 }

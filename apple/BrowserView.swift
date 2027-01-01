@@ -154,6 +154,13 @@ struct BrowserView: View {
                                                  set: { if !$0 { browser.notice = nil } })) {
                 Button("OK") { browser.notice = nil }
             } message: { Text(browser.notice ?? "") }
+            .alert("Voice Unavailable", isPresented: Binding(get: { browser.missingVoice != nil },
+                                                        set: { if !$0 { browser.missingVoice = nil } })) {
+                Button("Read with Default Voice") { browser.speech?.useDefaultVoice() }
+                Button("Cancel", role: .cancel) { browser.stopReading() }
+            } message: {
+                Text("No suitable voice is installed for \(browser.missingVoice ?? "this language"). You can add voices in Accessibility settings.")
+            }
             .onOpenURL { browser.openExternal($0) }
             .overlay {
                 if phase != .active && browser.active.hidden {
@@ -206,6 +213,7 @@ extension Browser {
             if !tab.reader && !tab.loading && tab.failure == nil { available.append("copy-highlight-link") }
             if tab.canExport {
                 available.append("save-pdf")
+                if speech == nil { available.append("start-speaking") }
                 if captureMode == nil { available += ["capture-visible", "capture-page"] }
             }
             #if os(macOS)
@@ -668,6 +676,7 @@ private struct Chrome: View {
         case "reopen-closed-tab": browser.reopen()
         case "reload": tab.reload()
         case "find": browser.startFind()
+        case "start-speaking": browser.readAloud(tab)
         case "reader": Task { await tab.toggleReader() }
         case "zoom-in": tab.adjustZoom(1)
         case "zoom-out": tab.adjustZoom(-1)
@@ -788,6 +797,7 @@ private struct Chrome: View {
                 Button(tab.reader ? "Show Original" : "Show Reader", systemImage: "doc.plaintext") {
                     Task { await tab.toggleReader() }
                 }
+                SpeechAction(browser: browser, tab: tab)
                 Button("Find on Page", systemImage: "magnifyingglass") { browser.startFind() }
                 let site = core.ruleSite(page.address)
                 if !tab.hidden && !site.isEmpty && core.blockTrackers {
@@ -1783,6 +1793,7 @@ struct BrowserCommands: Commands {
                     Button("Jump to Selection") { browser.selectionCommand(jump: true) }
                         .keyboardShortcut("j", modifiers: [.command, .shift])
                 }.disabled(browser.active.page == nil || browser.active.loading)
+                SpeechAction(browser: browser, tab: browser.active)
                 Divider()
             }
             if let browser, let page = browser.active.page, !SummitCore.isSyncAuthorization(page.address) {

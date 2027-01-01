@@ -34,9 +34,10 @@
 #include "core/PageLinks.h"
 #include <cmath>
 #include "core/PageCapture.h"
+#include "core/PageSelection.h"
+#include "core/PageLanguage.h"
 #if TARGET_OS_OSX
 #include <libproc.h>
-#include "core/PageSelection.h"
 #include "core/FindReplace.h"
 #include "../linux/common/Responsive.h"
 #endif
@@ -1410,6 +1411,19 @@ return true;
 {
     commands::RecordPick(_profile.commandPicks, Native(typed), Native(identifier), time(nullptr));
     [self save];
+}
+
++ (NSString *)readAloudScript { return String(pageselection::kReadAloudScript); }
++ (NSString *)speechLanguage:(NSString *)language text:(NSString *)text
+{
+    auto tag = Native([language stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]);
+    auto key = PageLanguageKey(tag);
+    if (!key.empty() && key != "mis") {
+        std::replace(tag.begin(), tag.end(), '_', '-');
+        return String(tag);
+    }
+    const auto detected = DetectTextLanguages(Native(text));
+    return detected.reliable ? String(detected.languages.front().first) : @"";
 }
 
 + (NSArray<NSNumber *> *)openTabs:(NSArray<SummitPage *> *)pages matching:(NSString *)typed limit:(NSUInteger)limit
