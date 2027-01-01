@@ -4,6 +4,7 @@
 #include "Browser.h"
 #include "AutoProxyWin.h"
 #include "MainThread.h"
+#include "PlayReadyOptionsWin.h"
 #include "SiteQuestions.h"
 #include "SystemProxy.h"
 #include <WebKit/WKMediaKeySystemPermissionCallback.h>
@@ -20,7 +21,10 @@ constexpr const char* permission = "protected-media";
 
 bool isPlayReady(const std::string& keySystem)
 {
-    return keySystem == "com.microsoft.playready" || keySystem == "com.microsoft.playready.recommendation";
+    // An unavailable system also comes here for the refusal notice. Never
+    // turn a probe of the disabled hardware name into a site permission.
+    return keySystem == "com.microsoft.playready" || keySystem == "com.microsoft.playready.recommendation"
+        || (keySystem == "com.microsoft.playready.recommendation.3000" && SummitPlayReady::hardwareEnabled());
 }
 
 // Licences come through the page, and so through the proxy. But Windows sets

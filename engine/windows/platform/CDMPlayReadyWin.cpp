@@ -13,6 +13,7 @@
 #include "CDMPrivate.h"
 #include "CDMRestrictions.h"
 #include "MIMEType.h"
+#include "PlayReadyOptionsWin.h"
 #include "ProtectedSamplesWin.h"
 #include "SharedBuffer.h"
 #include "SummitDecoder.h"
@@ -30,6 +31,7 @@ namespace WebCore {
 
 using SummitPlayReady::KeyID;
 using SummitPlayReady::Module;
+using SummitPlayReady::hardwareEnabled;
 
 static constexpr size_t maximumMessageSize = 1024 * 1024;
 
@@ -91,7 +93,7 @@ static String makeTemporaryStore()
     return FileSystem::pathByAppendingComponent(parent, makeString(GetCurrentProcessId(), '-', WTF::UUID::createVersion4()));
 }
 
-bool PlayReadyModuleWin::open(const String& store)
+bool PlayReadyModuleWin::open(const String& store, bool hardware)
 {
     if (m_module)
         return true;
@@ -117,7 +119,7 @@ bool PlayReadyModuleWin::open(const String& store)
         directory = FileSystem::pathByAppendingComponent(directory, String(origin.data(), origin.size()));
     if (directory.isEmpty() || !FileSystem::makeAllDirectories(directory.impl()))
         return false;
-    m_module = Module::create(origin, directory.wideCharacters().span().data());
+    m_module = Module::create(origin, directory.wideCharacters().span().data(), hardware);
     return !!m_module;
 }
 
@@ -338,15 +340,24 @@ void PlayReadySessionWin::close(CloseSessionCallback&& callback)
 
 // #pragma mark - Instance
 
-void CDMInstancePlayReadyWin::initializeWithConfiguration(const CDMKeySystemConfiguration&, AllowDistinctiveIdentifiers identifiers, AllowPersistentState, SuccessCallback&& callback)
+static constexpr auto hardwareKeySystem = "com.microsoft.playready.recommendation.3000"_s;
+
+static bool requestsHardware(const String& keySystem, const CDMKeySystemConfiguration& configuration)
+{
+    return keySystem == hardwareKeySystem || std::ranges::any_of(configuration.videoCapabilities,
+        [](auto& capability) { return capability.robustness == "3000"_s; });
+}
+
+void CDMInstancePlayReadyWin::initializeWithConfiguration(const CDMKeySystemConfiguration& configuration, AllowDistinctiveIdentifiers identifiers, AllowPersistentState, SuccessCallback&& callback)
 {
     // The site was allowed it: only now is PlayReady loaded.
-    if (identifiers == AllowDistinctiveIdentifiers::No) {
+    bool hardware = requestsHardware(m_keySystem, configuration);
+    if (identifiers == AllowDistinctiveIdentifiers::No || (hardware && !hardwareEnabled())) {
         callback(SuccessValue::Failed);
         return;
     }
-    playReadyQueueWin().dispatch([module = m_module, store = m_store.isolatedCopy(), callback = WTF::move(callback)]() mutable {
-        bool opened = module->open(store);
+    playReadyQueueWin().dispatch([module = m_module, hardware, store = m_store.isolatedCopy(), callback = WTF::move(callback)]() mutable {
+        bool opened = module->open(store, hardware);
         callOnMainThread([opened, callback = WTF::move(callback)]() mutable {
             callback(opened ? SuccessValue::Succeeded : SuccessValue::Failed);
         });
@@ -376,7 +387,8 @@ RefPtr<CDMInstanceSession> CDMInstancePlayReadyWin::createSession()
 
 bool isPlayReadyWin(const String& name)
 {
-    return name == "com.microsoft.playready"_s || name == "com.microsoft.playready.recommendation"_s;
+    return name == "com.microsoft.playready"_s || name == "com.microsoft.playready.recommendation"_s
+        || (name == hardwareKeySystem && hardwareEnabled());
 }
 
 // Some editions of Windows come without it. Only looks whether it is there.
@@ -422,19 +434,31 @@ public:
     }
 
     Vector<String> supportedInitDataTypes() const final { return { "cenc"_s }; }
-    // Licences for the software module. "3000", the hardware's, is refused:
-    // sites then send what "2000" may play.
-    Vector<String> supportedRobustnesses() const final { return { emptyString(), "150"_s, "2000"_s }; }
+    Vector<String> supportedRobustnesses() const final
+    {
+        if (m_keySystem != "com.microsoft.playready"_s && hardwareEnabled())
+            return { emptyString(), "150"_s, "2000"_s, "3000"_s };
+        return { emptyString(), "150"_s, "2000"_s };
+    }
     bool supportsConfiguration(const CDMKeySystemConfiguration& configuration) const final
     {
         if (configuration.audioCapabilities.isEmpty() && configuration.videoCapabilities.isEmpty())
             return false;
-        auto supported = [](const auto& capability, bool audio) {
+        bool hardware = requestsHardware(m_keySystem, configuration);
+        if (hardware && (configuration.videoCapabilities.isEmpty() || !hardwareEnabled()))
+            return false;
+        auto supported = [hardware](const auto& capability, bool audio) {
             auto type = MIMEType::parse(capability.contentType);
             if (!type || !equalIgnoringASCIICase(type->essence(), audio ? "audio/mp4"_s : "video/mp4"_s))
                 return false;
             auto codecs = type->codecs();
-            return codecs.size() == 1 && supportsCodec(codecs[0], audio);
+            if (codecs.size() != 1 || (audio && capability.robustness == "3000"_s))
+                return false;
+            if (hardware && !capability.encryptionScheme.isNull() && capability.encryptionScheme != "cenc"_s)
+                return false;
+            if (hardware && !audio)
+                return codecs[0].startsWith("avc1."_s);
+            return supportsCodec(codecs[0], audio);
         };
         return std::ranges::all_of(configuration.audioCapabilities, [&](auto& capability) { return supported(capability, true); })
             && std::ranges::all_of(configuration.videoCapabilities, [&](auto& capability) { return supported(capability, false); });

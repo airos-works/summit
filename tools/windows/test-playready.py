@@ -25,7 +25,7 @@ def main():
     parser.add_argument("--license", help="Address of a PlayReady licence server that knows the files' keys")
     parser.add_argument("--pssh", help="PlayReady's box, for files without one")
     parser.add_argument("--system", default="com.microsoft.playready.recommendation")
-    parser.add_argument("--robustness", default="", help="150 or 2000; empty: the browser's choice")
+    parser.add_argument("--robustness", default="", help="150 or 2000, or 3000 for hardware video. Empty uses the browser's choice.")
     parser.add_argument("--seek", action="store_true", help="Seek near the end while playing")
     parser.add_argument("--embedded", action="store_true", help="Embed the player at 127.0.0.1 on a localhost page")
     negative = parser.add_mutually_exclusive_group()
