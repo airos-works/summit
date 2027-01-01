@@ -1691,6 +1691,19 @@ Use a short root such as the default `C:\sw`, because WebKit's paths
 exceed the 260-character limit under deep folders. `-EngineDir` and
 `-RunDir` keep a second build beside the first for A/B runs.
 
+After building the engine and app, stage the Windows tests with the same
+DLLs as Summit. Running them from the build directory can load an older
+system copy of `MSVCP140.dll` even with Summit first on `PATH`. Choose
+a dedicated run directory, since staging mirrors the runtime into it.
+`-StageTests` builds and copies the tests. Run each from the staged copy.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\windows\native-build.ps1 -Step stage -StageTests -RunDir C:\sw\run-tests
+C:\sw\run-tests\ProfileTests.exe
+C:\sw\run-tests\RunLoopTests.exe
+C:\sw\run-tests\ScaleTests.exe
+```
+
 The engine supports Clang profile-guided optimization and ThinLTO
 (`SUMMIT_WINDOWS_PGO` and `LTO_MODE` in `OptionsWin.cmake`). To train a
 profile, build an instrumented engine, stage it and run

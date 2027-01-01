@@ -23,7 +23,8 @@ inputs:
   engine   WebKit, with tools/windows/engine-options.cmake as in CI.
   app      The shell (windows/CMakeLists.txt).
   stage    A runnable copy: the installed Summit's runtime with this build's
-           engine and shell on top, in <Root>\run.
+           engine and shell on top, in <Root>\run. With -StageTests, also
+           build and copy the Windows tests next to this runtime.
 
 Use a short root directory (default C:\sw): WebKit's paths exceed Windows'
 260-character limit under deep folders.
@@ -60,7 +61,9 @@ param(
     [string]$X86Level = '',
     # A suffix such as '-Dev' gives the shell its own profile
     # (%LOCALAPPDATA%\Summit-Dev) and lets it run beside an installed Summit.
-    [string]$Instance = ''
+    [string]$Instance = '',
+    # For a development run directory only. This does not run the tests.
+    [switch]$StageTests
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -396,6 +399,16 @@ function Step-App {
 function Step-Stage {
     $run = if ($RunDir) { $RunDir } else { "$Root\run" }
     $runtimeDir = Get-Runtime
+    # PATH alone can load an older system MSVCP140.dll before Summit's.
+    # Run these executables with the same app-local DLLs as the browser.
+    if ($StageTests) {
+        $tests = @('summit-cli', 'CommandLineTests', 'SignatureTests', 'UpdateTests', 'HistoryTests',
+            'SyncVaultTests', 'SyncRecordsTests', 'SyncServiceTests', 'SyncPanelTests', 'SavedDetailsTests',
+            'ExtensionArchiveInstallTests', 'ProfileTests', 'CompactHeapTests', 'RunLoopTests',
+            'MP4AudioTests', 'AudioTempoTests', 'AutoProxyTests', 'PlaybackTimerTests',
+            'RecorderEncodersTest', 'ScaleTests', 'TrustTests')
+        Invoke-Native ninja (@('-C', $app, '-j', "$Jobs") + $tests)
+    }
     Invoke-Robocopy @($runtimeDir, $run, '/MIR', '/NJH', '/NJS', '/NFL', '/NDL', '/NP', '/XF', '.summit-install')
     foreach ($name in 'JavaScriptCore.dll', 'WebKit2.dll', 'WebKitWebProcess.exe', 'WebKitNetworkProcess.exe', 'WebKitGPUProcess.exe',
             'libEGL.dll', 'libGLESv2.dll') {
@@ -405,6 +418,9 @@ function Step-Stage {
     }
     if (Test-Path "$out\bin\WebKit.resources") { Copy-Item "$out\bin\WebKit.resources" $run -Recurse -Force }
     if (Test-Path "$app\Summit.exe") { Copy-Item "$app\Summit.exe", "$app\Summit.pdb" $run -Force -ErrorAction SilentlyContinue }
+    if ($StageTests) {
+        foreach ($name in $tests) { Copy-Item "$app\$name.exe" $run -Force }
+    }
     Write-Host "Staged $run\Summit.exe (engine from $out, other DLLs from $runtimeDir)"
 }
 
