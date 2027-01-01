@@ -4,7 +4,7 @@ import WebKit
 // The Mac engine calls its UI delegate before tracking the native menu.
 // Use its original frame hit test, including WebKit's link policy.
 extension Tab {
-    private enum Command { case tab, window, privateWindow, small, tile, follower, bookmark, read }
+    private enum Command: Equatable { case container(UInt32?), tab, window, privateWindow, small, tile, follower, bookmark, read }
     private struct Action {
         let document: UUID
         let url: URL
@@ -45,6 +45,24 @@ extension Tab {
             index += 1
         }
         add("Open Link in New Tab", .tab)
+        if !hidden && browser.showsSpaces {
+            add("Open Link in New Temporary Container", .container(nil))
+            let choices = NSMenu(title: "Open Link in Container")
+            func option(_ title: String, _ id: UInt32) {
+                let item = NSMenuItem(title: title, action: #selector(openLink(_:)), keyEquivalent: "")
+                item.representedObject = Action(document: document, url: url, title: linkTitle, command: .container(id))
+                item.target = self
+                choices.addItem(item)
+            }
+            if container != 0 { option("No Container", 0) }
+            for owner in browser.core.containers where owner.container != container { option(owner.name, owner.container) }
+            if !choices.items.isEmpty {
+                let parent = NSMenuItem(title: choices.title, action: nil, keyEquivalent: "")
+                parent.submenu = choices
+                menu.insertItem(parent, at: index)
+                index += 1
+            }
+        }
         if !browser.smallWindow {
             add("Open Link in Tiled Tab", .tile)
             add(browser.follower(of: self) == nil ? "Open Link in Tiled Follower Tab" : "Open Link in Follower Tile", .follower)
@@ -66,6 +84,8 @@ extension Tab {
               url.isWeb, !SummitCore.isSyncAuthorization(url.absoluteString) else { return }
         if browser.active !== tab { browser.select(tab) }
         switch action.command {
+        case .container(let choice):
+            browser.newContainerTab(choice, link: url)
         case .tab:
             browser.linkedTab(from: tab, url: url, background: true).load(URLRequest(url: url))
         case .small:

@@ -41,9 +41,16 @@ private tab. Neither should displace the last selected regular tab.
 
 Check one switch per sideways trackpad swipe, vertical scrolling, the
 footer in a narrow sidebar, VoiceOver and a three-color theme in both
-appearances. Increase Contrast should hide the gradient. Apple offers a
-new separate container at creation. Inheriting the current tab's
-container and choosing among existing containers still need work.
+appearances. Increase Contrast should hide the gradient. See [container behavior](apple.md#containers-on-apple).
+
+Create a space with a separate store and sign in to a test site. Open a
+second space from that tab. Verify both share a sign-in. Set the first
+space to Default, then reopen a grouped pane in a temporary container.
+Check that the split and group survive while the Back list and sign-in
+are empty. Close and reopen within two minutes, then test expiry and
+session restore. Check the same operations on a background tab, a pin
+and a link in another frame. Compare long-lived container management,
+separate histories and per-container proxies with air/OS.
 
 ### Small windows and links
 
@@ -81,7 +88,7 @@ affected should be the one under the pointer.
 | air/OS action | Mac status |
 | --- | --- |
 | Duplicate, pin, favorite, rename, icon and tab details | Duplicate opens the address beside the original tab or split, with the same space, container and privacy mode. It starts a new back history. **Separate from Pin** keeps the live view and back list. **Use Current Page as Pin** retains the folder and custom name. **Edit Pin** changes the saved address and title. Compare link previews and concurrent edits across windows. |
-| Group, move between windows or spaces and tile | Available. Temporary containers and reopening in another container still need work. |
+| Group, move between windows or spaces and tile | Available, including Reopen in Container and temporary tabs. Check behavior across windows and after a restart. |
 | Reload, copy, send to device, sort, tidy and reopen closed | Reload targets the clicked tab. Copy Addresses uses the selected tabs in strip order when the clicked tab belongs to the selection. Sort by Website, Sort by Title and Tidy Tabs apply to the active space and browsing mode. Reopen Closed Tab keeps up to 20 regular pages. Compare send to device. |
 | Unload and close | **Tabs → Close Tabs** and the tab menu offer other tabs, either side and duplicates. Vertical tabs use Above and Below. **Unload Other Tabs** skips visible panes. Mac asks for confirmation. **Undo Closing Tabs** restores positions, groups and splits for the last batch, with in-memory history when available. Check timed cleanup of unused tabs separately. |
 | This Site and media commands | Mute Tab and Mute Site are in the tab menu. The View menu also offers Picture in Picture. Compare automatic picture in picture, forgetting a site and page-specific playback controls. |

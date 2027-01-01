@@ -447,6 +447,7 @@ private struct Chrome: View {
                     if browser.showsSpaces { Button(browser.activeSpace.name, systemImage: "square.stack.3d.up") { browser.panel = .spaces } }
                     StripEntries(browser: browser, vertical: false)
                     tool("New Tab", "plus") { browser.newBlankTab(hidden: tab.hidden) }
+                        .contextMenu { ContainerActions(browser: browser) }
                 }.padding(.horizontal, 8).padding(.top, 5)
             }
             .background(.quaternary.opacity(0.55))
@@ -472,6 +473,7 @@ private struct Chrome: View {
             }.accessibilityLabel("Share")
         } else {
             tool("New Tab", "plus") { browser.newBlankTab(hidden: tab.hidden) }
+                .contextMenu { ContainerActions(browser: browser) }
         }
     }
     #endif
@@ -509,6 +511,7 @@ private struct Chrome: View {
                  browser.keptAbove ? "pin.fill" : "pin") { browser.keptAbove.toggle() }
         } else {
             tool("New Tab", "plus") { browser.newBlankTab(hidden: tab.hidden) }
+                .contextMenu { ContainerActions(browser: browser) }
         }
         #endif
         if !browser.smallWindow {
@@ -519,7 +522,9 @@ private struct Chrome: View {
     private var addressBar: some View {
         HStack(spacing: 6) {
             if tab.container != 0 {
-                Image(systemName: "shippingbox.fill").foregroundStyle(.blue).accessibilityLabel("Isolated container")
+                let name = browser.containerName(tab.container)
+                Image(systemName: tab.temporary ? "timer" : "shippingbox.fill")
+                    .foregroundStyle(.blue).accessibilityLabel(name).help(name)
             }
             Image(systemName: tab.hidden ? "theatermasks.fill" : (tab.address.hasPrefix("https:") ? "lock" : "globe"))
                 .foregroundStyle(.secondary)
@@ -735,6 +740,7 @@ private struct Chrome: View {
     private var more: some View {
         Menu {
             Button("New Tab", systemImage: "plus") { browser.newBlankTab() }
+            ContainerActions(browser: browser)
             Button("New Private Tab", systemImage: "theatermasks") { browser.newBlankTab(hidden: true) }
             Button("Reopen Closed Tab", systemImage: "arrow.uturn.backward") { browser.reopen() }
                 .disabled(!browser.canReopen)
@@ -786,13 +792,13 @@ private struct Chrome: View {
                         tab.reloadAfterSettingChange()
                     }
                 }
-                let destinations = core.spaces.filter { $0.container != 0 }
+                let destinations = core.containers
                 if !tab.hidden && !site.isEmpty && !destinations.isEmpty {
                     Menu("Always Open \(site) In") {
                         ForEach(destinations, id: \.identifier) { space in
                             Button(space.name) {
                                 if core.assignSite(page.address, container: space.container), space.container != tab.container {
-                                    tab.open(page.address)
+                                    browser.reopen(tab, inContainer: space.container)
                                 }
                             }
                         }
@@ -1028,6 +1034,7 @@ struct TabActions: View {
         #endif
         TabGroupMenu(browser: browser, tab: item)
         MoveToSpace(browser: browser, tab: item)
+        ContainerActions(browser: browser, tab: item)
         #if os(macOS)
         if item.hidden == browser.active.hidden {
             Button("Show Tab Details", systemImage: "info.circle") {
@@ -1043,10 +1050,10 @@ struct TabActions: View {
         #endif
         if let page = item.page, !SummitCore.isSyncAuthorization(page.address) {
             if !item.hidden {
-                if item.pinID.isEmpty {
+                if item.pinID.isEmpty && !item.temporary {
                     Button("Pin in This Space", systemImage: "pin") { browser.pin(item, favorite: false) }
                     Button("Add to Favorites", systemImage: "star") { browser.pin(item, favorite: true) }
-                } else {
+                } else if !item.pinID.isEmpty {
                     #if os(macOS)
                     if let pin = browser.savedPin(item) {
                         if pin.page.address != page.address {
@@ -1319,6 +1326,7 @@ private struct LibraryPanel: View {
     private var tabs: some View {
         List {
             Button("New Tab", systemImage: "plus") { browser.newBlankTab() }
+            ContainerActions(browser: browser)
             Button("New Private Tab", systemImage: "theatermasks") { browser.newBlankTab(hidden: true) }
             if browser.showsSpaces { Button(browser.activeSpace.name, systemImage: "square.stack.3d.up") { browser.panel = .spaces } }
             Menu(tab.hidden ? "Sort Private Tabs" : "Sort Regular Tabs") {
@@ -1490,6 +1498,7 @@ private struct LibraryPanel: View {
                     }
                 }
             }
+            ContainerSettings(browser: browser)
             Section("Browsing") {
                 Picker("Search engine", selection: preference(\.searchEngine)) {
                     ForEach(core.engines.keys.sorted(), id: \.self) { id in Text(core.engines[id]!).tag(id) }
@@ -1609,6 +1618,7 @@ struct BrowserCommands: Commands {
             }
             #endif
             Button("New Tab") { browser?.newBlankTab() }.keyboardShortcut("t")
+            if let browser { ContainerActions(browser: browser) }
             #if os(macOS)
             Button("New Private Tab") { browser?.newBlankTab(hidden: true) }.keyboardShortcut("t", modifiers: [.command, .option])
             #else
@@ -1696,6 +1706,7 @@ struct BrowserCommands: Commands {
         CommandGroup(after: .windowArrangement) {
             if let browser, !browser.smallWindow {
                 MoveToSpace(browser: browser, tab: browser.active)
+                ContainerActions(browser: browser, tab: browser.active)
                 MoveTabActions(browser: browser, tab: browser.active)
                 Button("Merge All Windows") { browser.mergeWindows() }
                     .disabled(browser.peers(for: browser.active).isEmpty)

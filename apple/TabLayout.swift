@@ -579,6 +579,7 @@ struct VerticalTabs<Header: View>: View {
                         Spacer(minLength: 0)
                         Button("New Tab", systemImage: "plus") { browser.newBlankTab(hidden: browser.active.hidden) }
                             .labelStyle(.iconOnly)
+                            .contextMenu { ContainerActions(browser: browser) }
                     }
                 }.padding(.horizontal, 6)
                 header()

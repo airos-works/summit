@@ -1921,6 +1921,115 @@ extension Browser {
         print("Bookmark drops, duplicate editing, private Open All in Tabs, folder removal and undo passed")
     }
 
+    private func checkContainers(port: UInt16) async throws {
+        let before = Set(tabs), saved = Set(core.spaces.map(\.identifier))
+        let start = active!, previous = core.newTabContainer
+        let origin = "http://127.0.0.1:\(port)"
+        var pinID = ""
+        defer {
+            core.newTabContainer = previous
+            select(start)
+            for tab in tabs where !before.contains(tab) { close(tab) }
+            if !pinID.isEmpty { pinChanged(core.unpin(pinID)) }
+            for space in core.spaces where !saved.contains(space.identifier) && space.identifier != "home" {
+                deleteSpace(space)
+            }
+            clearHistory()
+        }
+        func wait(_ tab: Tab, _ title: String) async throws {
+            for _ in 0..<400 {
+                if tab.existingView?.title == title && !tab.loading && tab.existingView?.isLoading == false { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            print("Container load expected \(title), got \(tab.label), \(tab.failure ?? "timeout")")
+            throw CocoaError(.fileReadUnknown)
+        }
+        addSpace("Lab", separate: true)
+        let named = activeSpace
+        guard named.container != 0, active.container == named.container else { throw CocoaError(.fileReadUnknown) }
+        addSpace("Shared", separate: false)
+        let shared = activeSpace
+        guard shared.container == named.container, core.useContainer(0, space: named.identifier),
+              core.containers.contains(where: { $0.container == named.container }) else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        spacesChanged()
+        let source = active!
+        source.open(origin + "/set")
+        try await wait(source, "Set")
+        source.open(origin + "/container-form")
+        try await wait(source, "Container form")
+        _ = try await source.view.evaluateJavaScript("document.forms[0].submit()")
+        try await wait(source, "Container POST")
+        let store = source.view.configuration.websiteDataStore
+        let other = newTab(background: true)
+        add([source, other], to: 0, title: "Stores")
+        let group = layout.groupOf(source.number)
+        tile([source, other], as: "side-by-side")
+        guard source.postPage, source.view.canGoBack, let temporary = reopen(source, inContainer: nil),
+              source.existingView == nil, active === temporary, temporary.temporary,
+              temporary.space == shared.identifier, layout.groupOf(temporary.number) == group,
+              paneTabs == [temporary, other], reopen(source, inContainer: nil) == nil else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        try await wait(temporary, "Absent")
+        let temporaryStore = temporary.view.configuration.websiteDataStore
+        guard !temporaryStore.isPersistent, temporaryStore !== store, !temporary.view.canGoBack, !temporary.postPage,
+              temporary.page?.temporary == true, core.windows.flatMap(\.tabs).contains(where: {
+                  $0.temporary && $0.container == temporary.container
+              }) else { throw CocoaError(.fileReadNoPermission) }
+        temporary.open(origin + "/set")
+        try await wait(temporary, "Set")
+        let child = newTab(source: temporary)
+        child.open(origin + "/check")
+        try await wait(child, "Present")
+        guard child.view.configuration.websiteDataStore === temporaryStore, inheritedContainer == 0 else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        close(child)
+        reopen()
+        let reopened = active!
+        try await wait(reopened, "Present")
+        guard reopened.view.configuration.websiteDataStore === temporaryStore else { throw CocoaError(.fileReadNoPermission) }
+        newContainerTab(nil)
+        let fresh = active!
+        fresh.open(origin + "/check")
+        try await wait(fresh, "Absent")
+        guard fresh.container != temporary.container, fresh.view.configuration.websiteDataStore !== temporaryStore,
+              let namedTab = reopen(reopened, inContainer: named.container), active === fresh else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        try await wait(namedTab, "Present")
+        guard namedTab.view.configuration.websiteDataStore === store, !namedTab.view.canGoBack else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        pin(namedTab, favorite: false)
+        pinID = namedTab.pinID
+        guard !pinID.isEmpty, let reset = reopen(namedTab, inContainer: 0), reset.pinID == pinID,
+              core.pins.first(where: { $0.page.pinID == pinID })?.page.container == 0 else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        let secret = newTab(hidden: true)
+        guard reopen(secret, inContainer: nil) == nil, secret.container == 0 else { throw CocoaError(.fileReadNoPermission) }
+        close(secret)
+        core.newTabContainer = -1
+        select(temporary)
+        newBlankTab()
+        guard active.container == named.container else { throw CocoaError(.fileReadUnknown) }
+        select(start)
+        newBlankTab()
+        guard active.temporary, active.container != temporary.container else { throw CocoaError(.fileReadNoPermission) }
+        let freshID = fresh.container
+        close(fresh)
+        guard profile.temporary.contains(freshID) else { throw CocoaError(.fileReadNoPermission) }
+        clearHistory()
+        guard !profile.temporary.contains(freshID), temporary.temporary,
+              temporary.view.configuration.websiteDataStore === temporaryStore else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        print("Containers verified fresh GET after POST, cookie and Back isolation, temporary reopen and cleanup, group, split, background, pin, private and default choices")
+    }
+
     private func checkSpaceTheme(_ space: SummitSpace) throws {
         let choice = SummitSpaceTheme(colors: [0xff0000, 0x0000ff], angle: 90, strength: 80, grain: 30)
         guard core.changeSpaceTheme(space.identifier, theme: choice),
@@ -2782,6 +2891,7 @@ extension Browser {
             try await checkOpenLinks(port: port)
             try await checkMemorySaver(port: port)
             try await checkSpaces(port: port)
+            try await checkContainers(port: port)
             try await checkTabLayouts(port: port)
             #if os(macOS)
             try await checkWindowTransfers(port: port)

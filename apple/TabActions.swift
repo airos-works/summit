@@ -6,7 +6,7 @@ struct ClosedTabs: Identifiable {
     let tabs: [Tab]
     let space: String
     let selected: Int64
-    let previous: [SummitPage]
+    var previous: [SummitPage]
     let placeholder: Int64?
     let pins: [NSNumber]
     let arrangement: SummitTabLayout

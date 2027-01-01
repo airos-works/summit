@@ -55,6 +55,33 @@ bool ValidSpaceColor(const std::string& color)
     return std::find(std::begin(kColors), std::end(kColors), color) != std::end(kColors);
 }
 
+SpaceContainerSources ValidSpaceContainerSources(const SpaceMap& spaces, const SpaceContainers& owners,
+    const SpaceContainerSources& sources)
+{
+    SpaceContainerSources valid;
+    for (const auto& [id, source] : sources) {
+        if (!spaces.contains(id) || id == source) continue;
+        if (source.empty()) {
+            if (owners.contains(id)) valid[id] = {};
+        } else if (spaces.contains(source) && owners.contains(source) && owners.at(source))
+            valid[id] = source;
+    }
+    return valid;
+}
+
+SpaceContainers NewTabContainers(const SpaceMap& spaces, const SpaceContainers& owners, const SpaceContainerSources& sources)
+{
+    SpaceContainers result;
+    for (const auto& [id, container] : owners)
+        if (spaces.contains(id) && container) result[id] = container;
+    // Always look up the actual owner. Reciprocal choices never form a loop.
+    for (const auto& [id, source] : ValidSpaceContainerSources(spaces, owners, sources)) {
+        if (source.empty()) result.erase(id);
+        else result[id] = owners.at(source);
+    }
+    return result;
+}
+
 std::vector<SpaceEntry> OrderedSpaces(const SpaceMap& spaces, const SpaceContainers& containers)
 {
     std::vector<SpaceEntry> list;

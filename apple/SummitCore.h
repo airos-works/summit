@@ -147,6 +147,7 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 @property(nonatomic, readonly) NSString *title;
 @property(nonatomic, copy) NSString *space;
 @property(nonatomic) uint32_t container;
+@property(nonatomic) BOOL temporary;
 - (instancetype)initWithAddress:(NSString *)address title:(NSString *)title;
 @end
 
@@ -283,6 +284,12 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 @property(nonatomic, readonly) NSString *warning;
 @property(nonatomic, readonly) NSArray<SummitWindow *> *windows;
 @property(nonatomic, readonly) NSArray<SummitSpace *> *spaces;
+// The named stores a space owns, independent of its new-tab choice.
+@property(nonatomic, readonly) NSArray<SummitSpace *> *containers;
+@property(nonatomic) int64_t newTabContainer;
++ (NSString *)temporaryName:(uint32_t)identifier;
+- (BOOL)useContainer:(uint32_t)container space:(NSString *)identifier;
+- (BOOL)changePinContainer:(NSString *)identifier from:(uint32_t)previous to:(uint32_t)container;
 @property(nonatomic, readonly) NSArray<SummitPin *> *pins;
 - (nullable NSString *)pinPage:(SummitPage *)page favorite:(BOOL)favorite privateMode:(BOOL)hidden
     NS_SWIFT_NAME(pinPage(_:favorite:privateMode:));

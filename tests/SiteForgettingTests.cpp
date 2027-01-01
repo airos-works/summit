@@ -143,7 +143,7 @@ int main()
         "customEngines", "openTabFirst", "searchSuggestions", "searchEngine", "searchEngineFallback", "privateSearchEngine", "bangs", "bangsAI", "commandPicks", "shortcuts", "setupDone", "h264NoticeOff", "videoHelp", "userAgent", "unpinnedExtensions", "extensionActionAreas", "preventCrossSiteTracking", "httpsFirst", "contentBlocking",
         "contentBlockingNoticeShown", "fingerprintingProtection", "showPrivacyStats", "removeTrackingParameters",
         "skipTrackingRedirects", "skipAMP", "forgetBounceTrackers", "forgetSitesOnClose", "clearOnQuit", "clearFormsOnQuit", "network",
-        "containerProxies", "privateProxy", "mcp", "savePasswords", "suggestPasswords", "autoFill", "autoFillAddresses", "formHistory", "spellChecking", "autoplay",
+        "spaceContainerSources", "containerProxies", "privateProxy", "mcp", "savePasswords", "suggestPasswords", "autoFill", "autoFillAddresses", "formHistory", "spellChecking", "autoplay",
         "webApps", "updates", "lockPrivateWindows", "lastClosedSessionID", "closePrivateWindows", "lockPrivateWindowsOnScreenSaver",
         "deviceAccess", "extensions", "fingerprintingBlendIn", "hardenedEverywhere", "hardenUnfamiliar", "httpsOnly", "preloadPages",
         "recordDownloadOrigin", "downloadFolder", "askDownloadPlace", "askAfterCrash", "shiftContextMenu", "selectionSearchButton", "hideToolbarWhileScrolling", "pullToReload", "popUps", "smallWindowsAbove", "vpnNetworkLock", "trustLocalAuthorities", "vpnTimeZoneLookup", "webrtcIPPolicy", "services", "webFonts",

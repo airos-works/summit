@@ -1440,9 +1440,56 @@ return true;
 - (NSArray<SummitSpace *> *)spaces
 {
     auto result = [NSMutableArray<SummitSpace *> array];
-    for (auto& entry : OrderedSpaces(_profile.spaces, _profile.spaceContainers))
+    auto targets = NewTabContainers(_profile.spaces, _profile.spaceContainers, _profile.spaceContainerSources);
+    for (auto& entry : OrderedSpaces(_profile.spaces, targets))
         [result addObject:[[SummitSpace alloc] initWithEntry:entry]];
     return result;
+}
+
+- (NSArray<SummitSpace *> *)containers
+{
+    auto result = [NSMutableArray<SummitSpace *> array];
+    for (auto& entry : OrderedSpaces(_profile.spaces, _profile.spaceContainers))
+        if (entry.container) [result addObject:[[SummitSpace alloc] initWithEntry:entry]];
+    return result;
+}
+
++ (NSString *)temporaryName:(uint32_t)identifier { return String(TemporaryContainerName(identifier)); }
+
+static bool KnownContainer(const Profile& profile, int64_t value)
+{
+    if (value == kNewTabsTemporary || value == kNewTabsNoContainer) return true;
+    for (const auto& [id, number] : profile.spaceContainers)
+        if (value == number && profile.spaces.contains(id)) return true;
+    return false;
+}
+
+- (int64_t)newTabContainer
+{
+    return KnownContainer(_profile, _profile.newTabContainer) ? _profile.newTabContainer : kNewTabsNoContainer;
+}
+
+- (void)setNewTabContainer:(int64_t)value
+{
+    if (!_writable || !KnownContainer(_profile, value)) return;
+    _profile.newTabContainer = value;
+    [self save];
+}
+
+- (BOOL)useContainer:(uint32_t)container space:(NSString *)identifier
+{
+    const auto id = Native(identifier);
+    if (!_writable || !_profile.spaces.contains(id) || !KnownContainer(_profile, container)) return NO;
+    std::string source;
+    if (container) {
+        for (const auto& [owner, number] : _profile.spaceContainers)
+            if (number == container && _profile.spaces.contains(owner)) { source = owner; break; }
+    }
+    _profile.spaceContainerSources[id] = source;
+    _profile.spaceContainerSources = ValidSpaceContainerSources(_profile.spaces, _profile.spaceContainers,
+        _profile.spaceContainerSources);
+    [self save];
+    return YES;
 }
 
 - (NSString *)resolvedSpace:(NSString *)identifier
@@ -1457,10 +1504,13 @@ return true;
 
 - (NSString *)addSpace:(NSString *)name container:(uint32_t)container icon:(NSString *)icon
 {
-    if (!_writable) return nil;
+    if (!_writable || (container && KnownContainer(_profile, container))) return nil;
     auto identifier = AddSpace(_profile.spaces, Native(name), UnusedSpaceColor(_profile.spaces), Native(icon));
     if (identifier.empty()) return nil;
-    if (container) _profile.spaceContainers[identifier] = container;
+    if (container) {
+        _profile.spaceContainers[identifier] = container;
+        [self updateContainerNames];
+    }
     [self save];
     return String(identifier);
 }
@@ -1541,8 +1591,11 @@ static std::string SpaceToEdit(SpaceMap& spaces, NSString *identifier)
 - (BOOL)removeSpace:(NSString *)identifier
 {
     if (!_writable || !RemoveSpace(_profile.spaces, _profile.spaceContainers, Native(identifier))) return NO;
+    _profile.spaceContainerSources = ValidSpaceContainerSources(_profile.spaces, _profile.spaceContainers,
+        _profile.spaceContainerSources);
+    if (!KnownContainer(_profile, _profile.newTabContainer)) _profile.newTabContainer = kNewTabsNoContainer;
     std::set<uint32_t> remaining;
-    for (SummitSpace *space in self.spaces) remaining.insert(space.container);
+    for (SummitSpace *space in self.containers) remaining.insert(space.container);
     PruneContainerRules(_profile.containerRules, remaining);
     [self save];
     return YES;
@@ -1551,8 +1604,8 @@ static std::string SpaceToEdit(SpaceMap& spaces, NSString *identifier)
 - (void)updateContainerNames
 {
     std::vector<NamedContainer> containers;
-    for (SummitSpace *space in self.spaces)
-        if (space.container) containers.push_back({ space.container, Native(space.name) });
+    for (SummitSpace *space in self.containers)
+        containers.push_back({ space.container, Native(space.name) });
     ResolveContainerRules(_profile.containerRules, containers);
 }
 
@@ -1607,12 +1660,7 @@ static std::string SpaceToEdit(SpaceMap& spaces, NSString *identifier)
 
 - (BOOL)assignSite:(NSString *)address container:(uint32_t)container
 {
-    if (container) {
-        bool found = false;
-        for (SummitSpace *space in self.spaces)
-            if (space.container == container) found = true;
-        if (!found) return NO;
-    }
+    if (!_writable || !KnownContainer(_profile, container)) return NO;
     if (!SetContainerRule(_profile.containerRules, ContainerRuleSite(Native(address)), container)) return NO;
     [self updateContainerNames];
     [self save];
@@ -1638,6 +1686,27 @@ static std::string SpaceToEdit(SpaceMap& spaces, NSString *identifier)
     for (auto& row : PlacePins(_profile.pins, spaces))
         [result addObject:[[SummitPin alloc] initWithRow:row spaces:spaces]];
     return result;
+}
+
+- (BOOL)changePinContainer:(NSString *)identifier from:(uint32_t)previous to:(uint32_t)container
+{
+    if (!_writable || !KnownContainer(_profile, container)) return NO;
+    auto pin = _profile.pins.find(Native(identifier));
+    if (pin == _profile.pins.end() || pin->second.folder) return NO;
+    auto spaces = OrderedSpaces(_profile.spaces, _profile.spaceContainers);
+    // Pins sync by name. A stale or ambiguous choice cannot select a store.
+    auto unique = [&](uint32_t number, const std::string& name) {
+        if (!number) return name.empty();
+        return !name.empty() && ContainerLabel(spaces, number) == name
+            && std::count_if(spaces.begin(), spaces.end(), [&](const auto& item) {
+                return item.container && item.space.name == name;
+            }) == 1;
+    };
+    auto name = ContainerLabel(spaces, container);
+    if (!unique(previous, pin->second.container) || !unique(container, name)) return NO;
+    pin->second.container = name;
+    [self save];
+    return YES;
 }
 
 - (NSString *)pinPage:(SummitPage *)page favorite:(BOOL)favorite privateMode:(BOOL)hidden
@@ -1806,6 +1875,8 @@ static std::string SpaceToEdit(SpaceMap& spaces, NSString *identifier)
             pages[index].tabName = String(window.tabs[index].tabName);
             pages[index].tabIcon = String(window.tabs[index].tabIcon);
             pages[index].container = index < window.containers.size() ? window.containers[index] : 0;
+            pages[index].temporary = std::find(_profile.temporaryContainers.begin(), _profile.temporaryContainers.end(),
+                pages[index].container) != _profile.temporaryContainers.end();
         }
         auto snapshot = [[SummitWindow alloc] initWithTabs:pages selected:window.selected];
         snapshot.compact = window.compact;
@@ -1821,6 +1892,7 @@ static std::string SpaceToEdit(SpaceMap& spaces, NSString *identifier)
 - (void)saveWindows:(NSArray<SummitWindow *> *)windows
 {
     _profile.windows.clear();
+    std::set<uint32_t> temporary;
     _syncTabs.clear();
     for (SummitWindow *snapshot in windows) {
         WindowSession window;
@@ -1861,12 +1933,14 @@ static std::string SpaceToEdit(SpaceMap& spaces, NSString *identifier)
             window.tabs.push_back(std::move(page));
             window.tabSpaces.push_back(Native(entry.space));
             window.containers.push_back(entry.container);
+            if (entry.temporary && entry.container) temporary.insert(entry.container);
         }
         if (!window.tabs.empty()) {
             [snapshot.layout model].Save(window, ids);
             _profile.windows.push_back(std::move(window));
         }
     }
+    _profile.temporaryContainers.assign(temporary.begin(), temporary.end());
     [self save];
 }
 

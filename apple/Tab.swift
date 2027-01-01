@@ -9,6 +9,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     let dragID = UUID()
     @Published var space: String
     var container: UInt32
+    var temporary: Bool { browser?.profile.temporary.contains(container) == true }
     @Published var pinID = ""
     @Published var tabName = ""
     @Published var tabIcon = ""
@@ -92,6 +93,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     var page: SummitPage? {
         if let original {
             original.space = space
+            original.temporary = temporary
             original.pinID = pinID
             original.tabName = tabName
             original.tabIcon = tabIcon
@@ -104,6 +106,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         page.tabIcon = tabIcon
         page.space = space
         page.container = container
+        page.temporary = temporary
         return page
     }
 
@@ -231,7 +234,8 @@ final class Tab: NSObject, ObservableObject, Identifiable {
                 view.interactionState = state
                 if view.backForwardList.currentItem != nil || view.isLoading { return }
             }
-            open(restored.address)
+            if restored.temporary, let url = URL(string: restored.address) { loadInContainer(url) }
+            else { open(restored.address) }
         }
     }
 
@@ -322,7 +326,6 @@ final class Tab: NSObject, ObservableObject, Identifiable {
             // A new small window has no committed store yet. Choose the
             // destination before attaching the view or showing the window.
             if browser?.smallWindow == true && address.isEmpty && existingView == nil {
-                space = destination.identifier
                 container = destination.container
                 routed = true
                 load(URLRequest(url: url))
@@ -338,7 +341,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     private func destination(_ url: URL, form: Bool = false) -> SummitSpace? {
         guard let core = browser?.core else { return nil }
         let id = core.route(url.absoluteString, current: container, privateMode: hidden, routed: routed, form: form)
-        return id == 0 ? nil : core.spaces.first { $0.container == id }
+        return id == 0 ? nil : core.containers.first { $0.container == id }
     }
 
     private func move(_ url: URL, to space: SummitSpace) {
@@ -351,9 +354,13 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         guard let browser else { return }
         // A fresh GET in the destination store never forwards the old
         // container's headers, POST body or opener.
-        let target = browser.newTab(in: space, background: background)
-        target.routed = true
-        target.load(URLRequest(url: url))
+        let target = browser.newTab(container: space.container, source: self, background: background)
+        target.loadInContainer(url)
+    }
+
+    func loadInContainer(_ url: URL) {
+        routed = true
+        load(URLRequest(url: url))
     }
 
     func load(_ request: URLRequest) {

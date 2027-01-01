@@ -31,6 +31,12 @@ using SpaceMap = std::map<std::string, Space>;
 // The container a space's new tabs open in is this device's (containers
 // are not synced): kept apart, by space.
 using SpaceContainers = std::map<std::string, uint32_t>;
+// When the engine's named stores belong to spaces, a space can choose
+// another space's store for new tabs without losing access to its own.
+// An empty source opts out. The choice is local, just like the stores.
+using SpaceContainerSources = std::map<std::string, std::string>;
+SpaceContainerSources ValidSpaceContainerSources(const SpaceMap&, const SpaceContainers&, const SpaceContainerSources&);
+SpaceContainers NewTabContainers(const SpaceMap&, const SpaceContainers&, const SpaceContainerSources&);
 
 constexpr size_t kMaxSpaces = 32;
 constexpr size_t kMaxSpaceName = 64, kMaxSpaceIcon = 16, kMaxSpaceID = 32;

@@ -477,6 +477,14 @@ int main()
             CHECK([[core ruleSite:@"https://www.example.com/news"] isEqual:@"example.com"]);
             CHECK(![core assignSite:@"file:///test" container:123]);
             CHECK(![core assignSite:second.address container:999]);
+            CHECK(core.containers.count == 1 && [core.containers[0].identifier isEqual:second.space]);
+            CHECK(![core useContainer:99 space:@"home"] && ![core useContainer:123 space:@"missing"]);
+            CHECK([core useContainer:123 space:@"home"] && [core useContainer:0 space:second.space]);
+            CHECK(core.spaces[0].container == 123 && !core.spaces[1].container);
+            CHECK(core.containers[0].container == 123);
+            core.newTabContainer = -1;
+            core.newTabContainer = 999;
+            CHECK(core.newTabContainer == -1 && [SummitCore temporaryName:87].length);
             CHECK([core assignSite:second.address container:123]);
             [core setBlockingOff:YES address:page.address];
             CHECK([core blockingOff:@"https://mail.example.org/"]);
@@ -487,6 +495,8 @@ int main()
             CHECK([core renameSpace:second.space name:@"Office"]);
             CHECK([[core resolvedSpace:@""] isEqual:@"home"]);
             second.container = 123;
+            page.container = 87;
+            page.temporary = YES;
             NSArray *entries = @[page, second];
             [core saveWindows:@[[[SummitWindow alloc] initWithTabs:entries selected:1],
                                 [[SummitWindow alloc] initWithTabs:@[page] selected:0]]];
@@ -496,6 +506,13 @@ int main()
             SummitCore *core = [[SummitCore alloc] initWithFolder:folder];
             CHECK(!core.warning.length);
             NSString *origin = [SummitCore permissionOrigin:page.address];
+            CHECK(core.windows[0].tabs[0].temporary && core.windows[0].tabs[0].container == 87);
+            CHECK(!core.windows[0].tabs[1].temporary && core.newTabContainer == -1);
+            page.temporary = NO;
+            page.container = 0;
+            CHECK(core.spaces[0].container == 123 && !core.spaces[1].container);
+            CHECK([core useContainer:123 space:second.space]);
+            core.newTabContainer = 123;
             CHECK(core.spaces[1].theme.colors.count == 3 && core.spaces[1].theme.angle == 90);
             CHECK([core changeSpaceTheme:second.space theme:nil] && !core.spaces[1].theme);
             CHECK([[core answer:@"camera" origin:origin privateMode:NO] isEqual:@YES]);
@@ -544,6 +561,7 @@ int main()
             CHECK([core route:@"https://mail.example.com/" current:0 privateMode:NO routed:NO form:NO] == 123);
             CHECK([core route:second.address current:0 privateMode:NO routed:NO form:YES] == 123);
             CHECK([core removeSpace:second.space]);
+            CHECK(!core.containers.count && !core.spaces[0].container && !core.newTabContainer);
             CHECK([core route:second.address current:0 privateMode:NO routed:NO form:NO] == 0);
             CHECK([[core resolvedSpace:second.space] isEqual:@"home"]);
             CHECK(![core removeSpace:@"home"]);
@@ -578,6 +596,10 @@ int main()
             CHECK(![core movePin:folderID space:@"" favorite:YES parent:folderID]);
             CHECK([core renameSpace:second.space name:@"Study"]);
             CHECK(core.pins[1].available && core.pins[1].page.container == 123);
+            CHECK(![core changePinContainer:second.pinID from:0 to:123]);
+            CHECK(![core changePinContainer:second.pinID from:123 to:999]);
+            CHECK([core changePinContainer:second.pinID from:123 to:0] && !core.pins[1].page.container);
+            CHECK([core changePinContainer:second.pinID from:0 to:123] && core.pins[1].page.container == 123);
 #if TARGET_OS_OSX
             CHECK([core.pinnedClose isEqual:@"reset"]);
             CHECK([core pinActionWhenUnloaded:NO atTarget:NO] == SummitPinActionReset);

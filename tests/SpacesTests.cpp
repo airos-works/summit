@@ -114,6 +114,13 @@ int main()
     const auto office = AddSpace(profile.spaces, "Office", "cyan", "", &first);
     profile.spaceContainers[office] = 4;
     profile.spaceContainers["gone"] = 2;
+    profile.spaceContainerSources = {{first, office}, {office, ""}, {"gone", office}};
+    const auto targets = NewTabContainers(profile.spaces, profile.spaceContainers, profile.spaceContainerSources);
+    Check(targets == SpaceContainers{{first, 4}}, "choose another store while its own space opts out");
+    Check(NewTabContainers(profile.spaces, {{first, 1}, {office, 4}}, {{first, office}, {office, first}})
+        == SpaceContainers{{first, 4}, {office, 1}}, "choices are direct, never chained");
+    Check(NewTabContainers(profile.spaces, profile.spaceContainers, {{first, "gone"}})
+        == SpaceContainers{{office, 4}}, "removed stores cannot receive new tabs");
     profile.compactMode = true;
     WindowSession window;
     window.tabs = { { "https://a.test/", "A" }, { "https://b.test/", "B" } };
@@ -130,6 +137,10 @@ int main()
     auto read = Profile::FromJSON(json, error);
     Check(error.empty(), "profile reads");
     Check(read.spaces == profile.spaces && read.spaceContainers.size() == 1 && read.spaceContainers.at(office) == 4, "spaces kept, bad ids dropped");
+    Check(read.spaceContainerSources == SpaceContainerSources{{first, office}, {office, ""}}, "local container choices kept");
+    auto damaged = json;
+    damaged["spaceContainerSources"] = {{first, 23}, {office, "gone"}};
+    Check(Profile::FromJSON(damaged, error).spaceContainerSources.empty(), "invalid container choices ignored");
     Check(read.compactMode, "compact mode kept");
     Check(read.windows.size() == 1 && read.windows[0].tabSpaces == window.tabSpaces && read.windows[0].space == office, "session spaces kept");
     Check(read.windows[0].focus && !read.windows[0].compact, "session modes kept");

@@ -46,10 +46,13 @@ red.m4s
 class Fixture(BaseHTTPRequestHandler):
     """Observe what the networking process sends on a real navigation."""
     def do_POST(self):
-        if self.path not in ('/submit', '/viewport') or self.headers.get('Content-Length') != '10' or self.rfile.read(10) != b'item=apple':
+        if self.path not in ('/submit', '/viewport', '/container-check') or self.headers.get('Content-Length') != '10' or self.rfile.read(10) != b'item=apple':
             self.send_error(400)
             return
-        if self.path == '/viewport':
+        if self.path == '/container-check':
+            self.server.container_posts += 1
+            body = b'<!doctype html><title>Container POST</title>'
+        elif self.path == '/viewport':
             self.server.viewport_posts += 1
             body = b'<!doctype html><title>Viewport form result</title>'
         else:
@@ -68,6 +71,9 @@ class Fixture(BaseHTTPRequestHandler):
         if self.path == '/set':
             title = 'Set'
         body = f'<!doctype html><title>{title}</title><h1>{title}</h1>'.encode()
+        if self.path == '/container-form':
+            body = (b'<!doctype html><title>Container form</title><form method="POST" action="/container-check">'
+                    b'<input name="item" value="apple"></form>')
         if self.path == '/form':
             body = (b'<!doctype html><title>Test form</title><form method="POST" action="/submit">'
                     b'<input name="item" value="apple"><button>Submit</button></form>')
@@ -161,6 +167,7 @@ def check(sdk, device=None, filters=False, sync=None, stores=False):
         server.media = encrypted_video(video)
         server.posts = 0
         server.viewport_posts = 0
+        server.container_posts = 0
         server.moved = Event()
         Thread(target=server.serve_forever, daemon=True).start()
         try:
@@ -188,6 +195,8 @@ def check(sdk, device=None, filters=False, sync=None, stores=False):
         raise SystemExit('Store reviews failed or WebKit does not support extensions on this OS')
     if process.returncode or 'SUMMIT_SMOKE_PASSED' not in process.stdout.splitlines():
         raise SystemExit(f'Summit smoke test failed on {device or sdk} (exit {process.returncode})')
+    if server.container_posts != 1:
+        raise SystemExit(f'Container moves must never resubmit a form, got {server.container_posts} submissions')
     if server.posts != 2:
         raise SystemExit(f'Expected the initial form and one confirmed resend, got {server.posts} submissions')
     if sdk == 'macosx' and server.viewport_posts != 1:

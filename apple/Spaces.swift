@@ -35,7 +35,7 @@ struct SpaceDialogs: ViewModifier {
                 Button("Delete Space", role: .destructive) { browser.deleteSpace(space) }
                 Button("Cancel", role: .cancel) {}
             } message: { space in
-                Text("Tabs in “\(space.name)” move to the first remaining space and keep their containers. Website data stays until cleared in Settings.")
+                Text("Tabs in “\(space.name)” move to the first remaining space and keep their containers. Other spaces using its container revert to their own store or the default. Website data stays until cleared in Settings.")
             }
     }
 }
@@ -45,12 +45,13 @@ private struct SpaceForm: View {
     let draft: SpaceDraft
     @State private var name: String
     @State private var icon: String
-    @State private var separate = false
+    @State private var choice: Int64
     @FocusState private var focused: Bool
 
     init(browser: Browser, draft: SpaceDraft) {
         self.browser = browser
         self.draft = draft
+        _choice = State(initialValue: Int64(browser.inheritedContainer))
         _name = State(initialValue: draft.space?.name ?? "")
         _icon = State(initialValue: draft.space?.icon ?? "")
     }
@@ -62,7 +63,13 @@ private struct SpaceForm: View {
                 TextField("Icon (emoji or letters)", text: $icon)
                 if draft.space == nil {
                     Section {
-                        Toggle("Open new tabs in a separate container", isOn: $separate)
+                        Picker("Container for New Tabs", selection: $choice) {
+                            Text("Default").tag(Int64(0))
+                            Text("New Separate Container").tag(Int64(-1))
+                            ForEach(browser.core.containers, id: \.identifier) { owner in
+                                Text(owner.name).tag(Int64(owner.container))
+                            }
+                        }
                     } footer: {
                         Text("A container separates website data and sign-ins. History and bookmarks are shared.")
                     }
@@ -86,7 +93,8 @@ private struct SpaceForm: View {
                         if let space = draft.space {
                             if browser.core.editSpace(space.identifier, name: name, icon: icon) { browser.spacesChanged() }
                         } else {
-                            browser.addSpace(name, separate: separate, icon: icon, moving: draft.moving)
+                            browser.addSpace(name, separate: choice == -1, icon: icon, moving: draft.moving,
+                                             using: UInt32(exactly: choice))
                         }
                     }
                     .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -112,6 +120,18 @@ private struct SpaceActions: View {
             ForEach(["grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange", ""], id: \.self) { color in
                 Button(color.isEmpty ? "None" : color.capitalized, systemImage: color == space.color ? "checkmark" : "circle") {
                     if browser.core.changeSpaceColor(space.identifier, color: color) { browser.spacesChanged() }
+                }
+            }
+        }
+        if !browser.core.containers.isEmpty {
+            Menu("Container for New Tabs", systemImage: "shippingbox") {
+                Button("Default", systemImage: space.container == 0 ? "checkmark" : "globe") {
+                    if browser.core.useContainer(0, space: space.identifier) { browser.spacesChanged() }
+                }
+                ForEach(browser.core.containers, id: \.identifier) { owner in
+                    Button(owner.name, systemImage: space.container == owner.container ? "checkmark" : "shippingbox") {
+                        if browser.core.useContainer(owner.container, space: space.identifier) { browser.spacesChanged() }
+                    }
                 }
             }
         }
@@ -157,7 +177,7 @@ struct SpacePanel: View {
                         HStack {
                             Text(space.mark).frame(width: 34, height: 32).background(space.tint.opacity(0.18), in: Circle())
                             Text(space.name).lineLimit(1)
-                            if space.container != 0 { Image(systemName: "shippingbox").accessibilityLabel("Separate container") }
+                            if space.container != 0 { Image(systemName: "shippingbox").help(browser.containerName(space.container)).accessibilityLabel(browser.containerName(space.container)) }
                             if browser.active.space == space.identifier { Image(systemName: "checkmark") }
                             Spacer()
                         }.contentShape(Rectangle())

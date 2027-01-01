@@ -371,12 +371,39 @@ It leaves its split. Undoing a regular tab move also restores the split
 if the other panes are still open. Moving a favorite makes it a pin in
 the destination space. Deleting a space clears tab layout undo history.
 
-Spaces keep tabs together across launches and can give new tabs a separate
-persistent container. In a regular tab, use the page menu to assign a site
-and its subdomains to a container or turn off Summit's blocking lists for
-that site. Form submissions stay in the original tab. Deleting a space
-removes its site rules and moves its tabs to the first remaining space
-with their existing containers. On the Mac, **New Window** opens a separate
+### Containers on Apple
+
+A container separates website data such as cookies and local storage.
+History, bookmarks and saved details belong to the browser profile.
+Use private browsing for private history.
+
+* **New Space → Container for New Tabs** starts with the active tab's
+  named container. Choose **New Separate Container** to create a store
+  named for this space. Choose an existing one to share a sign-in.
+  A space never inherits a temporary container.
+* A space's **Container for New Tabs** menu changes future tabs.
+  **Default** follows **Settings → Containers → New tabs open in**.
+  Even when a space uses another store, its own named store stays
+  available. Links opened from pages normally keep the source store.
+* For one tab, use **New Tab in Container** or hold the New Tab button.
+  On Mac, right-click the plus or a web link. A **New Temporary Container**
+  starts with empty, memory-only website data. Reopen Closed Tab keeps
+  that data available for up to two minutes after the last tab closes.
+  Clearing history drops closed tabs. Restoring a session after quitting
+  gives temporary tabs fresh, empty stores.
+* **Reopen in Container** replaces a regular tab with a fresh request for
+  the page address. It keeps its group, split position and space. Save
+  unsent edits first. Back history, the previous document and submitted
+  form contents stay behind. A pin remembers the new permanent container.
+  Choosing a temporary one leaves the saved pin's destination unchanged.
+* Use the page menu to assign a site and its subdomains to a container.
+  Automatic routing leaves form submissions alone. A manual reopen takes
+  precedence over the rule for the initial load and automatic redirects.
+
+Deleting a space removes rules for its own named store and moves its
+tabs to the first remaining space with their existing containers. Spaces
+that used the deleted space's store revert to their own store or Default.
+Container choices stay on this device. On Mac, **New Window** opens a separate
 set of tabs with the same profile. Session restore remembers the regular
 tabs and selection in each window. Hold the Back or Forward button
 (right-click on Mac) to jump through a tab's history. **Tabs** sorts the

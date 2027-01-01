@@ -35,10 +35,14 @@ final class BrowserProfile {
     private var entries: [Window] = []
     var browsers: [Browser] { entries.compactMap(\.browser) }
     private lazy var pending = core.windows
+    // A restored temporary tab gets an empty, memory-only store. Only its
+    // identifier and temporary flag are in the saved session.
+    private(set) var temporary: Set<UInt32> = []
     private var started = false
 
     private init() {
         if !isolated { DeviceVault.configure(core) }
+        temporary = Set(pending.flatMap(\.tabs).filter(\.temporary).map(\.container))
     }
 
     func attach(_ browser: Browser, restore: Bool) -> SummitWindow? {
@@ -110,7 +114,40 @@ final class BrowserProfile {
         return pending.count
     }
 
+    func freshContainer(temporary ephemeral: Bool) -> UInt32 {
+        var used = Set(core.containers.map(\.container))
+        used.formUnion(temporary)
+        used.formUnion(containers.keys)
+        used.formUnion(pending.flatMap(\.tabs).map(\.container))
+        for window in browsers { used.formUnion(window.heldContainers) }
+        var id: UInt32
+        repeat { id = .random(in: 1...UInt32.max) } while used.contains(id)
+        if ephemeral { temporary.insert(id) }
+        return id
+    }
+
+    func releaseTemporaryStores() {
+        guard !temporary.isEmpty else { return }
+        var held = Set(pending.flatMap(\.tabs).map(\.container))
+        for window in browsers { held.formUnion(window.heldContainers) }
+        for id in temporary.subtracting(held) { containers[id] = nil }
+        temporary.formIntersection(held)
+    }
+
+    private var releasePending = false
+    func scheduleTemporaryCleanup() {
+        // A window transfer or close batch can save halfway through. Wait
+        // until both windows and the undo record have their final contents.
+        guard !temporary.isEmpty, !releasePending else { return }
+        releasePending = true
+        Task { [weak self] in
+            self?.releasePending = false
+            self?.releaseTemporaryStores()
+        }
+    }
+
     func save() {
+        scheduleTemporaryCleanup()
         core.saveWindows(browsers.filter { !$0.smallWindow }.map { $0.snapshot } + pending)
     }
 
@@ -164,7 +201,7 @@ final class BrowserProfile {
             guard isolated || container != 0 else { return .default() }
             if let store = containers[container] { return store }
             let identifier = UUID(uuidString: String(format: "52d4e886-917c-4c00-a000-0000%08x", container))!
-            let store = isolated ? WKWebsiteDataStore.nonPersistent() : WKWebsiteDataStore(forIdentifier: identifier)
+            let store = isolated || temporary.contains(container) ? WKWebsiteDataStore.nonPersistent() : WKWebsiteDataStore(forIdentifier: identifier)
             containers[container] = store
             return store
         }
@@ -176,6 +213,7 @@ final class BrowserProfile {
         var stores = [privateStore].compactMap { $0 }
         // An isolated test must never enumerate or clear the real stores.
         if isolated { return stores + Array(containers.values) }
+        stores += temporary.compactMap { containers[$0] }
         stores.append(.default())
         let identifiers = await WKWebsiteDataStore.allDataStoreIdentifiers
         return stores + identifiers.map { WKWebsiteDataStore(forIdentifier: $0) }
@@ -185,7 +223,7 @@ final class BrowserProfile {
 
 @MainActor
 final class Browser: NSObject, ObservableObject {
-    private let profile = BrowserProfile.shared
+    let profile = BrowserProfile.shared
     var core: SummitCore { profile.core }
     var isolatedProfile: Bool { profile.isolated }
     func remainingWindows() -> Int { profile.remainingWindows() }
@@ -577,7 +615,7 @@ final class Browser: NSObject, ObservableObject {
         let favorites = candidates.filter { shared.contains($0.pinID) }
         let number = layout.preferredTab(candidates.numbers, favorites: favorites.numbers)
         if let tab = tabByID(number) { select(tab) }
-        else { newTab(in: current) }
+        else if let id = defaultContainer(in: current) { newTab(in: current, container: id) }
     }
 
     func cycleSpace(previous: Bool) {
@@ -616,15 +654,14 @@ final class Browser: NSObject, ObservableObject {
         }
     }
 
-    func addSpace(_ name: String, separate: Bool, icon: String = "", moving tab: Tab? = nil) {
+    func addSpace(_ name: String, separate: Bool, icon: String = "", moving tab: Tab? = nil, using choice: UInt32? = nil) {
         guard showsSpaces else { return }
         if let tab, !canMoveToSpace(tab) { return }
-        let used = Set(core.spaces.map(\.container) + profile.browsers.flatMap { $0.tabs.map(\.container) })
-        var container: UInt32 = 0
-        if separate {
-            repeat { container = .random(in: 1...UInt32.max) } while used.contains(container)
-        }
+        let source = choice ?? inheritedContainer
+        guard separate || validContainer(source) else { notice = "That container is no longer available."; return }
+        let container = separate ? profile.freshContainer(temporary: false) : 0
         guard let id = core.addSpace(name, container: container, icon: icon),
+              separate || source == 0 || core.useContainer(source, space: id),
               let space = core.spaces.first(where: { $0.identifier == id }) else {
             panel = nil
             notice = "Couldn’t create a space. Enter a name and check the limit of 32 spaces."
@@ -662,7 +699,31 @@ final class Browser: NSObject, ObservableObject {
     }
 
     private var closed: [SummitPage] = []
-    @Published var recentClose: ClosedTabs?
+    fileprivate var heldContainers: Set<UInt32> {
+        var held = Set(tabs.map(\.container))
+        held.formUnion(closed.map(\.container))
+        if let batch = recentClose {
+            held.formUnion(batch.previous.map(\.container))
+            held.formUnion(batch.tabs.map(\.container))
+        }
+        return held
+    }
+
+    // Match the two-minute Reopen Closed Tab window for temporary tabs.
+    private func expireTemporary(_ page: SummitPage) {
+        guard page.temporary else { return }
+        closed.removeAll { $0 === page }
+        recentClose?.previous.removeAll { $0 === page }
+        profile.releaseTemporaryStores()
+        objectWillChange.send()
+    }
+    @Published var recentClose: ClosedTabs? {
+        didSet {
+            if oldValue != nil && recentClose == nil {
+                profile.scheduleTemporaryCleanup()
+            }
+        }
+    }
     var canReopen: Bool { !privateWindow && !closed.isEmpty }
     private var bundled: [WKContentRuleList] = []
     private var rules: [WKContentRuleList] {
@@ -757,7 +818,13 @@ final class Browser: NSObject, ObservableObject {
             }
             layout = session.layout
         }
-        if tabs.isEmpty { tabs.append(Tab(self, hidden: hidden, configuration: configuration)) }
+        if tabs.isEmpty {
+            let first = Tab(self, hidden: hidden, configuration: configuration)
+            if !hidden && configuration == nil && !small, let id = defaultContainer(in: core.spaces[0]) {
+                first.container = id
+            }
+            tabs.append(first)
+        }
         let selected = Int(session?.selected ?? 0)
         active = tabs.indices.contains(selected) ? tabs[selected] : tabs[0]
         if session != nil && layout.order.count == tabs.count {
@@ -908,14 +975,15 @@ final class Browser: NSObject, ObservableObject {
         return true
     }
 
-    func newBlankTab(hidden: Bool = false) {
+    func newBlankTab(hidden: Bool = false, container: UInt32? = nil) {
+        guard let id: UInt32 = hidden || privateWindow ? 0 : container ?? defaultContainer(in: activeSpace) else { return }
         #if os(macOS)
-        if smallWindow { newTab(hidden: hidden); return }
+        if smallWindow { newTab(hidden: hidden, container: id); return }
         let opener = active!
-        let tab = newTab(hidden: hidden, after: core.newTabsNextToCurrent ? opener : nil)
+        let tab = newTab(hidden: hidden, container: id, after: core.newTabsNextToCurrent ? opener : nil)
         if opener.hidden == tab.hidden { layout.opened(tab.number, from: opener.number) }
         #else
-        newTab(hidden: hidden)
+        newTab(hidden: hidden, container: id)
         #endif
     }
 
@@ -946,17 +1014,18 @@ final class Browser: NSObject, ObservableObject {
 
     @discardableResult
     func newTab(hidden: Bool = false, configuration: WKWebViewConfiguration? = nil,
-                in space: SummitSpace? = nil, source: Tab? = nil, reopening page: SummitPage? = nil,
+                in space: SummitSpace? = nil, container: UInt32? = nil, source: Tab? = nil, reopening page: SummitPage? = nil,
                 background: Bool = false, after anchor: Tab? = nil) -> Tab {
         let hidden = privateWindow || hidden
         func configure(_ tab: Tab) {
             tab.space = page.map { core.resolvedSpace($0.space) } ?? source?.space ?? space?.identifier ?? active.space
-            tab.container = hidden ? 0 : page?.container ?? source?.container ?? space?.container ?? activeSpace.container
+            if hidden { tab.container = 0 }
+            else { tab.container = container ?? page?.container ?? source?.container ?? space?.container ?? activeSpace.container }
         }
         #if os(macOS)
         if smallWindow {
             if let main = mainWindow(hidden: hidden) {
-                let incoming = main.newTab(hidden: hidden, configuration: configuration, in: space,
+                let incoming = main.newTab(hidden: hidden, configuration: configuration, in: space, container: container,
                                            source: source, reopening: page, background: background)
                 if !background { main.bringForward() }
                 return incoming
@@ -1156,6 +1225,12 @@ final class Browser: NSObject, ObservableObject {
         if recentClose != nil { recentClose = nil }
         if !tab.hidden, let page = tab.page, !SummitCore.isSyncAuthorization(page.address) {
             closed = Array(([page] + closed).prefix(20))
+            if page.temporary {
+                Task { [weak self, weak page] in
+                    try? await Task.sleep(for: .seconds(120))
+                    if let page { self?.expireTemporary(page) }
+                }
+            }
         }
         let opener = tabByID(layout.opener(afterClosing: tab.number, enabled: core.returnToOpener))
         let neighbor = tabByID(layout.neighbor(tab.number, previous: false))
@@ -1182,7 +1257,7 @@ final class Browser: NSObject, ObservableObject {
         if active === tab {
             if let opener, opener.space == tab.space, opener.hidden == tab.hidden { select(opener) }
             else if let neighbor { select(neighbor) }
-            else if visibleTabs.isEmpty { newTab(in: activeSpace) }
+            else if visibleTabs.isEmpty { newTab(in: activeSpace, container: defaultContainer(in: activeSpace)) }
             else {
                 let next = tabs[min(index, tabs.count - 1)]
                 select(next.space == tab.space ? next : visibleTabs.last!)
@@ -1203,7 +1278,8 @@ final class Browser: NSObject, ObservableObject {
         let tab = newTab(reopening: page)
         tab.tabName = page.tabName
         tab.tabIcon = page.tabIcon
-        tab.open(page.address)
+        if page.temporary, let url = URL(string: page.address) { tab.loadInContainer(url) }
+        else { tab.open(page.address) }
     }
 
     // Keep one short-lived undo separate from Reopen Closed Tab. Restoring
@@ -1305,6 +1381,7 @@ final class Browser: NSObject, ObservableObject {
             for tab in window.tabs { tab.forgetSuspendedHistory() }
             window.layout.clearChanges()
         }
+        profile.releaseTemporaryStores()
         core.clearHistory()
         objectWillChange.send()
     }
