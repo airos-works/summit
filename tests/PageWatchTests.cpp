@@ -290,7 +290,9 @@ static void Locked()
 int main(int count, char** arguments)
 {
     if (count > 2 && std::string(arguments[1]) == "script") {
-        std::cout << WatchScript({ Kind(std::atoi(arguments[2])), count > 3 ? arguments[3] : "", 1 });
+        std::string words = count > 3 ? arguments[3] : "";
+        if (words == "--stdin") words.assign(std::istreambuf_iterator<char>(std::cin), {});
+        std::cout << WatchScript({ Kind(std::atoi(arguments[2])), words, 1 });
         return 0;
     }
     Pages();

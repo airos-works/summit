@@ -4,7 +4,8 @@ import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 
-const script = (kind, words) => execFileSync(process.argv[2], ['script', String(kind), ...(words ? [words] : [])], { encoding: 'utf8' });
+// The Windows CRT converts argv to the local code page. Keep the words in UTF-8.
+const script = (kind, words = '') => execFileSync(process.argv[2], ['script', String(kind), '--stdin'], { encoding: 'utf8', input: words });
 const [CHANGE, APPEARS, , BELOW] = [0, 1, 2, 3];
 
 function run(source, { text = '', ld = [], meta = null, prices = [], password = false } = {}) {
@@ -16,7 +17,7 @@ function run(source, { text = '', ld = [], meta = null, prices = [], password = 
       : selector.startsWith('script') ? ld.map(item => ({ textContent: typeof item === 'string' ? item : JSON.stringify(item) })) : meta === null ? [] : [{ content: meta }],
   };
   // What Track Changes finds is tested with a page of its own.
-  const tracked = /const seen = JSON\.parse\(([\s\S]*?\}\)\(\))\);\nconst words/;
+  const tracked = /const seen = JSON\.parse\(([\s\S]*?\}\)\(\))\);\r?\nconst words/;
   assert.match(source, tracked);
   source = source.replace(tracked, () => "const seen = { url: 'https://a.test/', hashes: [1] };\nconst words");
   return JSON.parse(vm.runInNewContext(source, { document, getComputedStyle: element => element.style }));
