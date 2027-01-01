@@ -554,6 +554,21 @@ private:
     void showPinPanel(QToolButton* anchor, const std::string& folder);
     bool pinTileEvent(QObject*, QEvent*);
     bool pinDropEvent(QObject*, QEvent*);
+    static std::string draggedPin(const QMimeData*);
+    void showPinFolder(const std::string& id) override;
+    QMenu* m_mainWindowSpaces = nullptr;
+    QActionGroup* m_sidebarSides = nullptr;
+    void askSpace(); // Move Tab to Space, as a command
+    void renamePin(const std::string& id);
+    // A name edited in its row (#1359): a field at place() in a widget. done:
+    // with what was typed, when it was changed.
+    void editName(QWidget* in, std::function<QRect()> place, const std::string& value, const std::string& own, const QString& says,
+        std::function<void(const std::string&)> done);
+    void endName(bool keep);
+    void placeNameSoon();
+    struct NameEdit;
+    struct NameEditDeleter { void operator()(NameEdit*) const; };
+    std::unique_ptr<NameEdit, NameEditDeleter> m_name;
     summit::desktop::Tab* draggedPinTab(const QMimeData*);
     std::optional<summit::desktop::Window::PinCommand> pinDropAt(QWidget* over, QPoint point, const std::string& pin, const summit::desktop::Tab*, bool show);
     void markPinDrop(const QRect& line, const std::string& into);
@@ -711,6 +726,7 @@ private:
     void editSpaceTheme(const std::string& id); // SpaceThemes.cpp
     QWidget* m_spaceFoot = nullptr;
     QWidget* m_spaceMarks = nullptr;
+    std::string m_spaceShape; // what the marks were last made for
     QMenu* m_spacesMenu = nullptr;
     QAction* m_nextSpace = nullptr;
     QAction* m_previousSpace = nullptr;

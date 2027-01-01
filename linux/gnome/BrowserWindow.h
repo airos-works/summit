@@ -242,6 +242,7 @@ private:
     void endPins();
     GListModel* sidebarModel(GListModel* tabs);
     void pinsChanged() override;
+    void showPinFolder(const std::string& id) override;
     void updatePinsSoon();
     void updatePin(const summit::desktop::Tab&);
     void pinIconChanged(const std::string& url);
@@ -285,6 +286,13 @@ private:
     void installTabActions();
     void fillTabChangeMenus();
     void askTabName(uint64_t tab);
+    // A name edited in its row, in the place of its label (#1359). done: with
+    // what was typed, when it was changed.
+    void editName(GtkWidget* label, const std::string& value, const std::string& own, const char* says,
+        std::function<void(BrowserWindow&, const std::string&)> done);
+    bool renameFocused(); // F2
+    void renamePin(GtkWidget* widget);
+    void renamePinSoon(const std::string& id);
     void askTabIcon(uint64_t tab);
     void undoTabs(bool redo);
     GMenu* fMuteMenu = nullptr; // Mute Site or Unmute Site (#730)
@@ -417,6 +425,7 @@ private:
     void selectionSearch(const summit::selectionsearch::Selection*) override;
     void updateSmallWindow();
     GtkWidget* fMainWindowButton = nullptr;
+    GtkWidget* fMainWindowSpaces = nullptr;
     GtkWidget* fKeepAboveButton = nullptr; // X11 only (#841)
     bool hasCommand(std::string_view id) const;
     std::string commandShortcut(std::string_view id) const;
@@ -488,6 +497,12 @@ private:
     GtkWidget* fParkedView = nullptr; // AdwTabView
     GtkWidget* fSpaceFoot = nullptr;
     GtkWidget* fSpaceMarks = nullptr;
+    // A drag over a mark (#1360), which shows its space after a while.
+    void acceptSpaceDrops(GtkWidget* mark);
+    void askSpace(); // Move Tab to Space, as a command
+    void hoverSpace(const std::string& id);
+    std::string fHoveredSpace, fSpaceShape;
+    guint fSpaceHover = 0;
     GMenu* fSpacesMenu = nullptr; // the View menu's section with Spaces ▸
     bool fSyncingStrip = false;
     ChromeInUse chromeExtent() const;
@@ -608,6 +623,7 @@ private:
     bool fTabPanePressed = false; // a button held in the panes (the edge's drag)
     bool fSyncingTabSelection = false;
     void tabPanePositionChanged();
+    void showSidebarMenu(double x, double y); // on an empty place
     void tabPaneDragEnded();
     void syncTabSelection();
     GtkWidget* sidebarBookmark(const summit::BookmarkNode&, bool collapsed);

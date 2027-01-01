@@ -714,8 +714,15 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
             Browser::shared().profile().tabPreferences.shareAcrossWindows = on;
             Browser::shared().sharingChanged();
         });
-        toggle("Open new tabs next to the current tab", preferences.newTabsNextToCurrent,
-            [](bool on) { Browser::shared().profile().tabPreferences.newTabsNextToCurrent = on; });
+        using Place = summit::Profile::TabPreferences::Place;
+        choice("Where new tabs open", { "At the end", "Next to the current tab", "At the top, below the pins" }, static_cast<guint>(preferences.NewTabPlace()),
+            [](guint index) {
+                static constexpr Place places[] = { Place::End, Place::Next, Place::Top };
+                if (index < std::size(places))
+                    Browser::shared().profile().tabPreferences.SetNewTabPlace(places[index]);
+            });
+        toggle("Open new tabs in the group of the current tab", preferences.newTabsInGroup,
+            [](bool on) { Browser::shared().profile().tabPreferences.newTabsInGroup = on; });
         toggle("Return to the opener when closing a tab", preferences.returnToOpener,
             [](bool on) { Browser::shared().profile().tabPreferences.returnToOpener = on; });
         toggle("Open pop-up windows as tabs", Browser::shared().profile().PopUpsAsTabs(true),
@@ -730,6 +737,15 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         choice("Close tabs not used for", { "Never", "8 hours", "12 hours", "1 day", "7 days", "30 days" }, hours, [](guint index) {
             if (index < std::size(summit::kCloseUnusedChoices))
                 Browser::shared().profile().tabPreferences.closeUnusedHours = summit::kCloseUnusedChoices[index];
+        });
+        guint small = 0;
+        for (guint i = 0; i < std::size(summit::kSmallWindowChoices); ++i)
+            if (summit::kSmallWindowChoices[i] == summit::SmallWindowHours(Browser::shared().profile().smallWindowHours))
+                small = i;
+        choice("Close small windows not used for", { "Never", "6 hours", "12 hours", "1 day" }, small, [](guint index) {
+            if (index < std::size(summit::kSmallWindowChoices))
+                Browser::shared().profile().smallWindowHours = summit::kSmallWindowChoices[index];
+            Browser::shared().scheduleSmallWindows();
         });
         choice("When closing a pinned tab", { "Unload and go back to its page", "Unload only", "Close" },
             static_cast<guint>(summit::ParsePinnedClose(preferences.pinnedClose)), [](guint index) {
@@ -826,12 +842,24 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
     auto* appearance = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(appearance), "Window");
     auto* vertical = adw_switch_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(vertical), "Show vertical tabs on the left");
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(vertical), "Show vertical tabs in a sidebar");
     adw_switch_row_set_active(ADW_SWITCH_ROW(vertical), profile.verticalTabs);
     g_signal_connect(vertical, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
         Browser::shared().setVerticalTabs(adw_switch_row_get_active(row));
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(appearance), vertical);
+    auto* side = adw_combo_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(side), "Side of the sidebar");
+    static constexpr const char* sides[] = { "Left", "Right", nullptr };
+    auto* sideNames = gtk_string_list_new(sides);
+    adw_combo_row_set_model(ADW_COMBO_ROW(side), G_LIST_MODEL(sideNames));
+    g_object_unref(sideNames);
+    adw_combo_row_set_selected(ADW_COMBO_ROW(side), Browser::shared().sidebarOnRight());
+    g_object_bind_property(vertical, "active", side, "sensitive", G_BINDING_SYNC_CREATE);
+    g_signal_connect(side, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer) {
+        Browser::shared().setSidebarOnRight(adw_combo_row_get_selected(row) == 1);
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(appearance), side);
     auto* sideAddress = adw_switch_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(sideAddress), "Show the address field in the sidebar");
     adw_action_row_set_subtitle(ADW_ACTION_ROW(sideAddress),

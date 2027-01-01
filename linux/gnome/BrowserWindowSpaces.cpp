@@ -64,6 +64,7 @@ void InstallStyle()
         " font-weight: normal; background: none; color: alpha(currentColor, 0.75);"
         " box-shadow: inset 0 0 0 1.3px alpha(@window_fg_color, 0.3); }"
         "button.summit-space:hover { background-color: alpha(@window_fg_color, 0.1); }"
+        "button.summit-space:drop(active) { box-shadow: inset 0 0 0 2px @accent_color; background-color: alpha(@accent_bg_color, 0.35); }"
         "button.summit-space.active { font-weight: bold; color: @window_fg_color;"
         " background-color: alpha(@window_fg_color, 0.15); box-shadow: inset 0 0 0 2px alpha(@window_fg_color, 0.55); }"
         "button.summit-space.plus { box-shadow: none; }"
@@ -171,6 +172,30 @@ void BrowserWindow::installSpaceActions()
     add("space-delete", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer self) {
         browser().deleteSpace(*static_cast<BrowserWindow*>(self)->fModel, g_variant_get_string(id, nullptr));
     });
+    for (const auto id : desktop::WindowCommands()) {
+        auto* action = g_simple_action_new(("command-" + std::string(id)).c_str(), nullptr);
+        g_object_set_data(G_OBJECT(action), "summit-command", const_cast<char*>(id.data())); // a literal
+        g_signal_connect(action, "activate", G_CALLBACK(+[](GSimpleAction* action, GVariant*, gpointer self) {
+            static_cast<BrowserWindow*>(self)->fModel->runWindowCommand(static_cast<const char*>(g_object_get_data(G_OBJECT(action), "summit-command")));
+        }), this);
+        g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(action));
+        g_object_unref(action);
+    }
+    add("command-move-to-space", false, nullptr, +[](GSimpleAction*, GVariant*, gpointer self) { static_cast<BrowserWindow*>(self)->askSpace(); });
+    add("command-new-pin-folder", false, nullptr, +[](GSimpleAction*, GVariant*, gpointer self) {
+        auto* window = static_cast<BrowserWindow*>(self);
+        if (!window->fModel->pinsOn())
+            return;
+        window->askText("New Folder", "", "Folder name", "Folder", false, [](BrowserWindow& window, const std::string& name) {
+            window.fModel->pinCommand({ .what = PinCommand::Do::NewFolder, .text = name });
+        });
+    });
+    add("space-clear", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer self) {
+        static_cast<BrowserWindow*>(self)->fModel->clearSpace(g_variant_get_string(id, nullptr));
+    });
+    add("space-return-pins", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer self) {
+        static_cast<BrowserWindow*>(self)->fModel->returnPins(g_variant_get_string(id, nullptr));
+    });
     // The tab menu's Move Tab to Space ▸ (empty: a new one).
     add("tab-move-space", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer data) {
         auto* self = static_cast<BrowserWindow*>(data);
@@ -235,6 +260,7 @@ void BrowserWindow::spacesChanged()
 {
     if (!fModel || !fSpaceFoot)
         return;
+    updateSmallWindow();
     syncStrip();
     updateSidebarRowsSoon();
     fillSpaceFoot();
@@ -266,6 +292,24 @@ void BrowserWindow::fillSpaceFoot()
             gtk_widget_remove_css_class(fTabColumn, name.c_str());
     }
     SetColumnTheme(fTabColumn, theme, {}, rgb);
+    const bool collapsed = sidebarCollapsed();
+    // Only another one is shown: the marks stay, also for a drag over them.
+    const std::string active = fModel->activeSpace().id;
+    std::string shape = on && !collapsed ? "marks\n" : std::string();
+    if (!shape.empty())
+        for (const auto& entry : browser().spaces())
+            shape += entry.id + "\n" + summit::SpaceMark(entry.space) + "\n" + entry.space.name + "\n" + entry.space.color + "\n";
+    if (std::exchange(fSpaceShape, shape) == shape && !shape.empty()) {
+        for (auto* cell = gtk_widget_get_first_child(fSpaceMarks); cell; cell = gtk_widget_get_next_sibling(cell)) {
+            auto* button = gtk_flow_box_child_get_child(GTK_FLOW_BOX_CHILD(cell));
+            const bool shown = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-space")) == "s" + active;
+            if (gtk_widget_has_css_class(button, "plus"))
+                continue;
+            (shown ? gtk_widget_add_css_class : gtk_widget_remove_css_class)(button, "active");
+            gtk_accessible_update_state(GTK_ACCESSIBLE(button), GTK_ACCESSIBLE_STATE_PRESSED, shown ? GTK_ACCESSIBLE_TRISTATE_TRUE : GTK_ACCESSIBLE_TRISTATE_FALSE, -1);
+        }
+        return;
+    }
     // Which mark the keyboard's focus was on.
     std::string focused;
     if (auto* focus = gtk_window_get_focus(GTK_WINDOW(fWindow)); focus && gtk_widget_is_ancestor(focus, fSpaceMarks))
@@ -274,7 +318,6 @@ void BrowserWindow::fillSpaceFoot()
     gtk_flow_box_remove_all(GTK_FLOW_BOX(fSpaceMarks));
     if (!on)
         return;
-    const bool collapsed = sidebarCollapsed();
     gtk_widget_set_halign(fSpaceMarks, collapsed ? GTK_ALIGN_CENTER : GTK_ALIGN_START);
     GtkWidget* refocus = nullptr;
     auto add = [&](GtkWidget* button, const std::string& key, const char* name) {
@@ -289,7 +332,6 @@ void BrowserWindow::fillSpaceFoot()
         if (key == focused)
             refocus = button;
     };
-    const std::string active = fModel->activeSpace().id;
     for (const auto& entry : browser().spaces()) {
         // Collapsed: the window's space alone, whose click lists them all.
         if (collapsed && entry.id != active)
@@ -307,6 +349,8 @@ void BrowserWindow::fillSpaceFoot()
         add(button, "s" + entry.id, entry.space.name.c_str());
         gtk_accessible_update_state(GTK_ACCESSIBLE(button), GTK_ACCESSIBLE_STATE_PRESSED,
             entry.id == active ? GTK_ACCESSIBLE_TRISTATE_TRUE : GTK_ACCESSIBLE_TRISTATE_FALSE, -1);
+        if (!collapsed)
+            acceptSpaceDrops(button);
         // Switching makes the marks again, so not inside the click.
         g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkWidget* button, BrowserWindow* self) {
             const std::string id = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-space")) + 1;
@@ -382,6 +426,45 @@ void BrowserWindow::showSpaceMenu(GtkWidget* mark, const std::string& id, bool l
     gtk_popover_popup(GTK_POPOVER(popover));
 }
 
+// Move Tab to Space, run from the address field or with a key.
+void BrowserWindow::askSpace()
+{
+    const Tab* tab = selectedTab();
+    if (!tab || !fModel->spacesOn() || browser().spaces().size() < 2)
+        return;
+    auto* dialog = adw_alert_dialog_new("Move Tab to Space", nullptr);
+    auto* rows = gtk_list_box_new();
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(rows), GTK_SELECTION_NONE);
+    gtk_widget_add_css_class(rows, "boxed-list");
+    for (const auto& entry : browser().spaces()) {
+        if (entry.id == fModel->spaceOf(*tab).id)
+            continue;
+        auto* row = adw_action_row_new();
+        adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(row), FALSE);
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), SpaceLabel(entry).c_str());
+        gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), TRUE);
+        g_object_set_data_full(G_OBJECT(row), "summit-space", g_strdup(entry.id.c_str()), g_free);
+        gtk_list_box_append(GTK_LIST_BOX(rows), row);
+    }
+    struct Ask {
+        uint64_t window;
+        uint64_t tab;
+    };
+    g_object_set_data_full(G_OBJECT(rows), "summit-ask", new Ask { fModel->id(), tab->id() }, +[](gpointer ask) { delete static_cast<Ask*>(ask); });
+    g_signal_connect(rows, "row-activated", G_CALLBACK(+[](GtkListBox* rows, GtkListBoxRow* row, AdwDialog* dialog) {
+        const auto ask = *static_cast<Ask*>(g_object_get_data(G_OBJECT(rows), "summit-ask"));
+        const std::string space = static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-space"));
+        adw_dialog_close(dialog);
+        if (auto* self = BrowserWindow::fromWindowId(ask.window))
+            if (Tab* tab = self->fModel->find(ask.tab))
+                self->fModel->moveTabToSpace(*tab, space);
+    }), dialog);
+    adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), rows);
+    adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel");
+    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+    gtk_widget_grab_focus(gtk_widget_get_first_child(rows));
+}
+
 void BrowserWindow::appendSpaceChoices(GMenu* menu)
 {
     auto* section = g_menu_new();
@@ -426,6 +509,14 @@ void BrowserWindow::fillSpaceMenu(GMenu* menu, const std::string& id)
     AppendItem(section, vertical ? "Move Space Right" : "Move Space Later", "win.space-later", id);
     g_simple_action_set_enabled(action("space-earlier"), spaces.front().id != entry.id);
     g_simple_action_set_enabled(action("space-later"), spaces.back().id != entry.id);
+    AppendSection(menu, section);
+    section = g_menu_new();
+    AppendItem(section, "Close Unpinned Tabs", "win.space-clear", id);
+    g_simple_action_set_enabled(action("space-clear"), !fModel->clearableTabs(id).empty());
+    if (fModel->pinsOn()) {
+        AppendItem(section, "Return All Pinned Tabs to Their Pages", "win.space-return-pins", id);
+        g_simple_action_set_enabled(action("space-return-pins"), fModel->leftPins(id));
+    }
     AppendSection(menu, section);
     section = g_menu_new();
     AppendItem(section, "Delete Space", "win.space-delete", id);

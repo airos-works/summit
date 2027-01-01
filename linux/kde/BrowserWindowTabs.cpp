@@ -6,7 +6,9 @@
 #include "core/SiteDefaults.h"
 #include "core/TabOrganizer.h"
 
+#include <QAbstractScrollArea>
 #include <QAction>
+#include <QApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QGridLayout>
@@ -19,8 +21,10 @@
 #include <QMenu>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QPushButton>
 #include <QTextLayout>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -235,6 +239,119 @@ void BrowserWindow::tabChangeUndone()
 bool BrowserWindow::draggingTab() const
 {
     return QGuiApplication::mouseButtons() & Qt::LeftButton;
+}
+
+struct BrowserWindow::NameEdit final {
+    // Enter and Escape are its own before they are the window's.
+    class Field final : public QLineEdit {
+    public:
+        using QLineEdit::QLineEdit;
+        std::function<void(bool keep)> end;
+
+    protected:
+        static bool ends(const QKeyEvent* key)
+        {
+            return key->key() == Qt::Key_Escape || key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter;
+        }
+        bool event(QEvent* event) override
+        {
+            if (event->type() == QEvent::ShortcutOverride && ends(static_cast<QKeyEvent*>(event))) {
+                event->accept();
+                return true;
+            }
+            return QLineEdit::event(event);
+        }
+        void keyPressEvent(QKeyEvent* event) override
+        {
+            if (ends(event))
+                return end(event->key() != Qt::Key_Escape);
+            QLineEdit::keyPressEvent(event);
+            event->accept(); // not the rows'
+        }
+        void paintEvent(QPaintEvent* event) override
+        {
+            // The sidebar's own field style lets the row's name through.
+            QPainter(this).fillRect(rect().adjusted(1, 1, -1, -1), qApp->palette().color(QPalette::Base));
+            QLineEdit::paintEvent(event);
+        }
+        void focusOutEvent(QFocusEvent* event) override
+        {
+            QLineEdit::focusOutEvent(event);
+            if (event->reason() != Qt::PopupFocusReason)
+                end(true);
+        }
+    };
+    QPointer<Field> field;
+    QPointer<QWidget> rows;
+    std::string before;
+    std::function<QRect()> place;
+    std::function<void(const std::string&)> done;
+    bool ending = false, placing = false;
+};
+
+void BrowserWindow::NameEditDeleter::operator()(NameEdit* edit) const { delete edit; }
+
+void BrowserWindow::editName(QWidget* in, std::function<QRect()> place, const std::string& value, const std::string& own, const QString& says,
+    std::function<void(const std::string&)> done)
+{
+    const QRect at = place();
+    if (!at.isValid() || m_name)
+        return;
+    closeTabCard(false);
+    m_name.reset(new NameEdit);
+    auto* field = new NameEdit::Field(in);
+    m_name->field = field;
+    // The tree's viewport has no focus of its own.
+    auto* tree = qobject_cast<QAbstractScrollArea*>(in->parentWidget());
+    m_name->rows = tree && tree->viewport() == in ? tree : in;
+    m_name->before = value;
+    m_name->place = std::move(place);
+    m_name->done = std::move(done);
+    field->setText(QString::fromStdString(value));
+    field->setPlaceholderText(QString::fromStdString(own));
+    field->setAccessibleName(says);
+    field->setGeometry(at);
+    field->show();
+    field->setFocus(Qt::OtherFocusReason);
+    field->selectAll();
+    field->end = [this](bool keep) { endName(keep); };
+}
+
+// Enter, Escape, or the keyboard went elsewhere. Later: not in the field's own
+// event, and what follows makes rows again.
+void BrowserWindow::endName(bool keep)
+{
+    if (!m_name || std::exchange(m_name->ending, true))
+        return;
+    QTimer::singleShot(0, this, [this, keep] {
+        const auto edit = std::move(m_name);
+        if (!edit || !edit->field || !m_model)
+            return;
+        const std::string typed = edit->field->text().toStdString();
+        const bool focus = edit->field->hasFocus();
+        edit->field->hide();
+        edit->field->deleteLater();
+        if (focus && edit->rows)
+            edit->rows->setFocus(Qt::OtherFocusReason);
+        if (keep && typed != edit->before)
+            edit->done(typed);
+    });
+}
+
+// Its row moved; it is gone: as if the keyboard had left.
+void BrowserWindow::placeNameSoon()
+{
+    if (!m_name || std::exchange(m_name->placing, true))
+        return;
+    QTimer::singleShot(0, this, [this] {
+        if (!m_name || !m_model || !m_name->field)
+            return;
+        m_name->placing = false;
+        if (const QRect at = m_name->place(); at.isValid())
+            m_name->field->setGeometry(at);
+        else
+            endName(true);
+    });
 }
 
 void BrowserWindow::askTabName(uint64_t id)

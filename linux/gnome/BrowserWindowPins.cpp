@@ -340,7 +340,7 @@ void BrowserWindow::endPins()
 {
     if (const guint source = std::exchange(fPinsSoon, 0))
         g_source_remove(source);
-    for (guint* timer : { &fPinHover, &fPinScroll, &fKeepSoon })
+    for (guint* timer : { &fPinHover, &fPinScroll, &fKeepSoon, &fSpaceHover })
         if (const guint source = std::exchange(*timer, 0))
             g_source_remove(source);
     while (!fPinWidgets.empty())
@@ -364,6 +364,12 @@ GtkWidget* BrowserWindow::pinWidget(const std::string& id, bool tile)
     gtk_widget_add_css_class(unread, "summit-unread-badge");
     gtk_widget_set_can_target(unread, FALSE);
     const auto part = [&](const char* name, GtkWidget* child) { g_object_set_data(G_OBJECT(widget), name, child); };
+    // It is on another page than its pin's (#1357).
+    auto* left = gtk_image_new_from_icon_name("edit-undo-symbolic");
+    gtk_image_set_pixel_size(GTK_IMAGE(left), 11);
+    gtk_widget_add_css_class(left, "dim-label");
+    gtk_accessible_update_state(GTK_ACCESSIBLE(left), GTK_ACCESSIBLE_STATE_HIDDEN, TRUE, -1); // the row says it
+    part("left", left);
     part("icon", icon);
     part("unread", unread);
     part("indicator", indicator);
@@ -383,6 +389,10 @@ GtkWidget* BrowserWindow::pinWidget(const std::string& id, bool tile)
             gtk_widget_set_valign(child, GTK_ALIGN_START);
             gtk_overlay_add_overlay(GTK_OVERLAY(overlay), child);
         }
+        gtk_widget_set_halign(left, GTK_ALIGN_END);
+        gtk_widget_set_valign(left, GTK_ALIGN_END);
+        gtk_widget_set_can_target(left, FALSE);
+        gtk_overlay_add_overlay(GTK_OVERLAY(overlay), left);
         gtk_button_set_child(GTK_BUTTON(widget), overlay);
         g_signal_connect(widget, "clicked", G_CALLBACK(+[](GtkWidget* widget, BrowserWindow* self) { self->openPin(widget); }), this);
     } else {
@@ -400,7 +410,7 @@ GtkWidget* BrowserWindow::pinWidget(const std::string& id, bool tile)
         part("arrow", arrow);
         part("title", title);
         part("close", close);
-        for (auto* child : { arrow, icon, title, unread, indicator, close })
+        for (auto* child : { arrow, icon, left, title, unread, indicator, close })
             gtk_box_append(GTK_BOX(widget), child);
         g_signal_connect(close, "clicked", G_CALLBACK(+[](GtkWidget* button, BrowserWindow* self) {
             self->closePin(PinOf(gtk_widget_get_parent(button)));
@@ -586,7 +596,14 @@ void BrowserWindow::fillPin(GtkWidget* widget)
         gtk_widget_set_can_target(indicator, adw_tab_page_get_indicator_activatable(page));
     }
 
+    const bool left = tab && tab->leftPin();
+    gtk_widget_set_visible(Part(widget, "left"), left && !(narrow && !tile));
+    const char* back = left && !tile ? "Back to Pinned Page" : nullptr;
+    for (const char* part : { "icon", "left" })
+        gtk_widget_set_tooltip_text(Part(widget, part), back);
     std::string says = row->folder ? row->says : title;
+    if (left)
+        says += ", not on its pinned page";
     if (!row->folder && !tab)
         says += ", not loaded";
     if (unread > 0)
@@ -610,7 +627,7 @@ void BrowserWindow::fillPin(GtkWidget* widget)
     gtk_widget_set_hexpand(GTK_WIDGET(icon), narrow);
     auto* label = Part(widget, "title");
     gtk_label_set_text(GTK_LABEL(label), title.c_str());
-    gtk_widget_set_visible(label, !narrow);
+    gtk_widget_set_visible(label, !narrow && !g_object_get_data(G_OBJECT(label), "summit-editing"));
     Class(label, "dim-label", asleep);
     gtk_widget_set_visible(Part(widget, "close"), !narrow && tab && !tab->unloaded());
     MarkRow(widget, shown);
@@ -624,6 +641,13 @@ void BrowserWindow::fillPin(GtkWidget* widget)
 
 // ---------------------------------------------------------------- using one
 
+void BrowserWindow::showPinFolder(const std::string& id)
+{
+    fFocusPin = id;
+    keepPinsPlace(id);
+    gtk_viewport_set_scroll_to_focus(GTK_VIEWPORT(gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(fTabSections))), TRUE);
+}
+
 void BrowserWindow::openPin(GtkWidget* widget)
 {
     const std::string id = PinOf(widget);
@@ -636,6 +660,40 @@ void BrowserWindow::openPin(GtkWidget* widget)
         showPinPanel(widget, id);
     else
         fModel->togglePinFolder(id);
+}
+
+// In its row, or for a tile or the narrow sidebar in a dialog.
+// After the click, which gives its row or the page the keyboard.
+void BrowserWindow::renamePinSoon(const std::string& id)
+{
+    struct Ask {
+        uint64_t window;
+        std::string pin;
+    };
+    auto* ask = new Ask;
+    ask->window = fModel->id();
+    ask->pin = id;
+    g_timeout_add_full(G_PRIORITY_DEFAULT_IDLE, 50, +[](gpointer data) -> gboolean {
+        auto* ask = static_cast<Ask*>(data);
+        if (auto* self = BrowserWindow::fromWindowId(ask->window))
+            if (const auto found = self->fPinWidgets.find(ask->pin); found != self->fPinWidgets.end())
+                self->renamePin(found->second);
+        return G_SOURCE_REMOVE;
+    }, ask, +[](gpointer data) { delete static_cast<Ask*>(data); });
+}
+
+void BrowserWindow::renamePin(GtkWidget* widget)
+{
+    const std::string id = PinOf(widget);
+    const auto names = fModel->pinNames(id);
+    if (!names)
+        return;
+    const char* says = names->folder ? "Folder name" : "Pin name";
+    const auto done = [id](BrowserWindow& self, const std::string& name) { self.fModel->renamePin(id, name); };
+    if (g_object_get_data(G_OBJECT(widget), "summit-tile") || sidebarCollapsed())
+        askText(names->folder ? "Name Folder" : "Rename Pin", names->folder ? "" : "Leave it empty for the page's title.", says, names->shown, false, done);
+    else
+        editName(Part(widget, "title"), names->shown, names->own, says, done);
 }
 
 // As a click on a pinned tab's close button: by Preferences it unloads or closes.
@@ -814,9 +872,23 @@ void BrowserWindow::attachPinControls(GtkWidget* widget, bool folder)
 {
     auto* click = gtk_gesture_click_new();
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), 0);
-    g_signal_connect(click, "pressed", G_CALLBACK(+[](GtkGestureClick* gesture, int, double x, double y, BrowserWindow* self) {
+    g_signal_connect(click, "pressed", G_CALLBACK(+[](GtkGestureClick* gesture, int presses, double x, double y, BrowserWindow* self) {
         auto* widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
         const auto button = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+        // A double click on its name edits that. The list does not get it: its
+        // "activate" would open the pin again.
+        graphene_rect_t name;
+        auto* title = Part(widget, "title");
+        if (button == GDK_BUTTON_PRIMARY && presses == 2 && title && gtk_widget_get_visible(title) && gtk_widget_compute_bounds(title, widget, &name)
+            && x >= name.origin.x && x < name.origin.x + name.size.width) {
+            gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+            const std::string id = PinOf(widget);
+            // The first click opened or closed the folder.
+            if (IsFolder(widget))
+                self->fModel->togglePinFolder(id);
+            self->renamePinSoon(id);
+            return;
+        }
         if (button == GDK_BUTTON_MIDDLE && !IsFolder(widget))
             self->closePin(PinOf(widget));
         if (button != GDK_BUTTON_SECONDARY)
@@ -824,12 +896,24 @@ void BrowserWindow::attachPinControls(GtkWidget* widget, bool folder)
         gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
         self->showPinMenu(widget, x, y);
     }), this);
-    g_signal_connect(click, "released", G_CALLBACK(+[](GtkGestureClick* gesture, int, double x, double y, BrowserWindow* self) {
+    g_signal_connect(click, "released", G_CALLBACK(+[](GtkGestureClick* gesture, int presses, double x, double y, BrowserWindow* self) {
         // (A folder's row opens and closes with a click anywhere on it.)
         auto* widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
-        if (gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture)) == GDK_BUTTON_PRIMARY
-            && !g_object_get_data(G_OBJECT(widget), "summit-tile") && gtk_widget_contains(widget, x, y))
-            self->openPin(widget);
+        if (gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture)) != GDK_BUTTON_PRIMARY
+            || g_object_get_data(G_OBJECT(widget), "summit-tile") || !gtk_widget_contains(widget, x, y) || presses > 1)
+            return;
+        // On the icon of a pin that is on another page: back to its own.
+        const auto on = [&](const char* part) {
+            graphene_rect_t at;
+            auto* child = Part(widget, part);
+            return gtk_widget_get_visible(child) && gtk_widget_compute_bounds(child, widget, &at) && x >= at.origin.x - 2
+                && x < at.origin.x + at.size.width + 2;
+        };
+        if (Tab* tab = self->fModel->tabOfPin(PinOf(widget)); tab && tab->leftPin() && (on("icon") || on("left"))) {
+            self->fModel->backToPin(*tab);
+            return;
+        }
+        self->openPin(widget);
     }), this);
     gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(click));
     g_object_set_data(G_OBJECT(widget), "summit-pin-folder", GINT_TO_POINTER(folder));
@@ -881,6 +965,64 @@ GType BrowserWindow::pinDragType()
 Tab* BrowserWindow::draggedPinTab()
 {
     return gDragged.pin.empty() || !fModel->pinsOn() ? nullptr : fModel->usePin(gDragged.pin);
+}
+
+// A space's mark: what is dropped on it goes there, and resting on it shows
+// that space (#1360).
+void BrowserWindow::acceptSpaceDrops(GtkWidget* mark)
+{
+    auto* drop = gtk_drop_target_new(G_TYPE_INVALID, GDK_ACTION_MOVE);
+    GType types[] = { summit_pin_get_type(), ADW_TYPE_TAB_PAGE };
+    gtk_drop_target_set_gtypes(drop, types, 2);
+    static const auto space = +[](gpointer target) {
+        return std::string(static_cast<const char*>(g_object_get_data(G_OBJECT(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(target))), "summit-space")) + 1);
+    };
+    const auto motion = +[](GtkDropTarget* target, double, double, BrowserWindow* self) -> GdkDragAction {
+        const std::string id = space(target);
+        self->hoverSpace(id);
+        return self->fModel->dropsOnSpace(gDragged.pin, self->fModel->find(gDragged.tab), id) ? GDK_ACTION_MOVE : static_cast<GdkDragAction>(0);
+    };
+    g_signal_connect(drop, "enter", G_CALLBACK(motion), this);
+    g_signal_connect(drop, "motion", G_CALLBACK(motion), this);
+    g_signal_connect(drop, "leave", G_CALLBACK(+[](GtkDropTarget*, BrowserWindow* self) { self->hoverSpace({}); }), this);
+    g_signal_connect(drop, "drop", G_CALLBACK(+[](GtkDropTarget* target, const GValue*, double, double, BrowserWindow* self) -> gboolean {
+        self->hoverSpace({});
+        struct Drop {
+            uint64_t window;
+            uint64_t tab;
+            std::string pin;
+            std::string space;
+        };
+        auto* dropped = new Drop;
+        dropped->window = self->fModel->id();
+        dropped->tab = gDragged.tab;
+        dropped->pin = gDragged.pin;
+        dropped->space = space(target);
+        // When the drag is over: the marks and the rows are made again.
+        g_idle_add_once([](gpointer data) {
+            std::unique_ptr<Drop> drop(static_cast<Drop*>(data));
+            if (auto* self = BrowserWindow::fromWindowId(drop->window))
+                self->fModel->dropOnSpace(drop->pin, self->fModel->find(drop->tab), drop->space);
+        }, dropped);
+        return TRUE;
+    }), this);
+    gtk_widget_add_controller(mark, GTK_EVENT_CONTROLLER(drop));
+}
+
+void BrowserWindow::hoverSpace(const std::string& id)
+{
+    if (id == fHoveredSpace && !id.empty())
+        return;
+    fHoveredSpace = id;
+    if (const guint source = std::exchange(fSpaceHover, 0))
+        g_source_remove(source);
+    if (!id.empty() && id != fModel->activeSpace().id)
+        fSpaceHover = g_timeout_add(Window::kShowSpace, +[](gpointer data) -> gboolean {
+            auto* self = static_cast<BrowserWindow*>(data);
+            self->fSpaceHover = 0;
+            self->fModel->selectSpace(std::string(self->fHoveredSpace));
+            return G_SOURCE_REMOVE;
+        }, this);
 }
 
 void BrowserWindow::acceptPinDrops(GtkWidget* list)

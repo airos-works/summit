@@ -1187,6 +1187,12 @@ they carry the run's random token and come from the page itself.
   GtkFlowBox of tiles and the GtkListView of rows; KDE: the QTabBar's rows
   (pinned tabs hidden) under the tiles in a QScrollArea, a drawn edge.
   Full screen, pop-ups and web apps have no sidebar.
+- **The side of the sidebar** (#1378): Preferences › Appearance › Side of the sidebar, View › Sidebar, the menu of an
+  empty place in it, and the command "Move Sidebar to the Left/Right" (`Browser::setSidebarOnRight`, `Profile::sidebarSide`).
+  Left and right are as seen, in right-to-left languages too. It changes at once in every window. An extension's
+  sidebar stays on the left. GNOME turns the direction of the pane around, not its two children, so that the width keeps
+  its meaning; KDE turns the row's. Compact Mode's rules see the pointer mirrored (`Window::chromePointerMoved`). With the
+  address field in the sidebar, GNOME's window buttons are in it and go along.
 - **The address field in the sidebar** (#1036, Preferences › Appearance,
   "Show the address field in the sidebar", off by default;
   `Profile::addressInSidebar`). With vertical tabs that are not collapsed,
@@ -1338,6 +1344,11 @@ they carry the run's random token and come from the page itself.
 - **Back and Forward lists**: a right click or a long press on Back or
   Forward lists up to 15 pages behind or ahead, nearest first; choosing one
   goes there (`Browser::historyEntries`, `goToHistoryOffset`).
+- **In a tab beside this one** (#1370): a middle click or Ctrl+click on Back or
+  Forward opens that page there, on Reload a copy of the tab; with Shift in
+  front. Beside a pinned tab it opens after the pinned ones, and in the tab's
+  container (`Window::openBeside`). While the page loads, Ctrl+click on Stop
+  stops it.
 
 ## Tabs: names, Tidy Tabs and undo
 
@@ -1347,6 +1358,11 @@ to a window's tabs, `BrowserWindowTabs.cpp` of each desktop shows them.
 - **Rename Tab…** and **Change Icon…** (#712) are in the tab menu, KDE's Edit menu and the address field's commands.
   The dialog for the icon offers common emoji; any other, or one or two letters, can be typed (GNOME's field has the
   desktop's emoji chooser).
+- **Names in the sidebar** (#1359): F2 on a focused pin, folder of pins or tab, and a double click on the name of a pin or
+  folder, put a field in the row. Enter or a click elsewhere keeps the name, Escape doesn't; an empty one gives the page's
+  title back, and a folder keeps its name. The name of a pin is the profile's, so every window shows it
+  (`Window::renamePin`), and Undo Tab Change takes it back. A tile, a row of the collapsed sidebar and, on GNOME, a tab
+  across the top open the dialog instead; a group's header opens Name Group….
 - **Tidy Tabs** (#723) is in the same places. The message that says what it did has an Undo. Name Group… suggests a
   name for a group that has none.
 - **Undo Tab Change** (#724): the tab menu and KDE's Edit menu name the change ("Undo Close Tabs"). Ctrl+Z,
@@ -1366,7 +1382,9 @@ in `linux/gnome` and `linux/kde`. The behaviour is air/OS's ([browser-ui.md](bro
 
 - Resting on a tab for 0.45 s shows a card under the strip (beside the sidebar with vertical tabs): title, address, a picture
   of the page unless it is on the screen, whether the tab is unloaded, plays or captures, its web process's memory, Pin Tab
-  and Mute Tab. It replaces the tab's tooltip. **Show Tab Details** in the tab menu opens it with the focus; Escape closes it.
+  and Mute Tab. While the page plays something, or has since it was loaded, the card also has Play or Pause and the position,
+  which can be moved where the page's media can be (#1367). They are read once a second while that card shows
+  (`Look::watch`, `Look::playing`), and a player in a frame of another site is not seen. It replaces the tab's tooltip. **Show Tab Details** in the tab menu opens it with the focus; Escape closes it.
 - Ctrl+Tab held for 0.18 s shows the window's tabs as cards. Releasing Ctrl selects, Escape cancels, the arrow keys and a
   click work too, and a quick press shows none. The order is the strip's, or the recently used one with **Cycle through
   recently used tabs with Ctrl+Tab**. Ctrl+Page Up and Ctrl+Page Down go to the next tab at once, as before.
@@ -1658,7 +1676,10 @@ A small window (**New Small Window**, Ctrl+Alt+N, GNOME: menu › View; **Open i
 tab or a link) is a `Window` with `fSmall`: one page and its address, no tabs,
 not in the saved session. What it opens in a tab goes to
 `Window::tabHome()`, the browser window used last. **Open in Main Window** in
-its bar moves the tab with its page.
+its bar moves the tab with its page; with several spaces, the arrow beside it lists them (#1371).
+"Close small windows not used for" in Preferences › Tabs (off) closes those that weren't the active window
+for 6, 12 or 24 hours (`Browser::closeUnusedSmallWindows`), but for one that plays or records. Their pages are then in
+Recently Cleaned, except from private and Tor windows.
 
 **Keep Above Other Windows** in its bar keeps this small window above the
 windows of other programs; "Keep small windows above other windows" in
@@ -1841,6 +1862,12 @@ Return opens a pin.
 - Dragging: nothing moves before the drop. A line or a frame shows the place
   that `summit::PinDropAt` gives, a closed folder opens after a moment, and the
   sidebar scrolls while the pointer is held at its end.
+- A tab, several selected tabs, a pin or a folder dropped on a space's mark at the
+  foot of the sidebar go to that space, with one Undo (#1360,
+  `Window::dropOnSpace`). The mark under the pointer is lit when it takes them,
+  and resting on it for 0.7 s shows its space: a tab can then be dropped between that
+  space's tabs, a pin between its pins. The menu of a pin has **Move to Space**
+  for the same.
 - A pin whose page is loaded has the tabs' preview card; the others have a
   tooltip. Its row has a × while it is selected or has the pointer on it, which
   closes the tab and keeps the pin.
@@ -1909,6 +1936,19 @@ View › Spaces, the marks at the foot of the vertical tabs, a sideways swipe
 over them and Ctrl+Alt+Page Down / Page Up switch between named sets of tabs.
 How they work, and what was checked, is in [spaces.md](spaces.md). The
 shared part is `linux/common/Spaces.cpp`.
+
+- A space's menu has **Close Unpinned Tabs** (#1356): all of its tabs but those on show and those with sound, the camera
+  or the microphone. One Undo brings them back, and they are in Recently Cleaned (`Window::clearSpace`).
+- **Commands** (#1354, #1367; `linux/common/WindowCommands.cpp`, for the address field, keys, mouse buttons and gestures):
+  a space by its number, New Space, Move Tab to Space (a list), New Pin Folder, pinning and favourites, closing,
+  sorting and unloading tabs, Mute All Tabs (used again it unmutes those it muted) and Pause All Media (every window; a page that plays
+  without a media element gets its Media Session's "pause"). The address field also finds spaces and folders of pins by
+  name, not in private windows (`Window::showPlace`).
+- **A pin that is on another page** (#1357) has a small arrow beside its icon. A click on either goes back to the pin's
+  page; a favourite's tile has it as a mark and the way back in its menu. **Return All Pinned Tabs to Their Pages** in the space's
+  menu does it for the space and the favourites; what isn't loaded isn't loaded for it.
+- **New tabs** (#1372): Preferences › Tabs › Where new tabs open has the end, next to the current tab, and the top below the
+  pins; "Open new tabs in the group of the current tab" is off at first and goes before the place (`Window::newTabByUser`).
 
 ## Compact Mode and Focus Mode (#686)
 
@@ -2055,7 +2095,8 @@ not in the GNOME and KDE strips yet.
   accent colour, and the toolbar follows it. A press in another tile focuses
   that tile first.
 - **Splitters.** The gaps between tiles are splitters: drag them to resize
-  tiles.
+  tiles, double-click one to make the tiles beside it equal (#1369). The commands "Pane on the Left", "Pane on the
+  Right", "Pane Above" and "Pane Below" go to the tile there; they have no keys at first.
 - **Selecting tabs.** Selecting a tiled tab shows its whole tiling. Selecting
   any other tab shows that tab alone.
 - **Session.** Tilings are saved with the session and come back with it.

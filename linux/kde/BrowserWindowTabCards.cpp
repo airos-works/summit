@@ -4,10 +4,12 @@
 #include "BrowserWindow.h"
 #include "Announce.h"
 
+#include "common/Look.h"
 #include "common/TabCards.h"
 
 #include <QAccessible>
 #include <QApplication>
+#include <QElapsedTimer>
 #include <QGridLayout>
 #include <QImage>
 #include <QKeyEvent>
@@ -16,8 +18,11 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QProxyStyle>
+#include <QSlider>
 #include <QTabBar>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -107,6 +112,13 @@ void Dim(QWidget* widget)
     palette.setColor(QPalette::WindowText, color);
     widget->setPalette(palette);
 }
+
+struct JumpingSliderStyle final : QProxyStyle {
+    int styleHint(StyleHint hint, const QStyleOption* option, const QWidget* widget, QStyleHintReturn* data) const override
+    {
+        return hint == SH_Slider_AbsoluteSetButtons ? int(Qt::LeftButton) : QProxyStyle::styleHint(hint, option, widget, data);
+    }
+};
 
 } // namespace
 
@@ -215,6 +227,11 @@ struct BrowserWindow::CardWidgets final : QObject {
     PictureView* picture = nullptr;
     QLabel *title = nullptr, *address = nullptr, *state = nullptr;
     QPushButton *pin = nullptr, *mute = nullptr;
+    QWidget* media = nullptr;
+    QToolButton* play = nullptr;
+    QSlider* position = nullptr;
+    QLabel* played = nullptr;
+    QElapsedTimer moved; // since the person moved the position
     uint64_t hovered = 0, shown = 0;
     bool focused = false; // opened with Show Tab Details
     QTimer open, leave;
@@ -316,6 +333,40 @@ void BrowserWindow::showTabCard(uint64_t id, bool focus)
         for (QWidget* part : { static_cast<QWidget*>(cards->picture), static_cast<QWidget*>(cards->title), static_cast<QWidget*>(cards->address),
                  static_cast<QWidget*>(cards->state) })
             layout->addWidget(part);
+        // What the page plays (#1367).
+        cards->media = new QWidget(card);
+        auto* media = new QHBoxLayout(cards->media);
+        media->setContentsMargins(0, 2, 0, 0);
+        cards->play = new QToolButton(cards->media);
+        cards->play->setAutoRaise(true);
+        cards->play->setFocusPolicy(Qt::StrongFocus);
+        cards->position = new QSlider(Qt::Horizontal, cards->media);
+        cards->position->setAccessibleName(QStringLiteral("Position"));
+        cards->position->setSingleStep(5);
+        cards->position->setPageStep(15);
+        // A click goes to that place, not one step towards it.
+        auto* jumps = new JumpingSliderStyle;
+        jumps->setParent(cards->position);
+        cards->position->setStyle(jumps);
+        cards->played = new QLabel(cards->media);
+        cards->played->setTextFormat(Qt::PlainText);
+        media->addWidget(cards->play);
+        media->addWidget(cards->position, 1);
+        media->addWidget(cards->played);
+        connect(cards->play, &QToolButton::clicked, this, [this] {
+            if (Tab* tab = m_model ? m_model->find(m_cards->shown) : nullptr) {
+                browser().look().mediaCommand(*tab, "toggle");
+                updateTabCard();
+            }
+        });
+        connect(cards->position, &QSlider::valueChanged, this, [this](int seconds) {
+            if (Tab* tab = m_model ? m_model->find(m_cards->shown) : nullptr) {
+                m_cards->moved.start();
+                browser().look().seek(*tab, seconds);
+                updateTabCard();
+            }
+        });
+        layout->addWidget(cards->media);
         layout->addLayout(buttons);
         cards->card = card;
     }
@@ -356,6 +407,21 @@ void BrowserWindow::updateTabCard()
     cards->pin->setText(card.pinned ? QStringLiteral("Unpin Tab") : QStringLiteral("Pin Tab"));
     cards->pin->setEnabled(card.canPin);
     cards->mute->setText(card.muted ? QStringLiteral("Unmute Tab") : QStringLiteral("Mute Tab"));
+    cards->media->setVisible(card.media);
+    const QString action = card.paused ? QStringLiteral("Play") : QStringLiteral("Pause");
+    cards->play->setIcon(QIcon::fromTheme(card.paused ? QStringLiteral("media-playback-start") : QStringLiteral("media-playback-pause"),
+        style()->standardIcon(card.paused ? QStyle::SP_MediaPlay : QStyle::SP_MediaPause)));
+    cards->play->setToolTip(action);
+    cards->play->setAccessibleName(action);
+    cards->position->setEnabled(card.seekable);
+    cards->played->setText(QString::fromStdString(card.played));
+    // Not while it is being moved.
+    if (!cards->position->isSliderDown() && (!cards->moved.isValid() || cards->moved.elapsed() > 1000)) {
+        const QSignalBlocker quiet(cards->position);
+        cards->position->setRange(0, std::max(1, int(card.duration)));
+        cards->position->setValue(int(card.time));
+    }
+    cards->position->setAccessibleDescription(cards->played->text());
     cards->card->setAccessibleName(cards->title->text());
     cards->card->setAccessibleDescription(cards->state->text());
 
@@ -376,7 +442,7 @@ void BrowserWindow::updateTabCard()
             if (tile->property("summitTab").toULongLong() == cards->shown)
                 at = QRect(tile->mapTo(this, QPoint(0, 0)), tile->size());
     }
-    QPoint corner = vertical ? QPoint(whole.right() + 5, at.top()) : QPoint(at.left(), whole.bottom() + 5);
+    QPoint corner = vertical ? QPoint(browser().sidebarOnRight() ? whole.left() - cards->card->width() - 5 : whole.right() + 5, at.top()) : QPoint(at.left(), whole.bottom() + 5);
     corner.setX(std::clamp(corner.x(), 4, std::max(4, width() - cards->card->width() - 4)));
     corner.setY(std::clamp(corner.y(), 4, std::max(4, height() - cards->card->height() - 4)));
     if (!vertical)

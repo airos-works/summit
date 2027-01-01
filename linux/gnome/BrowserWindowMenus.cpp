@@ -212,6 +212,9 @@ GtkWidget* BrowserWindow::buildMainMenu()
         Add(part, "Bookmarks Bar", "win.bookmarks-bar");
         Add(part, "Vertical Tabs", "win.vertical-tabs");
         Add(part, "Collapse Sidebar", "win.collapse-tabs");
+        auto* sides = Section(Submenu(part, "Sidebar"));
+        Add(sides, "Left", "win.sidebar-place::left");
+        Add(sides, "Right", "win.sidebar-place::right");
         Add(part, "Compact Mode", "win.compact-mode");
         Add(part, "Focus Mode", "win.focus-mode");
         Add(part, "Dark Pages", "win.dark-pages");

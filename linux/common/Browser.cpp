@@ -824,6 +824,7 @@ std::vector<summit::HygieneTab> Window::hygieneTabs() const
         entry.audible = tab->fPlayingAudio && !tab->fMuted;
         entry.capturing = tab->capturing();
         entry.shown = onScreen(*tab);
+        entry.space = spaceOf(*tab).id;
         list.push_back(std::move(entry));
     }
     return list;
@@ -865,17 +866,44 @@ void Window::unloadOtherTabs(Tab& keep)
     fBrowser->unloadTabs(*this, others);
 }
 
+std::vector<Tab*> Window::clickedTabs(const Tab& clicked) const
+{
+    const bool all = clicked.fHighlighted
+        || (&clicked == fSelected && std::any_of(fTabs.begin(), fTabs.end(), [](auto& tab) { return tab->fHighlighted; }));
+    std::vector<Tab*> tabs;
+    for (const auto& tab : fTabs)
+        if (tab.get() == &clicked || (all && (tab->fHighlighted || tab.get() == fSelected)))
+            tabs.push_back(tab.get());
+    return tabs;
+}
+
 std::string Window::addresses(const Tab& clicked) const
 {
     std::vector<std::string> urls;
-    if (clicked.fHighlighted || (&clicked == fSelected && std::any_of(fTabs.begin(), fTabs.end(), [](auto& tab) { return tab->fHighlighted; }))) {
-        for (const auto& tab : fTabs)
-            if ((tab->fHighlighted || tab.get() == fSelected) && !tab->fUrl.empty())
-                urls.push_back(fBrowser->sharingAddress(*tab, false));
-    } else
-        urls.push_back(fBrowser->sharingAddress(clicked, false));
+    for (const Tab* tab : clickedTabs(clicked))
+        if (!tab->fUrl.empty())
+            urls.push_back(fBrowser->sharingAddress(*tab, false));
     std::erase(urls, std::string());
     return summit::AddressLines(urls);
+}
+
+Tab& Window::newTabByUser(const std::string& url, uint32_t container)
+{
+    const auto& preferences = fBrowser->fProfile.tabPreferences;
+    const int64_t group = preferences.newTabsInGroup && fSelected && !fSelected->fPinned ? fSelected->fGroup : 0;
+    Tab& tab = newTab(url, true, newTabAfter(), 0, container);
+    if (&tab.window() != this || tab.fPinned)
+        return tab;
+    // Opening it is no change that could be undone.
+    StripChange quiet(*this, {});
+    if (group && this->group(group)) {
+        if (!inGroup(tab, group))
+            groupTabs({ &tab }, group);
+    } else if (preferences.NewTabPlace() == summit::Profile::TabPreferences::Place::Top) {
+        const auto strip = stripTabs();
+        move(tab, indexForStrip(size_t(std::count_if(strip.begin(), strip.end(), [](const Tab* each) { return each->fPinned; })), &tab));
+    }
+    return tab;
 }
 
 Tab* Window::newTabAfter() const
@@ -892,6 +920,27 @@ Tab* Window::newTabAfter() const
         else
             break;
     return after;
+}
+
+void Window::openBeside(Tab& tab, Step step, bool front)
+{
+    std::string url = tab.fUrl;
+    if (step != Step::Copy) {
+        const auto entries = fBrowser->historyEntries(tab, step == Step::Back, 1);
+        url = entries.empty() ? std::string() : entries.front().url;
+    }
+    if (url.empty())
+        return;
+    // After the pinned tabs. (One off the record stays its visit's.)
+    Tab* after = &tab;
+    if (tab.fPinned && !tab.fOtr)
+        for (const auto& other : fTabs)
+            if (other->fPinned)
+                after = other.get();
+    Tab& opened = newTab(url, false, after, 0, tab.fContainer);
+    opened.fOpenerId = tab.fId;
+    if (front)
+        select(opened);
 }
 
 bool Window::closeByUser(Tab& tab)
@@ -1953,7 +2002,7 @@ void Window::goResolved(const std::string& url)
     if (!fSelected || url.empty()) return;
     fBrowser->noteUserGesture();
     if (fGoInNewTab) {
-        newTab(url, true, newTabAfter(), 0, fSelected->container());
+        newTabByUser(url, fSelected->container());
         return;
     }
     fBrowser->navigate(*fSelected, url);
@@ -1996,6 +2045,8 @@ std::vector<summit::Suggestion> Window::commandRows(const std::string& typed, co
     auto useful = [&](std::string_view id) {
         if (id == "duplicate-tab")
             return !url.empty();
+        if (!commandUseful(id))
+            return false;
         if (id == "split-view")
             return shownTiling() || stripTabs().size() > 1;
         if (id == "next-pane" || id == "previous-pane")
@@ -2006,8 +2057,12 @@ std::vector<summit::Suggestion> Window::commandRows(const std::string& typed, co
             return !fBrowser->look().mediaCards(*this).empty();
         return true;
     };
-    return summit::commands::Suggest(typed, where, fBrowser->fProfile.commandPicks, std::time(nullptr), 5,
+    auto rows = summit::commands::Suggest(typed, where, fBrowser->fProfile.commandPicks, std::time(nullptr), 5,
         [&](std::string_view id) { return useful(id) && supported(id); }, shortcut);
+    for (auto& row : rows)
+        if (auto label = commandLabel(row.command); !label.empty())
+            row.title = std::move(label);
+    return rows;
 }
 
 void Window::commandChosen(const std::string& typed, std::string_view id)
@@ -2077,7 +2132,7 @@ void Window::go(const std::string& text, Tab* target)
         return;
     if (!target && fSelected && fGoInNewTab) {
         fBrowser->noteUserGesture();
-        newTab(url, true, newTabAfter(), 0, fSelected->container()).fHttpOffer = http;
+        newTabByUser(url, fSelected->container()).fHttpOffer = http;
         return;
     }
     Tab& tab = target ? *target : (fSelected ? *fSelected : newTab(url));
@@ -4068,6 +4123,13 @@ Window& Browser::newWindow(bool isPrivate, WindowDelegate* delegate, bool tor)
     return *fWindows.back();
 }
 
+void Browser::windowLeft(Window& window)
+{
+    window.fLastFocused = summit::TabUseNow();
+    if (window.fSmall)
+        scheduleSmallWindows();
+}
+
 void Browser::windowFocused(Window& window)
 {
     window.setAttention(false);
@@ -4108,6 +4170,7 @@ void Browser::tabsChanged()
     // The clean-up's timers follow the tabs (#633).
     for (auto& window : fWindows)
         window->scheduleCleanUp();
+    scheduleSmallWindows();
     if (fSiteForgetting && !fQuitting)
         fSiteForgetting->look();
     // The last off the record tab may have closed.
@@ -6645,6 +6708,17 @@ void Browser::setVerticalTabsCollapsed(bool collapsed)
         if (window->fDelegate)
             window->fDelegate->windowChromeChanged();
     }
+}
+
+void Browser::setSidebarOnRight(bool right)
+{
+    if (sidebarOnRight() == right)
+        return;
+    fProfile.sidebarSide = right ? "right" : "left";
+    saveSoon();
+    for (auto& window : fWindows)
+        if (window->fDelegate)
+            window->fDelegate->windowChromeChanged();
 }
 
 void Browser::setAddressInSidebar(bool on)
@@ -9263,8 +9337,10 @@ void Browser::configurePage(Tab& tab)
                 tab->fOtrPrompt.clear();
             }
             // The clean-up passed over it until now.
-            if (answered != tab->answered())
+            if (answered != tab->answered()) {
                 tab->window().scheduleCleanUp();
+                browser.scheduleSmallWindows();
+            }
             GTlsCertificate* certificate = nullptr;
             GTlsCertificateFlags errors = static_cast<GTlsCertificateFlags>(0);
             tab->fSecure = webkit_web_view_get_tls_info(view, &certificate, &errors) && !errors;

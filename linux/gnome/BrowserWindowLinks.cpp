@@ -25,6 +25,7 @@ void BrowserWindow::installLinkActions()
                 Browser::shared().openSmallWindow("about:blank", self->fModel->isPrivate(), 0);
         } },
         { "main-window", false, [](BrowserWindow* self, const char*) { Browser::shared().openInMainWindow(*self->fModel); } },
+        { "main-window-space", true, [](BrowserWindow* self, const char* space) { Browser::shared().openInMainWindow(*self->fModel, space); } },
         { "open-small-window", true, [](BrowserWindow* self, const char* url) {
             auto* tab = self->selectedTab();
             Browser::shared().openSmallWindow(url, self->fModel->isPrivate(), tab ? tab->container() : 0);
@@ -61,6 +62,14 @@ void BrowserWindow::installLinkActions()
     gtk_accessible_update_property(GTK_ACCESSIBLE(fMainWindowButton), GTK_ACCESSIBLE_PROPERTY_LABEL, "Open in Main Window", -1);
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fMainWindowButton), "win.main-window");
     adw_header_bar_pack_end(ADW_HEADER_BAR(fToolbar), fMainWindowButton);
+    // With several spaces, their list beside it (#1371).
+    fMainWindowSpaces = adw_split_button_new();
+    adw_split_button_set_icon_name(ADW_SPLIT_BUTTON(fMainWindowSpaces), "view-restore-symbolic");
+    gtk_widget_set_tooltip_text(fMainWindowSpaces, "Open in Main Window");
+    adw_split_button_set_dropdown_tooltip(ADW_SPLIT_BUTTON(fMainWindowSpaces), "Open in a Space of the Main Window");
+    gtk_accessible_update_property(GTK_ACCESSIBLE(fMainWindowSpaces), GTK_ACCESSIBLE_PROPERTY_LABEL, "Open in Main Window", -1);
+    gtk_actionable_set_action_name(GTK_ACTIONABLE(fMainWindowSpaces), "win.main-window");
+    adw_header_bar_pack_end(ADW_HEADER_BAR(fToolbar), fMainWindowSpaces);
     if (Browser::shared().canKeepAbove) {
         fKeepAboveButton = gtk_toggle_button_new();
         gtk_button_set_icon_name(GTK_BUTTON(fKeepAboveButton), "view-pin-symbolic");
@@ -85,7 +94,21 @@ void BrowserWindow::updateSmallWindow()
     if (!fMainWindowButton)
         return;
     const bool small = fModel->small();
-    gtk_widget_set_visible(fMainWindowButton, small);
+    const auto& spaces = Browser::shared().spaces();
+    const bool listed = small && spaces.size() > 1 && !fModel->isPrivate() && !fModel->isTor();
+    gtk_widget_set_visible(fMainWindowButton, small && !listed);
+    gtk_widget_set_visible(fMainWindowSpaces, listed);
+    if (listed) {
+        auto* menu = g_menu_new();
+        for (const auto& entry : spaces) {
+            auto* item = g_menu_item_new((summit::SpaceMark(entry.space) + "  " + entry.space.name).c_str(), nullptr);
+            g_menu_item_set_action_and_target(item, "win.main-window-space", "s", entry.id.c_str());
+            g_menu_append_item(menu, item);
+            g_object_unref(item);
+        }
+        adw_split_button_set_menu_model(ADW_SPLIT_BUTTON(fMainWindowSpaces), G_MENU_MODEL(menu));
+        g_object_unref(menu);
+    }
     if (fKeepAboveButton) {
         gtk_widget_set_visible(fKeepAboveButton, small);
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fKeepAboveButton), fModel->keepsAbove());

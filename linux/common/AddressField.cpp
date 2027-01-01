@@ -59,6 +59,9 @@ summit::AddressMatches Window::addressMatches(const std::string& text, bool comp
     summit::AddOpenTabs(matches, tabs, typed, kRows);
     if (profile.openTabFirst)
         summit::PreferOpenTab(matches, tabs, typed, kRows);
+    // Spaces and folders of pins by name (#1354); never in a private window.
+    if (recorded && spacesOn())
+        summit::AddPlaces(matches, profile, typed, kRows, activeSpace().id);
     return matches;
 }
 
@@ -120,7 +123,12 @@ AddressList MakeAddressList(Window& window, const Profile& profile, const std::s
             add(item.title, item.label, item.url);
             break;
         case What::Page:
-            if (item.tabID)
+            if (item.kind == Kind::Space)
+                add(item.title, "Go to this space", typed, "view-grid-symbolic", "view-grid").command = "place:space:" + item.command;
+            else if (item.kind == Kind::PinFolder)
+                add(item.title, item.label.empty() ? "Show this pin folder" : "Show this pin folder · " + item.label, typed, "folder-symbolic", "folder").command
+                    = "place:folder:" + item.command;
+            else if (item.tabID)
                 add("Switch to " + item.label + " · " + item.title, ShortAddress(item.url), item.url, "tab-new-symbolic", "tab-new").tabID = item.tabID;
             else {
                 const auto address = ShortAddress(item.url);

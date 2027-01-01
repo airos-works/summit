@@ -235,16 +235,16 @@ Tab& Browser::openNewTab(Window& window)
 {
     // The window's space opens its new tabs in its container (#685).
     if (const uint32_t container = window.spaceContainer())
-        return window.newTab({}, true, window.newTabAfter(), 0, container);
+        return window.newTabByUser({}, container);
     const int64_t choice = fProfile.newTabContainer;
     if (window.isPrivate() || !window.webApp().empty() || choice == summit::kNewTabsNoContainer)
-        return window.newTab({}, true, window.newTabAfter());
+        return window.newTabByUser({});
     if (choice == summit::kNewTabsTemporary) {
         if (const uint32_t made = newTemporaryContainer())
-            return window.newTab({}, true, window.newTabAfter(), 0, made);
-        return window.newTab({}, true, window.newTabAfter());
+            return window.newTabByUser({}, made);
+        return window.newTabByUser({});
     }
-    return window.newTab({}, true, window.newTabAfter(), 0, choice > 0 && choice <= UINT32_MAX ? static_cast<uint32_t>(choice) : 0);
+    return window.newTabByUser({}, choice > 0 && choice <= UINT32_MAX ? static_cast<uint32_t>(choice) : 0);
 }
 
 void Browser::reopenInContainer(Tab& tab, int64_t choice)

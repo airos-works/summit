@@ -2,6 +2,7 @@
 // TabCards.h.
 #include "TabCards.h"
 
+#include "Look.h"
 #include "TaskManager.h"
 #include "core/Address.h"
 #include "core/EnergySaver.h"
@@ -56,6 +57,18 @@ std::shared_ptr<Icon> ScaledPicture(const uint8_t* pixels, size_t size, int widt
     return picture;
 }
 
+// "4:05", "1:02:03".
+std::string PlayedText(double seconds)
+{
+    const auto whole = static_cast<long long>(seconds);
+    char text[40];
+    if (whole >= 3600)
+        g_snprintf(text, sizeof text, "%lld:%02lld:%02lld", whole / 3600, whole / 60 % 60, whole % 60);
+    else
+        g_snprintf(text, sizeof text, "%lld:%02lld", whole / 60, whole % 60);
+    return text;
+}
+
 } // namespace
 
 TabCards::~TabCards()
@@ -99,6 +112,16 @@ TabCard TabCards::card(const Tab& tab) const
         card.picture = picture->second.image;
     card.pictured = card.picture || (allowed(tab) && tab.view() && !tab.loading() && !tab.crashed() && !tab.url().empty());
 
+    const auto plays = fBrowser.look().playing(tab);
+    card.media = plays.any;
+    card.paused = plays.paused;
+    card.seekable = plays.seekable;
+    if (plays.time >= 0 && plays.duration > 0) {
+        card.time = std::min(plays.time, plays.duration);
+        card.duration = plays.duration;
+        card.played = PlayedText(card.time) + " / " + PlayedText(card.duration);
+    }
+
     std::vector<std::string> state;
     if (tab.unloaded() && !tab.url().empty())
         state.push_back("Unloaded");
@@ -139,6 +162,7 @@ void TabCards::refresh(Tab& tab, bool picture, bool memory)
 void TabCards::watch(uint64_t id)
 {
     fWatched = id;
+    fBrowser.look().watch(id);
     if (!id || fWatchSource)
         return;
     fWatchSource = g_timeout_add_seconds(2, [](gpointer data) -> gboolean {

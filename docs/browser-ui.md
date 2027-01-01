@@ -364,7 +364,8 @@ that page (`BrowserWindow::NewTabIndex`, `JoinGroup`).
   8 or 12 hours, 1 day, 7 days or 30 days. A tab's last use is when it was last
   selected or left (or opened). Never closed: pinned, grouped and tiled
   tabs, tabs playing sound or capturing, the tabs on screen, tabs an
-  extension hid, and private windows' tabs. One timer per window is set to
+  extension hid, and private windows' tabs. A tab that hasn't been opened yet
+  (a link opened in the background) stays too. One timer per window is set to
   when the next tab falls due (at most an hour ahead, as the clock may jump
   while the computer sleeps), with no polling. The tabs it closes go to
   **History › Recently Cleaned** (the latest 2000, with their space), and
@@ -414,7 +415,7 @@ that page (`BrowserWindow::NewTabIndex`, `JoinGroup`).
   on Linux as new pages, without groups and tilings). Tabs reopened from
   Recently Cleaned are new pages.
 - Preferences › Tabs › **Open new tabs next to the current tab** (off by
-  default; the New Tab command) and **Closing a tab goes back to the tab
+  default; the New Tab command; on Linux a choice of three places, [linux.md](linux.md#spaces-685)) and **Closing a tab goes back to the tab
   that opened it** (off): a tab opened from another and closed before the
   user switched away returns to its opener. With it off, air/OS selects
   the neighbour and Linux keeps its earlier rule (a tab a page opened goes

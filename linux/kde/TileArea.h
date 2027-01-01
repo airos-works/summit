@@ -19,6 +19,7 @@ public:
     struct Callbacks {
         std::function<void(int64_t tab)> focus;
         std::function<void(size_t index, float position, const summit::TileRect& area)> splitter;
+        std::function<void(size_t index, const summit::TileRect& area)> equalize; // a double click on it
     };
     TileArea(Callbacks, QWidget* parent);
     // Where tiles go: inside the margin for the ring.
@@ -35,6 +36,7 @@ protected:
     void resizeEvent(QResizeEvent*) override;
     void paintEvent(QPaintEvent*) override;
     void mousePressEvent(QMouseEvent*) override;
+    void mouseDoubleClickEvent(QMouseEvent*) override;
     void mouseMoveEvent(QMouseEvent*) override;
     void mouseReleaseEvent(QMouseEvent*) override;
     bool eventFilter(QObject*, QEvent*) override;

@@ -601,6 +601,44 @@ bool Window::changePin(const Tab& tab, const std::string& what, const std::strin
     return true;
 }
 
+std::optional<Window::PinNames> Window::pinNames(const std::string& id) const
+{
+    const auto pin = fBrowser->profile().pins.find(id);
+    if (!pinsOn() || pin == fBrowser->profile().pins.end())
+        return std::nullopt;
+    if (pin->second.folder)
+        return PinNames { pinFolderTitle(id), {}, true };
+    const Tab* tab = tabOfPin(id);
+    return PinNames { tab ? tab->displayTitle() : summit::PinLabel(pin->second),
+        summit::TabLabel({}, tab ? tab->title() : pin->second.pageTitle, tab ? tab->url() : pin->second.url) };
+}
+
+void Window::renamePin(const std::string& id, const std::string& typed)
+{
+    Tab* tab = tabOfPin(id);
+    const auto pin = fBrowser->profile().pins.find(id);
+    if (pin == fBrowser->profile().pins.end())
+        return;
+    if (pin->second.folder) {
+        pinCommand({ .what = PinCommand::Do::Name, .pin = id, .text = typed });
+        return;
+    }
+    if (tab && !mayPin(*tab)) {
+        renameTab(*tab, typed);
+        return;
+    }
+    const std::string name = summit::CleanTabName(typed);
+    StripChange change(*this, "Rename Pin");
+    // (A name that the tab has in this window would hide it.)
+    if (tab && !tab->fName.empty())
+        renameTab(*tab, {});
+    changePins("Rename Pin", [&](auto& pins, const auto&) {
+        pins.at(id).title = name;
+        return true;
+    });
+    fBrowser->pinsChanged();
+}
+
 // The tab that opened in another container is the pin's from now on, and the
 // pin opens there. A temporary container is this tab's alone.
 void Window::pinToContainer(Tab& from, Tab& to)

@@ -104,6 +104,17 @@ public:
     // "show", "close", "toggle", "previous", "next", "mute", "pip",
     // "microphone", "camera".
     void mediaCommand(Tab&, const std::string& command);
+    // What the page plays, for the tab's card (#1367): read at once and then
+    // each second while that tab is watched (0: none). Known until then from
+    // its sound: the card keeps the room.
+    struct Playing {
+        bool any = false, paused = true, seekable = false;
+        double time = -1, duration = -1;
+        bool operator==(const Playing&) const = default;
+    };
+    Playing playing(const Tab&) const;
+    void watch(uint64_t tab);
+    void seek(Tab&, double seconds);
 
 private:
     bool changeTweak(const std::string& host, const std::function<void(summit::PageTweak&)>&);
@@ -117,6 +128,7 @@ private:
         std::string title, artist, artSource, artwork;
         double time = -1, duration = -1;
         bool paused = true, session = false, video = false;
+        Playing plays; // its card's
         bool editing = false;
         uint64_t scriptRequest = 0;
         std::string scriptError, scriptURL;
@@ -138,12 +150,15 @@ private:
     void setColor(Tab&, std::optional<uint32_t>);
     void notifyMedia(Window&);
     void poll(uint64_t tab);
+    void readPlaying();
     void pollResult(uint64_t tab, const std::string& json);
 
     Browser& fBrowser;
     std::map<uint64_t, TabState> fTabs;
     std::map<uint64_t, WindowState> fWindows;
     uint64_t fAudibleOrder = 0;
+    uint64_t fWatched = 0;
+    guint fWatchSource = 0;
     // Each host's sheet and script now (shared by every page's manager)
     // and their sources.
     struct HostContent {

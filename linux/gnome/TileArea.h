@@ -24,6 +24,8 @@ struct TileAreaCallbacks {
     std::function<void(int64_t tab)> focus;
     // A splitter (its index in TileSplitters) dragged to position, in area.
     std::function<void(size_t index, float position, const summit::TileRect& area)> splitter;
+    // A double click on a splitter.
+    std::function<void(size_t index, const summit::TileRect& area)> equalize;
 };
 GtkWidget* NewTileArea(TileAreaCallbacks);
 // Where tiles go in an area of that size: inside the margin for the ring.

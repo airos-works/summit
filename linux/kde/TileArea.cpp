@@ -4,6 +4,8 @@
 #include <QPainter>
 #include <QPalette>
 #include <algorithm>
+#include <utility>
+#include <cstdlib>
 
 namespace summit::kde {
 TileArea::TileArea(Callbacks callbacks, QWidget* parent)
@@ -109,6 +111,16 @@ void TileArea::mousePressEvent(QMouseEvent* event)
             m_pressAt = event->position();
         }
     }
+}
+
+void TileArea::mouseDoubleClickEvent(QMouseEvent* event)
+{
+    mousePressEvent(event);
+    if (event->button() != Qt::LeftButton || m_dragging < 0)
+        return;
+    const auto index = static_cast<size_t>(std::exchange(m_dragging, -1));
+    if (m_callbacks.equalize)
+        m_callbacks.equalize(index, area());
 }
 
 void TileArea::mouseMoveEvent(QMouseEvent* event)
