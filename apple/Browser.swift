@@ -537,8 +537,8 @@ final class Browser: NSObject, ObservableObject {
                 layout.clearChanges()
             }
             existing.space = page.space
-            select(existing)
             if reset { existing.open(page.address) }
+            select(existing)
         } else {
             let item = newTab(reopening: page)
             item.pinID = page.pinID
@@ -960,6 +960,107 @@ final class Browser: NSObject, ObservableObject {
         tab.unload(page)
         objectWillChange.send()
         save()
+    }
+
+    #if os(macOS)
+    @Published var editingPin: PinDraft?
+
+    func savedPin(_ tab: Tab) -> SummitPin? {
+        guard !smallWindow, !tab.hidden, !tab.pinID.isEmpty, tabs.contains(tab) else { return nil }
+        return core.pins.first { $0.available && $0.page.pinID == tab.pinID && $0.page.container == tab.container }
+    }
+
+    func changePin(_ pin: SummitPin, name: String, address: String) -> Bool {
+        guard !active.hidden, core.editPin(pin, name: name, address: address) else { return false }
+        refreshPin(pin)
+        return true
+    }
+
+    func useAsPin(_ tab: Tab, address: String) {
+        guard let pin = savedPin(tab), let current = tab.page, current.address == address,
+              tab.failure == nil, !tab.loading else { return }
+        guard core.updatePin(current, privateMode: tab.hidden) else { pinChanged(false); return }
+        refreshPin(pin)
+    }
+
+    private func refreshPin(_ old: SummitPin) {
+        // Retarget only dormant tabs still at the old address. Other windows
+        // may be using their pin to read a different page on the site.
+        for window in profile.browsers {
+            for tab in window.tabs where tab.pinID == old.page.pinID && tab.unloaded && tab.address == old.page.address {
+                guard let pin = window.savedPin(tab), pin.page.address != old.page.address else { continue }
+                pin.page.space = tab.space
+                tab.unload(pin.page)
+                tab.forgetSuspendedHistory()
+            }
+        }
+        pinChanged(true)
+    }
+
+    func showUnread(_ enabled: Bool, forPin id: String) {
+        core.showUnread(enabled, forPin: id)
+        for window in profile.browsers { window.objectWillChange.send() }
+    }
+
+    func separateFromPin(_ tab: Tab) {
+        guard let pin = savedPin(tab), let index = tabs.firstIndex(of: tab),
+              let current = tab.page, current.address != pin.page.address,
+              !SummitCore.isSyncAuthorization(current.address) else { return }
+        // Keep the live view with the current page, including forms and history.
+        // The saved pin takes its old slot without starting a second load.
+        recentClose = nil
+        layout.untile(tab.number, all: false)
+        layout.clearChanges()
+        pin.page.space = tab.space
+        let replacement = Tab(self, restored: pin.page)
+        tab.pinID = ""
+        tabs.insert(replacement, at: index)
+        if #available(macOS 15.4, *) { extensions.controller.didOpenTab(replacement) }
+        applyOrder()
+        select(tab)
+    }
+
+    private func closePinnedTab(_ tab: Tab) -> Bool {
+        guard let pin = savedPin(tab), let page = tab.page else { return false }
+        let atTarget = page.address == pin.page.address
+        let action = core.pinAction(unloaded: tab.unloaded, atTarget: atTarget)
+        guard action != .close else { return false }
+        let reset = action == .reset && !atTarget
+        guard reset || !SummitCore.isSyncAuthorization(page.address) else { return false }
+
+        layout.untile(tab.number, all: false)
+        applyOrder()
+        if active === tab {
+            let shown = listedTabs.filter { $0.hidden == tab.hidden }
+            let next = shown.drop(while: { $0 !== tab }).dropFirst().first
+            if let other = next ?? shown.last(where: { $0 !== tab }) { select(other) }
+            else { newTab(source: tab) }
+        } else if highlighted.contains(tab.number) {
+            highlight(tab, selected: false)
+        }
+        if let web = tab.existingView {
+            if web.summitInspector?.isConnected == true || web.summitPictureInPicture()
+                || web.fullscreenState != .notInFullscreen || tab.reader || tab.failure != nil {
+                if reset { tab.open(pin.page.address) }
+                return true
+            }
+            paused.removeAll { $0.view === web }
+        }
+        pin.page.space = tab.space
+        tab.unload(reset ? pin.page : page)
+        if reset { tab.forgetSuspendedHistory() }
+        objectWillChange.send()
+        save()
+        return true
+    }
+    #endif
+
+    // Script, extension and window closes must still remove the live tab.
+    func userClose(_ tab: Tab) {
+        #if os(macOS)
+        if closePinnedTab(tab) { return }
+        #endif
+        close(tab)
     }
 
     func close(_ tab: Tab, saveAfter: Bool = true) {

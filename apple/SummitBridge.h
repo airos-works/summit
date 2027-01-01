@@ -3,6 +3,13 @@
 
 #import <TargetConditionals.h>
 #if TARGET_OS_OSX
+// Only move an actual link activation out of a pinned page. The bundled
+// engine distinguishes it from a redirect or script-initiated navigation.
+@interface WKNavigationAction (SummitPin)
+- (BOOL)_isUserInitiated NS_SWIFT_NAME(summitUserInitiated());
+- (BOOL)_isRedirect NS_SWIFT_NAME(summitRedirect());
+@end
+
 // The inspector and frame handle belong to the bundled engine. Keep
 // these selectors out of the system WebKit build on iPhone and iPad.
 @protocol SummitInspector <NSObject>

@@ -266,6 +266,10 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     func unload(_ page: SummitPage) {
         suspendedHistory = historyForRestore(page)
         dispose()
+        pendingLoad = nil
+        loading = false
+        progress = 0
+        postPage = false
         document = UUID()
         original = nil
         reader = false
@@ -570,9 +574,13 @@ extension Tab: WKNavigationDelegate {
                 }
                 #endif
                 #if os(macOS)
-                if action.openLinkedTab, let browser, let next = URL(string: cleaned), next.isWeb {
+                let leavesPin = !pinID.isEmpty && !hidden && action.modifierFlags.isEmpty
+                    && (action.buttonNumber == 1 || action.buttonNumber == 0)
+                    && action.summitUserInitiated() && !action.summitRedirect()
+                    && SummitCore.leavesPinnedSite(webView.url?.absoluteString ?? address, destination: cleaned)
+                if action.openLinkedTab || leavesPin, let browser, let next = URL(string: cleaned), next.isWeb {
                     decisionHandler(.cancel, preferences)
-                    let background = !action.modifierFlags.contains(.shift)
+                    let background = !leavesPin && !action.modifierFlags.contains(.shift)
                     if let space = destination(next) {
                         openRouted(next, in: space, background: background)
                     } else {

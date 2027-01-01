@@ -340,6 +340,20 @@ pin, return to its original address, rename or move it, or organize pins
 in folders. Closing the tab keeps its pin. **Unpin** keeps the open tab.
 Ungrouping a folder keeps its contents. A pin associated with a named
 container is unavailable if that name is missing or ambiguous.
+
+On Mac, use **Edit Pin** to change the name and web address of a pin.
+Click an ordinary link to another site in a pinned tab to open
+it in a separate tab. Links within the same site stay in the pin.
+When you have navigated away from its saved address, right-click the tab
+to go back, make the current page the new pin, or choose **Separate from
+Pin** to keep browsing with your history and leave the pin unloaded.
+By default, ⌘W removes the pin from a split, unloads it and returns it
+to its saved address. In Settings, **Closing a pinned tab** can instead
+unload the current page or close the tab. Closing an already unloaded
+pin at its saved address closes the tab and keeps the saved pin.
+Summit can display unread counts from pinned page titles. Turn them
+off globally in Settings or per site from the pinned tab's menu.
+
 Use a tab's menu to duplicate its address or unload a background page.
 Selecting an unloaded page creates a fresh web view. Summit restores
 WebKit's back and forward list and scroll position when available and

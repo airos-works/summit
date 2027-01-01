@@ -1143,6 +1143,115 @@ extension Browser {
         print("Private transfer kept active download, isolated new tabs and excluded private session data")
     }
 
+    private func checkPinnedTabs(port: UInt16) async throws {
+        let start = active!
+        let policy = core.pinnedClose
+        let base = "http://127.0.0.1:\(port)/tile/"
+        let tab = newTab()
+        func arrived(_ number: Int) async throws {
+            for _ in 0..<300 {
+                if tab.existingView?.title == "Page \(number)", !tab.loading,
+                   tab.existingView?.isLoading == false { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            print("Pinned tab expected \(number), got \(tab.label), \(tab.failure ?? "no failure")")
+            throw CocoaError(.fileReadUnknown)
+        }
+        tab.open(base + "1")
+        try await arrived(1)
+        pin(tab, favorite: false)
+        let id = tab.pinID
+        defer {
+            core.pinnedClose = policy
+            select(start)
+            for item in tabs where item !== start { close(item) }
+            if !id.isEmpty { pinChanged(core.unpin(id)) }
+            clearHistory()
+        }
+        guard let pin = savedPin(tab) else { throw CocoaError(.fileReadCorruptFile) }
+        core.pinnedClose = "reset"
+        _ = try await tab.view.evaluateJavaScript("""
+            const link = document.createElement('a');
+            link.style.cssText = 'display:block;position:fixed;inset:0';
+            link.href = 'http://localhost:\(port)/tile/4';
+            document.body.appendChild(link);
+            document.title = '(12) Inbox';
+            """)
+        for _ in 0..<200 {
+            if tab.title == "(12) Inbox", tab.existingView?.window != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard let label = core.pinLabel(id, title: tab.title), label.title == "Inbox", label.count == 12 else {
+            print("Pin title did not reflect unread count")
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        try await clickLink(in: tab.view)
+        for _ in 0..<200 {
+            if active !== tab, active.existingView?.title == "Page 4" { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard active !== tab, active !== start, active.title == "Page 4", active.pinID.isEmpty,
+              active.container == tab.container, tab.address == pin.page.address else {
+            print("Cross-site link did not leave the pinned page in place")
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        userClose(active)
+        select(tab)
+        _ = try await tab.view.evaluateJavaScript("link.href='/tile/2';")
+        try await clickLink(in: tab.view)
+        try await arrived(2)
+        print("Pinned link stayed on site, opened another site beside it and showed the live unread count")
+        let other = newTab(source: tab, background: true)
+        other.open(base + "3")
+        tile([tab, other], as: "side-by-side")
+        guard paneTabs.contains(tab), paneTabs.contains(other) else {
+            print("Could not tile the pinned tab")
+            throw CocoaError(.fileReadUnknown)
+        }
+        userClose(tab)
+        guard active !== tab, paneTabs.isEmpty, tab.unloaded, tab.existingView == nil,
+              tab.address == pin.page.address, savedPin(tab) != nil else {
+            print("Closing the pin did not leave the split and reset its address")
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        openPin(pin)
+        try await arrived(1)
+        guard active === tab, !tab.view.canGoBack else { throw CocoaError(.fileReadUnknown) }
+        tab.open(base + "2")
+        try await arrived(2)
+        core.pinnedClose = "unload"
+        userClose(tab)
+        guard tab.unloaded, tab.address == base + "2" else { throw CocoaError(.fileReadCorruptFile) }
+        select(tab)
+        try await arrived(2)
+        let live = tab.view
+        separateFromPin(tab)
+        guard active === tab, tab.pinID.isEmpty, live === tab.existingView, live.canGoBack,
+              let replacement = tabs.first(where: { $0.pinID == id }), replacement.unloaded,
+              replacement.address == base + "1", replacement.existingView == nil else {
+            print("Separating the pin did not preserve the original view and back list")
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        guard changePin(pin, name: "News", address: base + "3"), replacement.unloaded,
+              replacement.address == base + "3", replacement.existingView == nil,
+              tab.view === live, tab.address == base + "2", !changePin(pin, name: "Stale", address: base + "4") else {
+            print("Pin edit lost the current page, missed a dormant pin or accepted a stale edit")
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        userClose(replacement)
+        guard !tabs.contains(replacement), core.pins.contains(where: { $0.page.pinID == id }) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        core.pinnedClose = "close"
+        openPin(pin)
+        let reopened = active!
+        userClose(reopened)
+        guard !tabs.contains(reopened), core.pins.contains(where: { $0.page.pinID == id }) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        print("Pinned tabs reset out of a split, unloaded in place, separated with history and survived closing")
+    }
+
     private func checkTabActions(port: UInt16) async throws {
         let start = active!
         let previouslyClosed = canReopen
@@ -2412,6 +2521,7 @@ extension Browser {
             #if os(macOS)
             try await checkLinkedTabs(port: port)
             try await checkTabActions(port: port)
+            try await checkPinnedTabs(port: port)
             try await checkSubmittedFocus(port: port)
             #else
             try await checkPrinting(port: port)

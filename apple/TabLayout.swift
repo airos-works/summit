@@ -429,7 +429,7 @@ private struct PaneChip: View {
             if width >= 92 { TabSpeaker(tab: item) }
             #endif
             if width > 100 || (width > 52 && active) {
-                Button("Close", systemImage: "xmark") { browser.close(item) }
+                Button("Close", systemImage: "xmark") { browser.userClose(item) }
                     .labelStyle(.iconOnly)
                     .accessibilityLabel("Close " + item.label)
             }

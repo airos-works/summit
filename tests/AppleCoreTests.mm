@@ -502,6 +502,47 @@ int main()
             CHECK(![core movePin:folderID space:@"" favorite:YES parent:folderID]);
             CHECK([core renameSpace:second.space name:@"Study"]);
             CHECK(core.pins[1].available && core.pins[1].page.container == 123);
+#if TARGET_OS_OSX
+            CHECK([core.pinnedClose isEqual:@"reset"]);
+            CHECK([core pinActionWhenUnloaded:NO atTarget:NO] == SummitPinActionReset);
+            CHECK([core pinActionWhenUnloaded:YES atTarget:NO] == SummitPinActionReset);
+            CHECK([core pinActionWhenUnloaded:YES atTarget:YES] == SummitPinActionClose);
+            core.pinnedClose = @"close";
+            CHECK([core pinActionWhenUnloaded:NO atTarget:YES] == SummitPinActionClose);
+            core.pinnedClose = @"unload";
+            CHECK([core pinActionWhenUnloaded:NO atTarget:NO] == SummitPinActionUnload);
+            CHECK([core pinActionWhenUnloaded:YES atTarget:NO] == SummitPinActionClose);
+            auto moved = [[SummitPage alloc] initWithAddress:@"https://example.org/chapter" title:@"Chapter"];
+            moved.pinID = second.pinID;
+            CHECK(![core updatePin:moved privateMode:NO]);
+            moved.container = 123;
+            CHECK(![core updatePin:moved privateMode:YES]);
+            CHECK([core updatePin:moved privateMode:NO]);
+            auto beforeEdit = core.pins[1];
+            CHECK(![core editPin:beforeEdit name:@"No" address:@"file:///tmp"]);
+            CHECK(![core editPin:beforeEdit name:@"No" address:auth.address]);
+            CHECK([core editPin:beforeEdit name:@"Next" address:@"https://example.org/next"]);
+            CHECK(![core editPin:beforeEdit name:@"Stale" address:moved.address]);
+            CHECK([core.pins[1].customName isEqual:@"Next"]);
+            CHECK([core editPin:core.pins[1] name:@"Reading" address:moved.address]);
+            CHECK([SummitCore leavesPinnedSite:moved.address destination:@"https://example.net/"]);
+            CHECK(![SummitCore leavesPinnedSite:moved.address destination:@"https://news.example.org/"]);
+            CHECK(core.unreadBadges && [core showsUnreadForPin:second.pinID]);
+            auto label = [core pinLabel:second.pinID title:@"(107) Inbox"];
+            CHECK(label.count == 107 && [label.badge isEqual:@"99+"] && [label.title isEqual:@"Reading"]);
+            CHECK([core pinLabel:second.pinID title:@"• Chat"].count < 0);
+            CHECK(![core pinLabel:folderID title:@"(3) Folder"]);
+            core.unreadBadges = NO;
+            CHECK(![core pinLabel:second.pinID title:@"(7) Inbox"].count);
+            core.unreadBadges = YES;
+            [core showUnread:NO forPin:second.pinID];
+            CHECK(![core showsUnreadForPin:second.pinID]);
+            auth.pinID = second.pinID;
+            auth.container = 123;
+            CHECK(![core updatePin:auth privateMode:NO]);
+            moved.pinID = folderID;
+            CHECK(![core updatePin:moved privateMode:NO]);
+#endif
             NSArray *entries = @[page, second];
             [core saveWindows:@[[[SummitWindow alloc] initWithTabs:entries selected:1]]];
             CHECK(![core flush].length);
@@ -511,6 +552,14 @@ int main()
             CHECK(core.pins.count == 2 && core.pins[0].folder);
             CHECK(core.pins[1].favorite && core.pins[1].depth == 1 && core.pins[1].available);
             CHECK([core.pins[1].page.title isEqual:@"Reading"]);
+#if TARGET_OS_OSX
+            CHECK([core.pinnedClose isEqual:@"unload"]);
+            CHECK(![core showsUnreadForPin:second.pinID]);
+            [core showUnread:YES forPin:second.pinID];
+            CHECK([core showsUnreadForPin:second.pinID]);
+            CHECK([core.pins[1].page.address isEqual:@"https://example.org/chapter"]);
+            CHECK(core.pins[1].page.container == 123);
+#endif
             CHECK(core.windows.count == 1 && core.windows[0].selected == 0);
             CHECK([core.windows[0].tabs[0].pinID isEqual:second.pinID]);
             CHECK([core.windows[0].tabs[1].address isEqual:page.address]);

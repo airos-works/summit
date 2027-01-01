@@ -1,5 +1,48 @@
 import SwiftUI
 
+#if os(macOS)
+struct PinDraft: Identifiable {
+    let id = UUID()
+    let pin: SummitPin
+}
+
+struct PinForm: View {
+    @ObservedObject var browser: Browser
+    let draft: PinDraft
+    @State private var name = ""
+    @State private var address = ""
+    @State private var failed = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Edit Pin").font(.headline)
+            Form {
+                TextField("Name", text: $name, prompt: Text("Use page title"))
+                TextField("Address", text: $address)
+            }
+            if failed {
+                Text("Check the web address. If the pin changed in another window, reopen the editor.")
+                    .foregroundStyle(.red).font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    if browser.changePin(draft.pin, name: name, address: address) { dismiss() }
+                    else { failed = true }
+                }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20).frame(width: 440)
+        .onAppear {
+            name = draft.pin.customName
+            address = draft.pin.page.address
+        }
+    }
+}
+#endif
+
 // A pin is shared across windows. It needs a web view only when opened.
 struct PinList: View {
     @ObservedObject var browser: Browser
@@ -72,6 +115,14 @@ struct PinList: View {
                 if pin.available && browser.tabs.contains(where: { $0.pinID == id }) {
                     Button("Return to Pinned Address") { browser.openPin(pin, reset: true) }
                 }
+                #if os(macOS)
+                if pin.available {
+                    Button("Edit Pin…") {
+                        browser.panel = nil
+                        browser.editingPin = PinDraft(pin: pin)
+                    }
+                }
+                #endif
                 Button("Rename…") { editing = pin; title = page.title; naming = true }
                 Menu("Move to") {
                     if !pin.favorite || !pin.parent.isEmpty {

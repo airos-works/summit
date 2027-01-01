@@ -102,6 +102,7 @@ struct BrowserView: View {
                         .allowsHitTesting(false)
                 }
             }
+            .sheet(item: $browser.editingPin) { PinForm(browser: browser, draft: $0) }
             #endif
             .modifier(BookmarkSheets(browser: browser))
             .alert(browser.resend?.question.title ?? "", isPresented: Binding(
@@ -547,7 +548,7 @@ private struct Chrome: View {
         case "compact-mode": browser.compactMode.toggle()
         case "focus-mode": browser.focusMode.toggle()
         case "merge-windows": browser.mergeWindows()
-        case "close-tab": browser.close(tab)
+        case "close-tab": browser.userClose(tab)
         case "find-selection": browser.selectionCommand(jump: false)
         case "jump-to-selection": browser.selectionCommand(jump: true)
         case "find-replace": browser.beginReplacing()
@@ -744,7 +745,7 @@ private struct Chrome: View {
                 Button(panel.rawValue, systemImage: panel.icon) { browser.panel = panel }
             }
             Divider()
-            Button("Close Tab", systemImage: "xmark", role: .destructive) { browser.close(tab) }
+            Button("Close Tab", systemImage: "xmark", role: .destructive) { browser.userClose(tab) }
         } label: {
             Image(systemName: "ellipsis.circle").frame(minWidth: compact ? 44 : 32, minHeight: compact ? 44 : 32)
         }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("More")
@@ -961,6 +962,30 @@ struct TabActions: View {
                     Button("Pin in This Space", systemImage: "pin") { browser.pin(item, favorite: false) }
                     Button("Add to Favorites", systemImage: "star") { browser.pin(item, favorite: true) }
                 } else {
+                    #if os(macOS)
+                    if let pin = browser.savedPin(item) {
+                        if pin.page.address != page.address {
+                            Button("Back to Pinned Page", systemImage: "arrow.uturn.backward") {
+                                browser.openPin(pin, reset: true)
+                            }
+                            Button("Use Current Page as Pin", systemImage: "pin") {
+                                browser.useAsPin(item, address: page.address)
+                            }.disabled(item.loading || item.failure != nil)
+                            Button("Separate from Pin", systemImage: "rectangle.on.rectangle") {
+                                browser.separateFromPin(item)
+                            }
+                        }
+                        Button("Edit Pin…", systemImage: "pencil") {
+                            browser.panel = nil
+                            browser.editingPin = PinDraft(pin: pin)
+                        }
+                        if browser.core.unreadBadges {
+                            Toggle("Show Unread Count for This Site", isOn: Binding(
+                                get: { browser.core.showsUnread(forPin: item.pinID) },
+                                set: { browser.showUnread($0, forPin: item.pinID) }))
+                        }
+                    }
+                    #endif
                     Button("Unpin", systemImage: "pin.slash") { browser.pinChanged(browser.core.unpin(item.pinID)) }
                 }
             }
@@ -971,7 +996,7 @@ struct TabActions: View {
         if browser.canUnload(item) {
             Button("Unload Tab…", systemImage: "moon") { browser.unloading = item }
         }
-        Button("Close Tab", systemImage: "xmark", role: .destructive) { browser.close(item) }
+        Button("Close Tab", systemImage: "xmark", role: .destructive) { browser.userClose(item) }
         TabBatchMenu(browser: browser, tab: item)
         #if os(macOS)
         Button("Reopen Closed Tab") { browser.reopen() }.disabled(!browser.canReopen || item.hidden)
@@ -1002,16 +1027,38 @@ struct TabChip: View {
         return browser.layout.tiles(item.number).isEmpty ? "globe" : "square.grid.2x2"
     }
     var body: some View {
+        #if os(macOS)
+        let pin = item.pinID.isEmpty || item.hidden ? nil : browser.core.pinLabel(item.pinID, title: item.title)
+        let pinTitle = pin?.title ?? ""
+        let label = item.tabName.isEmpty && !pinTitle.isEmpty ? pinTitle : item.label
+        let count = pin?.count ?? 0
+        #else
+        let label = item.label
+        let count = 0
+        #endif
         HStack(spacing: 5) {
             Button { browser.clickTab(item) } label: {
                 HStack(spacing: 6) {
-                    if item.tabIcon.isEmpty { Image(systemName: icon).frame(width: 16) }
-                    else { Text(item.tabIcon).lineLimit(1).frame(width: 22) }
-                    if !collapsed { Text(item.label).lineLimit(1).truncationMode(.tail) }
+                    if !collapsed || count == 0 {
+                        if item.tabIcon.isEmpty { Image(systemName: icon).frame(width: 16) }
+                        else { Text(item.tabIcon).lineLimit(1).frame(width: 22) }
+                    }
+                    if !collapsed { Text(label).lineLimit(1).truncationMode(.tail) }
+                    #if os(macOS)
+                    if let pin, count != 0 {
+                        if count < 0 { Circle().fill(Color.accentColor).frame(width: 8, height: 8) }
+                        else {
+                            Text(pin.badge).font(.caption2.bold()).monospacedDigit().fixedSize()
+                                .foregroundStyle(.white).padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
+                                .background(Color.accentColor, in: Capsule())
+                        }
+                    }
+                    #endif
                 }
                 .frame(maxWidth: .infinity, minHeight: 24, alignment: collapsed ? .center : .leading)
                 .contentShape(Rectangle())
-            }.accessibilityLabel(item.label)
+            }.accessibilityLabel(label)
+                .accessibilityValue(count == 0 ? "" : count < 0 ? "Unread" : "\(count) unread")
                 .accessibilityAddTraits(browser.stripSelection(item) ? .isSelected : [])
                 #if DEBUG && os(macOS)
                 .background(TabProbe(tab: item, part: .button).allowsHitTesting(false))
@@ -1020,7 +1067,7 @@ struct TabChip: View {
                 #if os(macOS)
                 TabSpeaker(tab: item)
                 #endif
-                Button { browser.close(item) } label: { Image(systemName: "xmark").frame(width: 22, height: 24) }
+                Button { browser.userClose(item) } label: { Image(systemName: "xmark").frame(width: 22, height: 24) }
                     .accessibilityLabel("Close \(item.label)")
             }
         }
@@ -1212,7 +1259,7 @@ private struct LibraryPanel: View {
                     Menu { TabActions(browser: browser, item: item) } label: {
                         Image(systemName: "ellipsis.circle")
                     }.accessibilityLabel("Tab Actions")
-                    Button("Close", systemImage: "xmark") { browser.close(item) }.labelStyle(.iconOnly)
+                    Button("Close", systemImage: "xmark") { browser.userClose(item) }.labelStyle(.iconOnly)
                 }.buttonStyle(.borderless)
             }
         }
@@ -1376,6 +1423,12 @@ private struct LibraryPanel: View {
                 Toggle("Open new tabs next to the current tab", isOn: preference(\.newTabsNextToCurrent))
                 Toggle("Keep small windows above other windows", isOn: preference(\.smallWindowsAbove))
                 Toggle("Return to the opening tab on close", isOn: preference(\.returnToOpener))
+                Toggle("Show unread counts from pinned tab titles", isOn: preference(\.unreadBadges))
+                Picker("Closing a pinned tab", selection: preference(\.pinnedClose)) {
+                    Text("Unload and Return to Pinned Page").tag("reset")
+                    Text("Unload Current Page").tag("unload")
+                    Text("Close Tab").tag("close")
+                }
                 Picker("Switch to an open page", selection: preference(\.switchToOpen)) {
                     Text("Off").tag("off")
                     Text("In This Window").tag("window")
@@ -1477,7 +1530,7 @@ struct BrowserCommands: Commands {
             #endif
             Button("Reopen Closed Tab") { browser?.reopen() }.keyboardShortcut("t", modifiers: [.command, .shift])
                 .disabled(browser?.canReopen != true)
-            Button("Close Tab") { if let browser { browser.close(browser.active) } }.keyboardShortcut("w")
+            Button("Close Tab") { if let browser { browser.userClose(browser.active) } }.keyboardShortcut("w")
         }
         #if os(macOS)
         desktopCommands

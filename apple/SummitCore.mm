@@ -343,12 +343,27 @@ static std::string ContainerLabel(const std::vector<SpaceEntry>& spaces, uint32_
     return {};
 }
 
+#if TARGET_OS_OSX
+@implementation SummitPinLabel
+- (instancetype)initWithPin:(const Pin&)pin title:(NSString *)title showUnread:(BOOL)enabled
+{
+    if (!(self = [super init])) return nil;
+    auto parsed = enabled ? ParseUnreadTitle(Native(title)) : UnreadTitle { 0, Native(title) };
+    _title = String(pin.title.empty() ? parsed.title : pin.title);
+    _count = parsed.count;
+    _badge = String(UnreadBadgeText(parsed.count));
+    return self;
+}
+@end
+#endif
+
 @implementation SummitPin
 - (instancetype)initWithRow:(const PlacedPin&)row spaces:(const std::vector<SpaceEntry>&)spaces
 {
     if (!(self = [super init])) return nil;
     const auto& pin = row.pin;
     _page = [[SummitPage alloc] initWithAddress:String(pin.url) title:String(PinLabel(pin))];
+    _customName = String(pin.title);
     _page.pinID = String(row.id);
     _favorite = row.space == kFavorites;
     _page.space = _favorite ? @"" : String(row.space);
@@ -1483,6 +1498,99 @@ return true;
     [self save];
     return String(id);
 }
+
+#if TARGET_OS_OSX
++ (BOOL)leavesPinnedSite:(NSString *)address destination:(NSString *)destination
+{
+    return LeavesPinnedSite(Native(address), Native(destination));
+}
+
+- (BOOL)unreadBadges { return _profile.tabPreferences.unreadBadges; }
+- (void)setUnreadBadges:(BOOL)value { _profile.tabPreferences.unreadBadges = value; [self save]; }
+
+- (BOOL)showsUnreadForPin:(NSString *)identifier
+{
+    auto found = _profile.pins.find(Native(identifier));
+    if (found == _profile.pins.end() || found->second.folder) return NO;
+    return self.unreadBadges && !_profile.tabPreferences.unreadBadgesOff.contains(AddressHost(found->second.url));
+}
+
+- (void)showUnread:(BOOL)enabled forPin:(NSString *)identifier
+{
+    auto found = _profile.pins.find(Native(identifier));
+    if (!_writable || found == _profile.pins.end() || found->second.folder) return;
+    auto site = AddressHost(found->second.url);
+    if (site.empty()) return;
+    auto& off = _profile.tabPreferences.unreadBadgesOff;
+    if (enabled) off.erase(site);
+    else off.insert(site);
+    [self save];
+}
+
+- (SummitPinLabel *)pinLabel:(NSString *)identifier title:(NSString *)title
+{
+    auto found = _profile.pins.find(Native(identifier));
+    if (found == _profile.pins.end() || found->second.folder) return nil;
+    return [[SummitPinLabel alloc] initWithPin:found->second title:title showUnread:[self showsUnreadForPin:identifier]];
+}
+
+- (NSString *)pinnedClose { return String(PinnedCloseName(ParsePinnedClose(_profile.tabPreferences.pinnedClose))); }
+- (void)setPinnedClose:(NSString *)value
+{
+    _profile.tabPreferences.pinnedClose = PinnedCloseName(ParsePinnedClose(Native(value)));
+    [self save];
+}
+
+- (SummitPinAction)pinActionWhenUnloaded:(BOOL)unloaded atTarget:(BOOL)atTarget
+{
+    switch (DecideTabClose(true, ParsePinnedClose(_profile.tabPreferences.pinnedClose), unloaded, atTarget)) {
+    case CloseAction::Reset: return SummitPinActionReset;
+    case CloseAction::Unload: return SummitPinActionUnload;
+    case CloseAction::Close: return SummitPinActionClose;
+    }
+}
+
+- (BOOL)savePinPage:(SummitPage *)page customName:(NSString *)name
+{
+    if (!_writable || !page.pinID.length) return NO;
+    auto found = _profile.pins.find(Native(page.pinID));
+    if (found == _profile.pins.end() || found->second.folder) return NO;
+    auto spaces = OrderedSpaces(_profile.spaces, _profile.spaceContainers);
+    auto container = ContainerLabel(spaces, page.container);
+    if ((page.container && container.empty()) || container != found->second.container) return NO;
+    // Validate a copy so a rejected address cannot delete the saved pin.
+    PinMap change { *found };
+    auto& pin = change.begin()->second;
+    auto address = Native(page.address);
+    if (name) {
+        pin.title = CleanTabName(Native(name));
+        if (pin.url != address) pin.pageTitle.clear();
+    } else pin.pageTitle = Native(page.title);
+    pin.url = address;
+    if (pin.url.empty() || SyncAuthorizationURL(pin.url) || !PinTravels(pin)) return NO;
+    NormalizePins(change);
+    if (change.empty()) return NO;
+    found->second = std::move(pin);
+    [self save];
+    return YES;
+}
+
+- (BOOL)updatePin:(SummitPage *)page privateMode:(BOOL)hidden
+{
+    return !hidden && [self savePinPage:page customName:nil];
+}
+
+- (BOOL)editPin:(SummitPin *)pin name:(NSString *)name address:(NSString *)address
+{
+    auto found = _profile.pins.find(Native(pin.page.pinID));
+    if (!pin.available || found == _profile.pins.end() || found->second.url != Native(pin.page.address)
+        || found->second.title != Native(pin.customName)) return NO;
+    auto page = [[SummitPage alloc] initWithAddress:String(WebActionURL(Native(address))) title:@""];
+    page.pinID = pin.page.pinID;
+    page.container = pin.page.container;
+    return [self savePinPage:page customName:name];
+}
+#endif
 
 - (BOOL)addPinFolder:(NSString *)title space:(NSString *)space favorite:(BOOL)favorite
 {

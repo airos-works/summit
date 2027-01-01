@@ -17,6 +17,18 @@ typedef NS_ENUM(NSInteger, SummitLoadStart) {
 @end
 
 #if TARGET_OS_OSX
+typedef NS_ENUM(NSInteger, SummitPinAction) {
+    SummitPinActionClose,
+    SummitPinActionReset,
+    SummitPinActionUnload,
+};
+
+@interface SummitPinLabel : NSObject
+@property(nonatomic, readonly) NSString *title;
+@property(nonatomic, readonly) NSInteger count;
+@property(nonatomic, readonly) NSString *badge;
+@end
+
 // Immutable so the window's last choices can be shared by several tabs.
 @interface SummitViewport : NSObject
 + (NSArray<NSString *> *)devices;
@@ -126,6 +138,7 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 
 @interface SummitPin : NSObject
 @property(nonatomic, readonly) SummitPage *page;
+@property(nonatomic, readonly) NSString *customName;
 @property(nonatomic, readonly) BOOL favorite;
 @property(nonatomic, readonly) BOOL folder;
 @property(nonatomic, readonly) BOOL available;
@@ -296,6 +309,16 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 - (NSArray<NSNumber *> *)idlePages:(NSArray<SummitMemoryTab *> *)pages now:(int64_t)now
     used:(uint64_t)used warning:(NSInteger)warning;
 #if TARGET_OS_OSX
+@property(nonatomic, copy) NSString *pinnedClose;
+@property(nonatomic) BOOL unreadBadges;
++ (BOOL)leavesPinnedSite:(NSString *)address destination:(NSString *)destination;
+- (BOOL)showsUnreadForPin:(NSString *)identifier;
+- (void)showUnread:(BOOL)enabled forPin:(NSString *)identifier;
+- (nullable SummitPinLabel *)pinLabel:(NSString *)identifier title:(NSString *)title;
+- (SummitPinAction)pinActionWhenUnloaded:(BOOL)unloaded atTarget:(BOOL)atTarget
+    NS_SWIFT_NAME(pinAction(unloaded:atTarget:));
+- (BOOL)updatePin:(SummitPage *)page privateMode:(BOOL)hidden;
+- (BOOL)editPin:(SummitPin *)pin name:(NSString *)name address:(NSString *)address;
 + (uint64_t)footprint:(int32_t)process;
 + (NSString *)pictureScript;
 + (NSString *)soundSite:(NSString *)address;
