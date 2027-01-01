@@ -313,6 +313,13 @@ class Browser private constructor(private val appContext: Context) {
   internal val offTheRecord by lazy { OffTheRecord.get(this, appContext) }
   internal fun askingOffTheRecord(tab: Tab) = offTheRecord.asking(tab)
 
+  /**
+   * A site has answered in the tab at least once: lastCommittedUrl is the last that did. Not yet one that waits, was
+   * stopped before, or has not begun to load.
+   */
+  internal fun hasAnswered(tab: Tab) = !tab.neverAnswered &&
+    (tab.lastCommittedUrl.isNotEmpty() || !tab.url.startsWith("https://"))
+
   /** The tab's site has answered, and no question stands in its place: only then do closed and archived tabs keep its address. */
   internal fun answered(tab: Tab) = !tab.awaitingResponse && !tab.neverAnswered && !offTheRecord.asking(tab)
   private val backgroundDiscard = Runnable {
@@ -795,7 +802,7 @@ class Browser private constructor(private val appContext: Context) {
         val url = if (tab.awaitingResponse) tab.lastCommittedUrl.ifEmpty { tab.url } else tab.url
         put(JSONObject().put("url", url).put("title", if (tab.awaitingResponse) "" else tab.title)
           .put("name", tab.name).put("icon", tab.emblem).put("group", grouped.indexOf(tab.group) + 1)
-          .put("lastUsed", if (tab.neverAnswered || (tab.awaitingResponse && tab.lastCommittedUrl.isEmpty())) 0 else tab.lastUsed)
+          .put("lastUsed", if (hasAnswered(tab)) tab.lastUsed else 0)
           .put("state", Tab.textOf(tab.sessionState()))
           .put("container", tab.container?.id ?: 0)
           .put("space", tab.space).put("pinId", tab.pinId)
@@ -835,7 +842,11 @@ class Browser private constructor(private val appContext: Context) {
     tab.openerCommand = openerCommand
     tab.extensionWindow = extensionWindow
     tab.app = app
-    if (!unrecorded) tab.state = state
+    if (!unrecorded && state != null) {
+      tab.state = state
+      // Opened again with its list: it had been answered.
+      tab.lastCommittedUrl = url
+    }
     // A new Tor tab shows the Tor page, which has a search field of its own once tor is connected.
     tab.focusAddress = select && !tor && (url.isEmpty() || url == "about:blank")
     // Opened from a tab in a group: in it too, as in Chrome.
