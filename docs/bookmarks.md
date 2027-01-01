@@ -1266,7 +1266,8 @@ uses it; bookmarks and history stay with `BookmarkIO`.
   32 MB and 20,000 entries, 500 open tabs in one import, names as plain text in
   one line, only http and https pages, addresses without a password; what is
   left out is counted and said. The import opens tabs unloaded. On desktop,
-  choose **Arc, from a file** in Import from Another Browser. Select or
+  choose **Arc, from a file** (Linux: **Arc, from its file**) in Import from
+  Another Browser. Select or
   drop the file, review the counts and choose what to import. The result
   offers Undo Import. On Android, use **Space options › Import from Arc**
   in the tab screen. On a Mac, look in `~/Library/Application Support/Arc`.

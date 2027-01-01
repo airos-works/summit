@@ -13,11 +13,12 @@ namespace summit::desktop {
 
 bool SidebarFile::wanted() { return summit::PinsWanted(); }
 
-std::string SidebarFile::label() { return std::string("Arc, from a file (") + importing::kSidebarFile + ")"; }
+std::string SidebarFile::label() { return std::string("Arc, from its file"); }
 
 std::string SidebarFile::about()
 {
-    return std::string("Choose Arc’s file ") + importing::kSidebarFile + ", or drop it on this window. Nothing changes before you press Import.";
+    return std::string("Choose Arc’s file ") + importing::kSidebarFile + " or the list it exports, " + importing::kSidebarList
+        + ", or drop it on this window. Nothing changes before you press Import.";
 }
 
 std::string SidebarFile::places() { return std::string(importing::kSidebarPlaceOnMac) + ".\n" + importing::kSidebarPlaceOnWindows + "."; }
@@ -31,7 +32,7 @@ std::shared_ptr<SidebarFile> SidebarFile::open(const std::string& path, std::fun
         std::function<void()> done;
     };
     std::thread([path, reading = new Read { file, {}, std::move(read) }] {
-        reading->sidebar = importing::ReadSidebarFile(path);
+        reading->sidebar = importing::ReadSidebarFile(path, &reading->file->fProblem);
         g_idle_add_once([](gpointer data) {
             std::unique_ptr<Read> reading(static_cast<Read*>(data));
             auto& file = *reading->file;
@@ -44,6 +45,20 @@ std::shared_ptr<SidebarFile> SidebarFile::open(const std::string& path, std::fun
         }, reading);
     }).detach();
     return file;
+}
+
+std::string SidebarFile::problem() const
+{
+    return (fProblem.empty() ? std::string("There is nothing in this file to import.") : fProblem) + " Nothing was changed.";
+}
+
+bool SidebarFile::hasOption(size_t option, const Choice& choice) const
+{
+    if (!fSidebar)
+        return false;
+    if (option == 0)
+        return fSidebar->list;
+    return choice.parts[1] && !importing::ProfilesForContainers(chosen(choice), Browser::shared().profile().spaces).empty();
 }
 
 std::vector<std::string> SidebarFile::profiles() const
@@ -64,6 +79,7 @@ importing::Sidebar SidebarFile::chosen(const Choice& choice) const
     chosen.favorites = choice.parts[0];
     chosen.spaces = choice.parts[1];
     chosen.open = choice.parts[2];
+    chosen.asOpen = choice.options[0];
     return importing::ChooseSidebar(*fSidebar, chosen);
 }
 
@@ -71,7 +87,7 @@ size_t SidebarFile::count(size_t part, const Choice& choice) const
 {
     if (!fSidebar)
         return 0;
-    const auto all = importing::ListSidebar(chosen({ choice.profiles, { true, true, true } }), {});
+    const auto all = importing::ListSidebar(chosen({ choice.profiles, { true, true, true }, choice.options }), {});
     return part == 0 ? all.Favorites() : part == 1 ? all.Spaces() : all.Open();
 }
 
@@ -83,7 +99,7 @@ std::string SidebarFile::partLabel(size_t part, const Choice& choice) const
 std::string SidebarFile::text(const Choice& choice) const
 {
     const auto text = importing::ListSidebar(chosen(choice), Browser::shared().profile().spaces).Text();
-    return text.empty() ? "Nothing is chosen." : text;
+    return (fSidebar->list ? std::string(importing::kListNote) + "\n" : std::string()) + (text.empty() ? "Nothing is chosen." : text);
 }
 
 std::string SidebarFile::summary() const { return importing::ListSidebar(*fSidebar, {}).SpacesText(); }
@@ -104,7 +120,24 @@ void SidebarFile::store(const Choice& choice, uint64_t window)
     browser.saveSession(); // which tabs are open
     auto& profile = browser.profile();
     const bool kept = profile.pinsKept;
-    fDone = importing::StoreSidebar(profile, sidebar, importing::TabsOpenIn(profile), into ? into->activeSpace().id : std::string());
+    std::string left; // why there are no containers
+    if (kept && choice.options[1]) {
+        size_t number = 1;
+        for (const auto& name : importing::ProfilesForContainers(sidebar, profile.spaces)) {
+            // "Arc 2": what the file has is the folder's name, no name of the user's.
+            const auto id = browser.createContainer("Arc " + std::to_string(++number), summit::TemporaryContainerColor(uint32_t(number)), "circle", &left);
+            if (!id)
+                break;
+            fContainers[name] = id;
+        }
+    }
+    fDone = importing::StoreSidebar(profile, sidebar, importing::TabsOpenIn(profile), into ? into->activeSpace().id : std::string(), importing::kMaxSidebarTabs, fContainers);
+    fNotes = fDone.notes;
+    if (!fContainers.empty())
+        fNotes.push_back(fContainers.size() == 1 ? "A container was made for Arc’s second profile. You can rename it in Preferences."
+                                                 : std::to_string(fContainers.size()) + " containers were made for Arc’s other profiles. You can rename them in Preferences.");
+    if (!left.empty())
+        fNotes.push_back("Not every profile got a container: " + left + ". The spaces of those without one share their sign-ins with your other tabs.");
     fMark = ++marks;
     browser.pinsEdited();
     if (into)
@@ -127,10 +160,20 @@ std::string SidebarFile::undo()
     const bool kept = std::any_of(fDone.pins.begin(), fDone.pins.end(), [&](const auto& pin) { return profile.pins.contains(pin.first); })
         || std::any_of(fDone.spaces.begin(), fDone.spaces.end(), [&](const auto& space) { return space.first != summit::kDefaultSpaceID && profile.spaces.contains(space.first); });
     browser.pinsEdited();
+    // The containers made for it, unless a space that stays or another tab is in one.
+    for (const auto& [name, id] : std::exchange(fContainers, {})) {
+        bool used = std::any_of(profile.spaceContainers.begin(), profile.spaceContainers.end(), [&](const auto& space) { return space.second == id; });
+        for (const auto& window : browser.windows())
+            for (const auto& tab : window->tabs())
+                used |= tab->container() == id;
+        if (!used)
+            browser.removeContainer(id);
+    }
     const std::string said = kept ? "The import was undone, except for what you changed or used since."
         : fDone.tabs.empty() ? "The import was undone." : "The import was undone. Its open tabs were closed, except any that you selected since.";
     fMark = fOpened = 0;
     fDone = {};
+    fNotes.clear();
     fSaid.clear();
     return said;
 }

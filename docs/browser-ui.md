@@ -708,8 +708,11 @@ which starts the press-again notice for an "ask" key. The editor is
 change, also the commands that lose theirs, before it changes any. Keys that the
 system or Summit keeps are left out and named, such as Arc’s Control+1 to 9 for
 spaces where these switch tabs. What was chosen for pages stays. Reset All goes
-back to Summit’s keys, not to ones you had set before. On air/OS the button is
-beside Reset All.
+back to Summit’s keys, not to ones you had set before. On air/OS, GNOME and KDE
+the button is beside Reset All. On Linux a command that has Ctrl+Shift+= wins over
+Zoom In where + is on the same key; Ctrl+= still zooms (`plusKey()` in
+GNOME, `ExtensionShortcutFilter` in KDE). Keys that GNOME’s settings use are left
+out as well.
 
 On Linux (GNOME and KDE, [linux.md](linux.md) "Keyboard shortcuts") the
 same page and keys, kept in the same profile entry. There a page gets only

@@ -15,6 +15,8 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QHBoxLayout>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QHeaderView>
 #include <QKeySequenceEdit>
 #include <QLabel>
@@ -148,6 +150,58 @@ void showShortcutRow(QWidget* pages, std::string_view id)
     }
 }
 
+// "Use Arc's shortcuts" (#1373): what would change, before anything does.
+static bool useArcKeys(QWidget* parent)
+{
+    auto& settings = Browser::shared().profile().shortcuts;
+    const auto plan = shortcuts::PlanArcPreset(settings, hasShortcutRow);
+    if (plan.changes.empty() && plan.left.empty()) {
+        QMessageBox::information(parent, QStringLiteral("Use Arc’s Shortcuts"), QStringLiteral("Summit has Arc’s keys for every command that can have them."));
+        return false;
+    }
+    QDialog dialog(parent);
+    dialog.setWindowTitle(QStringLiteral("Use Arc’s Shortcuts"));
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* about = new QLabel(plan.changes.empty() ? QStringLiteral("Nothing would change. These are left as they are:")
+                                                  : QStringLiteral("These keys change. Reset All gives every command its own keys back."), &dialog);
+    about->setWordWrap(true);
+    layout->addWidget(about);
+    auto* list = new QTreeWidget(&dialog);
+    list->setRootIsDecorated(false);
+    list->setHeaderLabels({ QStringLiteral("Command"), QStringLiteral("Now"), QStringLiteral("Then") });
+    list->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    list->setAccessibleName(QStringLiteral("Keys that change"));
+    for (const auto& change : plan.changes)
+        new QTreeWidgetItem(list, { qt(Label(change.id)), qt(KeysLabel(change.from)), qt(KeysLabel(change.to)) });
+    // Why a key is left out, in full below the list: each reason once.
+    std::vector<std::pair<std::string, QStringList>> reasons;
+    for (const auto& left : plan.left) {
+        new QTreeWidgetItem(list, { qt(Label(left.id)), qt(KeysLabel(shortcuts::ShortcutFor(settings, left.id))), QStringLiteral("Left as it is") });
+        auto found = std::find_if(reasons.begin(), reasons.end(), [&](const auto& reason) { return reason.first == left.why; });
+        if (found == reasons.end())
+            found = reasons.insert(reasons.end(), { left.why, {} });
+        found->second << qt(KeysLabel(left.keys));
+    }
+    layout->addWidget(list, 1);
+    for (const auto& [why, keys] : reasons) {
+        auto* label = new QLabel(QStringLiteral("Left out: %1. %2").arg(keys.join(QStringLiteral(", ")), qt(why)), &dialog);
+        label->setTextFormat(Qt::PlainText);
+        label->setWordWrap(true);
+        layout->addWidget(label);
+    }
+    auto* buttons = new QDialogButtonBox(plan.changes.empty() ? QDialogButtonBox::Close : QDialogButtonBox::Cancel, &dialog);
+    if (!plan.changes.empty())
+        buttons->addButton(QStringLiteral("&Use Them"), QDialogButtonBox::AcceptRole)->setDefault(true);
+    layout->addWidget(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    dialog.resize(dialog.fontMetrics().averageCharWidth() * 90, dialog.fontMetrics().lineSpacing() * 26);
+    if (dialog.exec() != QDialog::Accepted)
+        return false;
+    settings = plan.settings;
+    return true;
+}
+
 QWidget* shortcutsPage(QWidget* parent)
 {
     auto* page = new QWidget(parent);
@@ -189,6 +243,8 @@ QWidget* shortcutsPage(QWidget* parent)
     row->addWidget(clear);
     row->addWidget(reset);
     row->addStretch();
+    auto* arc = new QPushButton(QStringLiteral("Use &Arc’s Shortcuts…"), page);
+    row->addWidget(arc);
     row->addWidget(resetAll);
     layout->addLayout(row);
     auto* pageRow = new QHBoxLayout;
@@ -321,6 +377,10 @@ QWidget* shortcutsPage(QWidget* parent)
         const auto id = selectedId();
         shortcuts::Reset(Browser::shared().profile().shortcuts, id);
         saved(Label(id) + " has its own keys again.");
+    });
+    QObject::connect(arc, &QPushButton::clicked, page, [page, saved] {
+        if (useArcKeys(page))
+            saved("Summit uses Arc’s shortcuts now.");
     });
     QObject::connect(resetAll, &QPushButton::clicked, page, [page, saved] {
         if (QMessageBox::question(page, QStringLiteral("Reset All Shortcuts?"), QStringLiteral("Every command gets its own keys back."),

@@ -48,7 +48,7 @@ struct ImportWindow : std::enable_shared_from_this<ImportWindow> {
     // A sidebar's file (#1039): null without the profile's pins.
     std::shared_ptr<SidebarFile> sidebar;
     GtkWidget *sidebarGroup = nullptr, *sidebarFile = nullptr, *partGroup = nullptr, *contentGroup = nullptr, *undoRow = nullptr;
-    std::vector<GtkWidget*> profiles, parts, contents;
+    std::vector<GtkWidget*> profiles, parts, options, contents;
     bool reading = false, updating = false;
 
     const importing::Source* chosen() const
@@ -105,6 +105,12 @@ struct ImportWindow : std::enable_shared_from_this<ImportWindow> {
             add(profiles);
         for (size_t i = 0; i < std::size(SidebarFile::kParts); ++i)
             add(parts);
+        for (size_t i = 0; i < std::size(SidebarFile::kOptions); ++i) {
+            add(options);
+            adw_preferences_row_set_title(ADW_PREFERENCES_ROW(options[i]), SidebarFile::kOptions[i]);
+            adw_switch_row_set_active(ADW_SWITCH_ROW(options[i]), FALSE);
+        }
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(options[1]), SidebarFile::kContainersNote);
         adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(partGroup));
         contentGroup = adw_preferences_group_new();
         adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(contentGroup), "What the File Brings");
@@ -117,6 +123,8 @@ struct ImportWindow : std::enable_shared_from_this<ImportWindow> {
             choice.profiles.push_back(adw_switch_row_get_active(ADW_SWITCH_ROW(profiles[i])));
         for (size_t i = 0; i < parts.size(); ++i)
             choice.parts[i] = adw_switch_row_get_active(ADW_SWITCH_ROW(parts[i]));
+        for (size_t i = 0; i < options.size(); ++i)
+            choice.options[i] = gtk_widget_get_visible(options[i]) && adw_switch_row_get_active(ADW_SWITCH_ROW(options[i]));
         return choice;
     }
     void updateSidebar()
@@ -133,6 +141,8 @@ struct ImportWindow : std::enable_shared_from_this<ImportWindow> {
         adw_action_row_set_subtitle(ADW_ACTION_ROW(sidebarFile), sidebar ? "" : SidebarFile::places().c_str());
         if (!on || !sidebar)
             return;
+        for (size_t i = 0; i < options.size(); ++i)
+            gtk_widget_set_visible(options[i], sidebar->hasOption(i, choice()));
         const auto what = choice();
         const auto names = sidebar->profiles();
         for (size_t i = 0; i < profiles.size(); ++i) {
@@ -160,13 +170,14 @@ struct ImportWindow : std::enable_shared_from_this<ImportWindow> {
     void chooseSidebar()
     {
         auto* chooser = gtk_file_dialog_new();
-        gtk_file_dialog_set_title(chooser, "Choose Arc’s StorableSidebar.json");
+        gtk_file_dialog_set_title(chooser, "Choose Arc’s File");
         auto* filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
         for (const char* suffix : { "json", "" }) {
             auto* filter = gtk_file_filter_new();
             gtk_file_filter_set_name(filter, *suffix ? "Arc’s sidebar" : "All files");
             if (*suffix)
-                gtk_file_filter_add_suffix(filter, suffix);
+                for (const char* each : { suffix, "md" })
+                    gtk_file_filter_add_suffix(filter, each);
             else
                 gtk_file_filter_add_pattern(filter, "*");
             g_list_store_append(filters, filter);
@@ -203,7 +214,7 @@ struct ImportWindow : std::enable_shared_from_this<ImportWindow> {
     }
     void sidebarRead(std::shared_ptr<SidebarFile> file)
     {
-        std::string said = SidebarFile::kNoSidebar;
+        std::string said = file->problem();
         if (file->good()) {
             sidebar = std::move(file);
             said = "The file was read. " + sidebar->summary() + ".";
@@ -211,6 +222,8 @@ struct ImportWindow : std::enable_shared_from_this<ImportWindow> {
             for (auto* rows : { &profiles, &parts })
                 for (auto* row : *rows)
                     adw_switch_row_set_active(ADW_SWITCH_ROW(row), TRUE);
+            for (auto* row : options)
+                adw_switch_row_set_active(ADW_SWITCH_ROW(row), FALSE);
             updating = false;
         } else
             adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(sidebarGroup), said.c_str());
