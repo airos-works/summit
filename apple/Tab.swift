@@ -53,6 +53,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     var use = TabUse()
     #if os(iOS)
     private(set) var pull: PullToReload?
+    var printOnFinish = false
     #endif
     private var observations: [NSKeyValueObservation] = []
     private var original: SummitPage?
@@ -106,6 +107,12 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         return page
     }
 
+    var canExport: Bool {
+        guard let page, !SummitCore.isSyncAuthorization(page.address), let web = existingView,
+              !loading, !web.isLoading, failure == nil, browser?.active === self else { return false }
+        return reader || web.url?.absoluteString == page.address
+    }
+
     var view: WKWebView {
         if let existingView { return existingView }
         let configuration = suppliedConfiguration ?? WKWebViewConfiguration()
@@ -134,6 +141,9 @@ final class Tab: NSObject, ObservableObject, Identifiable {
             configuration.userContentController = WKUserContentController()
         }
         FieldChooser.install(configuration.userContentController, tab: self)
+        #if os(iOS)
+        PagePrintRequest.install(configuration.userContentController, tab: self)
+        #endif
         suppliedConfiguration = nil
         let web = WKWebView(frame: .zero, configuration: configuration)
         existingView = web
@@ -190,6 +200,12 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         if progress != nextProgress { progress = nextProgress }
         if back != nextBack { back = nextBack }
         if forward != nextForward { forward = nextForward }
+        #if os(iOS)
+        if !loading && printOnFinish {
+            printOnFinish = false
+            MobilePrintJob.begin(self, save: false, fromPage: true)
+        }
+        #endif
         #if os(macOS)
         // BrowserCommands observes the focused Browser. Refresh its menu
         // validation when a navigation finishes without a change of focus.
@@ -264,6 +280,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     func dispose() {
         cancelResend()
         #if os(iOS)
+        MobilePrintJob.cancel(self)
         pull?.detach()
         pull = nil
         #endif
@@ -629,6 +646,9 @@ extension Tab: WKNavigationDelegate {
         postPage = pendingPost
         pendingPost = false
         use.navigated()
+        #if os(iOS)
+        MobilePrintJob.cancel(self)
+        #endif
         #if os(macOS)
         browser?.focusSubmittedPage(self)
         if let url = webView.url, SummitCore.isSyncAuthorization(url.absoluteString) {

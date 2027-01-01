@@ -82,6 +82,9 @@ struct BrowserView: View {
     @Environment(\.scenePhase) private var phase
     var body: some View {
         Chrome(browser: browser, tab: browser.active)
+            #if os(iOS)
+            .modifier(PrintExport(browser: browser))
+            #endif
             .overlay(alignment: .bottom) { CloseNotice(browser: browser) }
             #if os(macOS)
             .overlay(alignment: .bottom) { CaptureProgress(browser: browser) }
@@ -723,6 +726,7 @@ private struct Chrome: View {
                     tab.desktop.toggle()
                     tab.reloadAfterSettingChange()
                 }
+                PrintActions(tab: tab)
                 #else
                 Button("Print…", systemImage: "printer") { printPage(tab.view) }
                 #endif
@@ -1474,6 +1478,10 @@ struct BrowserCommands: Commands {
         }
         #if os(macOS)
         desktopCommands
+        #else
+        CommandGroup(replacing: .printItem) {
+            if let tab = browser?.active { PrintActions(tab: tab) }
+        }
         #endif
         CommandMenu("Bookmarks") {
             if let browser { BookmarkMenu(browser: browser, tab: browser.active) }

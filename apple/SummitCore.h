@@ -229,6 +229,10 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 
 // One owner on the main actor. Only the core writer touches its snapshots.
 @interface SummitCore : NSObject
+#if TARGET_OS_IOS
++ (NSString *)paperScript;
++ (CGSize)paperSize:(NSString *)hint fallback:(CGSize)fallback;
+#endif
 @property(nonatomic, readonly, nullable) NSURL *extensionDirectory;
 @property(nonatomic, readonly, nullable) NSURL *filterDirectory;
 - (instancetype)initWithFolder:(NSURL *)folder;

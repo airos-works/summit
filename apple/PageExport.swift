@@ -66,12 +66,6 @@ private final class PageSavePanel: NSObject {
 }
 
 extension Tab {
-    var canExport: Bool {
-        guard let page, !SummitCore.isSyncAuthorization(page.address), let web = existingView,
-              !loading, !web.isLoading, failure == nil, browser?.active === self else { return false }
-        return reader || web.url?.absoluteString == page.address
-    }
-
     func exportPage(_ format: PageFormat) async throws -> Data {
         guard canExport, let web = existingView else { throw CocoaError(.fileReadUnknown) }
         let generation = document

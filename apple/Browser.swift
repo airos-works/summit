@@ -413,6 +413,9 @@ final class Browser: NSObject, ObservableObject {
         for window in profile.browsers { window.objectWillChange.send() }
     }
     @Published var active: Tab!
+    #if os(iOS)
+    @Published var printedPDF: PrintedPDF?
+    #endif
     @Published var panel: Panel?
     @Published var extensionPopup: ExtensionPopup? {
         didSet { if oldValue?.id != extensionPopup?.id { oldValue?.close() } }
@@ -720,6 +723,7 @@ final class Browser: NSObject, ObservableObject {
             #endif
             if let resend, resend.tab !== tab { resend.answer(false) }
             #if os(iOS)
+            if let previous { MobilePrintJob.cancel(previous) }
             previous?.pull?.cancel()
             #endif
             let now = TabUse.now

@@ -130,6 +130,27 @@ video in full screen. Check that ordinary scrolling and pinch zoom still
 work. The simulator smoke test calls the release handler on a real page.
 It does not simulate the finger movement.
 
+### Printing on iPhone and iPad
+
+Choose **More → Print** (⌘P) for the system print dialog or **Save as PDF**
+(⇧⌘S) to choose a location in Files. Both use WebKit's paginated print
+layout. An offline reading copy uses the continuous web page instead.
+Try a receipt that hides its navigation when printed, and an article with
+forced page breaks. Test portrait and landscape and compare the result on
+paper with the PDF. Summit uses the same
+[`@page` paper selection](../src/core/PrintPaper.h) as Android. The PDF
+uses this size directly. In the system dialog, check Paper Size before
+printing. The available paper depends on the printer and iPadOS can
+default to regional paper when no printer is selected. Private tabs supply “Private
+page” as the job name. The printed contents can still identify a page.
+
+The active main document can request the system dialog via
+`window.print()`. The app requires two quiet seconds after closing it
+before accepting another page request. A tab change or new document
+cancels a pending request. The iOS hook is asynchronous and covers the
+top document only. A print request from a subframe and the extension
+`tabs.print()` API remain separate Android features.
+
 ### Signing and TestFlight for iPhone and iPad
 
 CI builds an unsigned archive. Keep signing local. Once the paid membership

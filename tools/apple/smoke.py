@@ -75,6 +75,12 @@ class Fixture(BaseHTTPRequestHandler):
             agent = html.escape(self.headers.get('User-Agent', ''))
             body = (f'<!doctype html><title>Viewport</title><p>{agent}</p>'
                     '<form method="POST"><input name="item" value="apple"></form>').encode()
+        if self.path == '/print':
+            body = b'''<!doctype html><title>Trip / Plan</title>
+                <style>@page { size: letter landscape }
+                @media print { nav { display: none } article { break-before: page } }</style>
+                <script>window.print();window.print()</script>
+                <nav>ScreenOnly</nav><h1>North</h1><article>South</article>'''
         if self.path.startswith('/tile/') and self.path[6:] in ('1', '2', '3', '4'):
             title = 'Page ' + self.path[6:]
             body = f'<!doctype html><title>{title}</title><h1>{title}</h1>'.encode()
@@ -231,7 +237,9 @@ def main():
         udid = device['udid']
         boot = device['state'] == 'Shutdown'
         try:
-            simulator('bootstatus', udid, '-b', timeout=300)
+            # The hosted iPad can spend over five minutes migrating OS
+            # data on first boot. Keep the app's execution deadline separate.
+            simulator('bootstatus', udid, '-b', timeout=600)
             check(args.sdk, udid, filters=args.filters, sync=sync, stores=args.stores)
         except (SystemExit, subprocess.SubprocessError) as error:
             failures.append(device['name'])

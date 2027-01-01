@@ -9,6 +9,7 @@
 #include "core/MemorySaver.h"
 #include "core/FormResend.h"
 #include "core/PullToReload.h"
+#include "core/PrintPaper.h"
 #include "core/TabHygiene.h"
 #include "core/WindowTabs.h"
 #include "core/TabOrganizer.h"
@@ -891,6 +892,15 @@ static memory::Budget DeviceBudget(const Profile& profile)
 }
 
 + (BOOL)isAttachment:(NSString *)field { return IsAttachmentDisposition(Native(field)); }
+
+#if TARGET_OS_IOS
++ (NSString *)paperScript { return String(printing::kPaperScript); }
++ (CGSize)paperSize:(NSString *)hint fallback:(CGSize)fallback
+{
+    printing::ApplySize(Native(hint), fallback);
+    return fallback;
+}
+#endif
 
 + (NSString *)filename:(NSString *)name number:(NSUInteger)number
 {

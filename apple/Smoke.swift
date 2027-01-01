@@ -1230,6 +1230,73 @@ extension Browser {
     }
     #endif
 
+    #if os(iOS)
+    private func checkPrinting(port: UInt16) async throws {
+        let original = active!
+        let page = newTab(hidden: true)
+        let web = page.view
+        var previews = 0
+        var valid = false
+        defer {
+            MobilePrintJob.inspectPreview = nil
+            select(original)
+            close(page)
+        }
+        let expected = CGSize(width: 792, height: 612)
+        MobilePrintJob.inspectPreview = { controller, paper in
+            previews += 1
+            valid = paper == expected && controller.printInfo?.jobName == "Private page"
+                && controller.printInfo?.orientation == .landscape
+                && (controller.printFormatter as? UIViewPrintFormatter)?.view === web
+                && controller.printFormatter?.perPageContentInsets.left == 36
+        }
+        page.open("http://127.0.0.1:\(port)/print")
+        for _ in 0..<300 {
+            if web.window != nil, web.title == "Trip / Plan", page.canExport { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard page.canExport, MobilePrintJob.jobName(page) == "Private page" else {
+            print("Print fixture was not ready")
+            throw CocoaError(.fileReadUnknown)
+        }
+        if UIPrintInteractionController.isPrintingAvailable {
+            for _ in 0..<100 {
+                if previews > 0 { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            guard previews == 1, valid else {
+                print("Expected one print request on load", previews, valid)
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            _ = try await web.evaluateJavaScript("window.print()")
+            try await Task.sleep(for: .milliseconds(200))
+            guard previews == 1, valid else {
+                print("Print request failed or repeated", previews, valid, web.window?.isKeyWindow == true)
+                throw CocoaError(.fileReadCorruptFile)
+            }
+        }
+        let hint = try await web.evaluateJavaScript(SummitCore.paperScript(), in: nil, contentWorld: .defaultClient)
+        let size = SummitCore.paperSize(hint as? String ?? "", fallback: CGSize(width: 595, height: 842))
+        guard size == expected, let data = MobilePrintJob.pdf(web, size: size),
+              let pdf = PDFDocument(data: data) else {
+            print("Print paper or PDF failed", size, hint ?? "-")
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        guard pdf.pageCount == 2, pdf.page(at: 0)?.bounds(for: .mediaBox).size == size,
+              pdf.page(at: 0)?.string?.contains("North") == true,
+              pdf.page(at: 1)?.string?.contains("South") == true,
+              pdf.string?.contains("ScreenOnly") == false else {
+            print("Expected two landscape sheets with text", pdf.pageCount, pdf.string ?? "-")
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        MobilePrintJob.begin(page, save: true)
+        select(original)
+        try await Task.sleep(for: .milliseconds(200))
+        guard printedPDF == nil, !page.canExport else { throw CocoaError(.fileReadNoPermission) }
+        print("Paginated PDF verified text, print CSS, paper size, private title and tab switch, previews", previews)
+    }
+    #endif
+
     private func checkFormResend(port: UInt16) async throws {
         let start = active!
         let tab = newTab(hidden: true)
@@ -2282,6 +2349,8 @@ extension Browser {
             try await checkLinkedTabs(port: port)
             try await checkTabActions(port: port)
             try await checkSubmittedFocus(port: port)
+            #else
+            try await checkPrinting(port: port)
             #endif
             try await checkBookmarks(port: port)
             try await checkFormResend(port: port)

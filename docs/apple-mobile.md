@@ -15,7 +15,8 @@ present when they were archived.
 | Groups and panes | Name a tab, add it to a group, collapse the group and switch tabs. In a wide window split two pages and tile four. Try the same group in the sidebar. | Compare the tab list with Android's grid, thumbnail previews, moving and reordering. Check keyboard and pointer input. |
 | Bookmarks | Create a folder on the bookmarks bar. Open the folder in the sidebar, then long press an item to open it in a new tab. Hide sidebar bookmarks in Settings. | Verify tall lists, saved searches, large text and drag targets. |
 | Forms and navigation | Submit a form, reload, cancel and confirm. Try pulling to reload with unsaved edits. Follow an external link with a draft open. | Test physical gestures and keyboard dismissal. Check Find on Page when switching tabs or navigating, and compare hardware shortcuts with Android. |
-| Page actions | Check Reader, the offline reading list, Find, zoom, desktop requests and clean links. | Compare Android's print and PDF actions, translation, capture, source viewer, custom searches, address commands and per-site controls. |
+| Printing | [Print or save a paginated PDF](apple.md#printing-on-iphone-and-ipad). Check the paper size, page breaks, text selection and the name of a private job. | Test a physical printer and the Files picker. Subframe and extension print requests remain open. |
+| Page actions | Check Reader, the offline reading list, Find, zoom, desktop requests and clean links. | Compare translation, capture, source viewer, custom searches, address commands and per-site controls. |
 | Private tabs | Open two private tabs and check a local cookie is shared only until both close. Confirm private history stays out of regular history and Sync. | Check app-switcher snapshots, backgrounding and private downloads on device. |
 
 ## Device and engine tests
