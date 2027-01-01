@@ -22,7 +22,9 @@ Nothing is played. -->
 const query = new URLSearchParams(location.search);
 const video = { contentType: 'video/mp4; codecs="avc1.42E01E"', width: 640, height: 360, bitrate: 800000, framerate: 25 };
 const audio = { contentType: 'audio/mp4; codecs="mp4a.40.2"', channels: '2', bitrate: 128000, samplerate: 44100 };
-const systems = ['org.w3.clearkey', 'com.widevine.alpha', 'com.microsoft.playready', 'com.microsoft.playready.recommendation', 'com.apple.fps', 'com.example.nobody'];
+const recommendation = 'com.microsoft.playready.recommendation';
+const hardware = recommendation + '.3000';
+const systems = ['org.w3.clearkey', 'com.widevine.alpha', 'com.microsoft.playready', recommendation, hardware, 'com.apple.fps', 'com.example.nobody'];
 
 // Each question ends in one line: "yes", "no" or the error's name.
 const capabilities = async (keys, more) => {
@@ -35,8 +37,11 @@ const capabilities = async (keys, more) => {
     if (keys === undefined) return access ? 'yes, with a key system nobody asked for' : 'yes';
     if (!access) return 'yes, without keySystemAccess';
     if (access.keySystem !== keys.keySystem) return 'yes, with ' + access.keySystem;
-    if (!access.getConfiguration().videoCapabilities?.some(track => track.contentType === video.contentType))
+    const tracks = access.getConfiguration().videoCapabilities;
+    if (!tracks?.some(track => track.contentType === wanted.video?.contentType))
       return 'yes, without the requested video';
+    if (keys.video?.robustness && !tracks.some(track => track.robustness === keys.video.robustness))
+      return 'yes, without the requested robustness';
     // On Windows creating PlayReady keys asks for a site identity. Test that
     // step with tools/windows/test-playready.py, separately from discovery.
     if (!keys.keySystem.startsWith('com.microsoft.playready')) await access.createMediaKeys();
@@ -46,7 +51,9 @@ const capabilities = async (keys, more) => {
 const access = async (keySystem, part = {}) => {
   if (!navigator.requestMediaKeySystemAccess) return 'no method';
   try {
-    await navigator.requestMediaKeySystemAccess(keySystem, [{ initDataTypes: ['cenc'], videoCapabilities: [{ contentType: video.contentType, ...part }] }]);
+    const result = await navigator.requestMediaKeySystemAccess(keySystem, [{ initDataTypes: ['cenc'], videoCapabilities: [{ contentType: video.contentType, ...part }] }]);
+    if (part.robustness && !result.getConfiguration().videoCapabilities?.some(track => track.robustness === part.robustness))
+      return 'yes, without the requested robustness';
     return 'yes';
   } catch (error) { return error.name === 'NotSupportedError' ? 'no' : error.name; }
 };
@@ -55,8 +62,9 @@ const config = (keySystem, part) => ({ keySystem, initDataType: 'cenc', ...(part
 const rows = [];
 const row = (name, wanted, got) => rows.push({ name, wanted: wanted.join(' or '), got, right: wanted.includes(got) });
 
-const agree = async (name, keySystem, part, wanted) => {
-  const one = await access(keySystem, part), two = await capabilities(config(keySystem, part));
+const agree = async (name, keySystem, part, wanted, contentType = video.contentType) => {
+  const one = await access(keySystem, { ...part, contentType });
+  const two = await capabilities(config(keySystem, part), { video: { ...video, contentType } });
   row(name + ', requestMediaKeySystemAccess', wanted || ['yes', 'no'], one);
   row(name + ', decodingInfo', wanted || [one], two);
   return one;
@@ -97,6 +105,14 @@ const run = async () => {
   const there = [];
   for (const system of systems)
     if (await agree(system, system, undefined, has && [has.includes(system) ? 'yes' : 'no']) === 'yes') there.push(system);
+  // Both PlayReady hardware requests must follow the same launch option.
+  // Ordinary HEVC decoding and software PlayReady say nothing about SL3000.
+  const level = { robustness: '3000', encryptionScheme: 'cenc' };
+  await agree('PlayReady hardware H.264', recommendation, level, [there.includes(hardware) ? 'yes' : 'no']);
+  await agree('PlayReady hardware CBCS', recommendation, { ...level, encryptionScheme: 'cbcs' }, ['no']);
+  const hevc = 'video/mp4; codecs="hvc1.1.6.L93.B0"';
+  await agree('PlayReady hardware HEVC by robustness', recommendation, level, ['no'], hevc);
+  await agree('PlayReady hardware HEVC by key system', hardware, { encryptionScheme: 'cenc' }, ['no'], hevc);
   // One that is there, if any: a "no" for its parts says more than a "no" for all of it.
   const system = there[0] || 'org.w3.clearkey';
 

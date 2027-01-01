@@ -62,7 +62,19 @@ script's stand-in) every key system is a clear no. Of 32 rows 7 are wrong, and 1
 of 4 on the page that is not secure: a worker and a page without https are told
 that protected video can be decoded, five faulty questions get an answer instead
 of a `TypeError`, and a frame without permission gets `NotSupportedError` instead
-of `SecurityError`. No engine with a key system has run it yet.
+of `SecurityError`.
+
+On Windows 11 with a GeForce GTX 1080 Ti on 1 January 2027, all 47 checks
+passed on localhost for both launches below. Append the query to
+`protected-media.html` to check exactly which systems Summit offers.
+
+* Default launch `?has=org.w3.clearkey,com.microsoft.playready,com.microsoft.playready.recommendation`
+* [Hardware launch](windows-playready.md#hardware-video-on-windows) `?has=org.w3.clearkey,com.microsoft.playready,com.microsoft.playready.recommendation,com.microsoft.playready.recommendation.3000`
+
+The fixture checks that the two APIs agree about PlayReady video robustness
+`3000` and keep that value in the selected configuration. It tests discovery
+without creating PlayReady keys. Use the [licence test](windows-playready.md#require-a-hardware-licence)
+to check playback.
 
 ## Windows (#608)
 
