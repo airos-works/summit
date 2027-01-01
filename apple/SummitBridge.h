@@ -31,6 +31,7 @@
 // Implemented by the matching Summit build of WebKit.
 @interface WKPreferences (Summit)
 - (void)summitApplyPreferences;
+- (void)_setAllowsPictureInPictureMediaPlayback:(BOOL)allowed NS_SWIFT_NAME(summitAllowPicture(_:));
 @end
 
 @interface WKWebpagePreferences (Summit)

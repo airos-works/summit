@@ -110,6 +110,8 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         if suppliedConfiguration == nil {
             #if os(macOS)
             configuration.preferences.summitApply()
+            // WebKit's Mac embedder default disables video presentation.
+            configuration.preferences.summitAllowPicture(true)
             #endif
             configuration.websiteDataStore = browser!.store(hidden: hidden, container: container)
             if #available(macOS 15.4, iOS 18.4, *), !hidden {

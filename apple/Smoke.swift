@@ -1787,6 +1787,14 @@ extension Browser {
             print("Bulk cleanup did not recognize a playing video")
             throw CocoaError(.fileReadCorruptFile)
         }
+        // A working picker alone is insufficient. Check the actual player
+        // before intercepting the presentation calls below.
+        guard try await tab.view.evaluateJavaScript("""
+            document.querySelector('video').webkitSupportsPresentationMode('picture-in-picture')
+            """) as? Bool == true else {
+            print("The Mac video player does not support Picture in Picture")
+            throw CocoaError(.fileReadCorruptFile)
+        }
         // Exercise the shared picker on real video, intercepting only
         // presentation so a floating window cannot disrupt other tests.
         let picture = try await tab.view.callAsyncJavaScript("""
