@@ -77,6 +77,7 @@ const std::vector<Setting> kSettings {
     {"small-window-hours", "Close small windows not used for", "general", "mini window, little window, auto close", 0, "", "", "", "", "tabs"},
     {"reader-look", "Reader appearance", "general", "reader mode, article, sepia, font, text size, width, theme", 0, "", "", "", "", "appearance"},
     {"never-suggest", "Sites never suggested", "privacy", "address field, suggestions, hide site, autocomplete", 0},
+    {"page-watches", "Pages you hear about when they change", "general", "watch page, notify, price, monitor, changes", 0, "", "", "", "", "tabs"},
     {"space-locks", "Lock spaces", "privacy", "locked space, password, hide space, screen lock, minutes without input", 0},
     {"links-outside", "Open links from other applications in", "general", "external links, new window, private window, small window, mini window", L | W, "", "", "", "", "tabs"},
     {"mouse-gestures", "Mouse gestures", "shortcuts", "gestures, right button, draw, strokes, rocker, mouse buttons, back button, side buttons", All4,
@@ -240,6 +241,7 @@ const std::vector<Setting> kSettings {
     {"own-connection-captive-portal", "Captive portal check", "privacy", "own connections, wi-fi sign-in page, hotel", D, "", kOwnGNOME, kOwnKDE},
     {"own-connection-feeds", "Feeds", "privacy", "own connections, rss, atom, refresh feeds", D, "", kOwnGNOME, kOwnKDE},
     {"own-connection-live-folders", "Live folders", "privacy", "own connections, github, gitlab, pull requests, merge requests, issues", D, "", kOwnGNOME, kOwnKDE},
+    {"own-connection-page-watch", "Watched pages", "privacy", "own connections, page changes, notify when a page changes, price", D, "", kOwnGNOME, kOwnKDE},
     {"own-connection-password-check", "Password breach check", "privacy", "own connections, have i been pwned, leaked passwords", D, "", kOwnGNOME, kOwnKDE},
 
     {"safe-browsing", "Warn about fraudulent and malicious websites", "security", "safe browsing, phishing, malware, scam, dangerous sites", All4},

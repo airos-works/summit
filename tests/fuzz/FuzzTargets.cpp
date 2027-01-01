@@ -21,6 +21,7 @@
 #include "core/Mcp.h"
 #include "core/PageLinks.h"
 #include "core/PageTweaks.h"
+#include "core/PageWatch.h"
 #include "core/ReleaseSignature.h"
 #include "core/SafeBrowsing.h"
 #include "core/SyncVault.h"
@@ -203,6 +204,8 @@ void Calculator(std::string_view input)
         Broken("arithmetic result must be finite");
     if (auto text = Calculate(input); text && !Evaluate(*text))
         Broken("a displayed number must parse as a number");
+    if (const auto amount = pagewatch::ParseAmount(input); amount && !(std::isfinite(*amount) && *amount >= 0))
+        Broken("a price is a number");
     if (auto converted = ConvertUnits(input)) {
         auto space = converted->find(' ');
         if (space == converted->npos || space + 1 == converted->size() || !Evaluate(converted->substr(0, space)))

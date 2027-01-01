@@ -63,6 +63,10 @@ std::string StoreKey(std::string_view partition, const std::string& pageKey);
 // The PageKey() part of a store key.
 std::string_view KeyPage(std::string_view key);
 
+// A tracked page's file in the store's folder, and that of its watch (PageWatch.h).
+std::filesystem::path PageFile(const std::filesystem::path& directory, const std::string& key);
+std::filesystem::path WatchFile(const std::filesystem::path& directory, const std::string& key);
+
 // The tracked pages' hashes, one small file per page under a folder of the
 // profile's (the file's name is a hash of the page's address, so the folder
 // does not list addresses). Safe to use from several threads.
@@ -107,10 +111,13 @@ public:
     // pages not visited for keepDays (0: kept), and the oldest beyond maxPages.
     void ForgetAll();
     size_t ForgetSite(const std::string& site);
+    // Those of a container that is deleted.
+    size_t ForgetContainer(uint64_t container);
     size_t ForgetVisitedBetween(int64_t start, int64_t end);
     // Pages whose address (PageKey(), whatever their partition) and last
     // visit (ms) match.
     size_t ForgetMatching(const std::function<bool(const std::string& key, int64_t lastVisit)>& match);
+    // A watched page stays as long as it is watched.
     size_t Prune(int64_t now, int keepDays, size_t maxPages = kMaxPages);
     // The pages' memory is the sites' data as much as their cookies are (a
     // page's scripts see what is marked): what clearing site data clears.

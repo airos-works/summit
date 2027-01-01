@@ -171,12 +171,22 @@ Store::Store(fs::path directory)
 {
 }
 
-fs::path Store::PathOf(const std::string& key) const
+static std::string FileName(const std::string& key)
 {
     char name[17];
     std::snprintf(name, sizeof name, "%016llx", static_cast<unsigned long long>(Fnv1a(key)));
-    return fDirectory / std::string(name, 2) / (std::string(name) + ".slv");
+    return name;
 }
+
+fs::path PageFile(const fs::path& directory, const std::string& key)
+{
+    const auto name = FileName(key);
+    return directory / name.substr(0, 2) / (name + ".slv");
+}
+
+fs::path WatchFile(const fs::path& directory, const std::string& key) { return directory / "watch" / (FileName(key) + ".json"); }
+
+fs::path Store::PathOf(const std::string& key) const { return PageFile(fDirectory, key); }
 
 bool Store::Read(const fs::path& path, Entry& entry, bool headerOnly) const
 {
@@ -385,6 +395,12 @@ size_t Store::ForgetSiteData(const std::vector<std::string>& sites, int64_t sinc
     });
 }
 
+size_t Store::ForgetContainer(uint64_t container)
+{
+    const auto partition = ContainerPartition(container);
+    return partition.empty() ? 0 : ForgetIf([&](const Entry& entry) { return entry.key != KeyPage(entry.key) && entry.key == StoreKey(partition, std::string(KeyPage(entry.key))); });
+}
+
 size_t Store::ForgetVisitedBetween(int64_t start, int64_t end)
 {
     return ForgetIf([&](const Entry& entry) {
@@ -403,6 +419,7 @@ size_t Store::Prune(int64_t now, int keepDays, size_t maxPages)
     const int64_t oldest = keepDays > 0 ? now - int64_t(keepDays) * 24 * 60 * 60 * 1000 : std::numeric_limits<int64_t>::min();
     std::vector<std::pair<int64_t, std::string>> kept;
     size_t removed = ForgetIf([&](const Entry& entry) {
+        if (std::error_code error; fs::exists(WatchFile(fDirectory, entry.key), error)) return false;
         if (entry.lastTime < oldest) return true;
         kept.emplace_back(entry.lastTime, entry.key);
         return false;
