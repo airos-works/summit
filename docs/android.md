@@ -791,8 +791,11 @@ for each space, which other browsers read.
 **Preferences and site settings** in Sync includes the spaces, web pins,
 folders and favourites. Open tabs and their browsing sessions stay on the
 phone unless you separately share open tabs. **Import from Arc** takes
-`StorableSidebar.json` from the system file picker, previews it and lists
-what was skipped. Undo keeps tabs you have already used.
+`StorableSidebar.json` or the exported `Arc Data Export.md` from the system
+file picker (#1364), previews it and lists what was skipped. The Markdown file
+doesn't tell favorites, pins and open tabs apart: its pages come as pins, or as
+open tabs if you choose that. Spaces have no container of their own on Android,
+so all profiles of the file share the ordinary sign-ins. Undo keeps tabs you have already used.
 
 For a UI and session check, open the tab screen on a disposable Android
 emulator with a debug build. Run `tools/android/test-spaces.py` with

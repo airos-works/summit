@@ -8,12 +8,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -237,9 +239,13 @@ private fun PinOptions(browser: Browser, pin: Spaces.Pin, dismiss: () -> Unit, o
 private fun SidebarImport(browser: Browser, dismiss: () -> Unit) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  var message by remember { mutableStateOf(SummitCore.sidebarLocation()) }
+  var message by remember { mutableStateOf("Choose StorableSidebar.json or Arc Data Export.md.\n\n" + SummitCore.sidebarLocation()) }
   var previewId by remember { mutableLongStateOf(0L) }
   var changed by remember { mutableStateOf(false) }
+  // Of the list of links: what it says, and the preview of the other choice.
+  var note by remember { mutableStateOf("") }
+  var asOpen by remember { mutableStateOf("") }
+  var open by remember { mutableStateOf(false) }
   DisposableEffect(Unit) {
     onDispose { if (previewId != 0L) SummitCore.discardSidebar(previewId) }
   }
@@ -265,19 +271,35 @@ private fun SidebarImport(browser: Browser, dismiss: () -> Unit) {
                 }
               }
             }
-            JSONObject(SummitCore.importSidebar(file.path, "", 0))
+            JSONObject(SummitCore.importSidebar(file.path, "", 0, false))
           } finally {
             file.delete()
           }
         }.getOrNull()
       }
       previewId = preview?.optLong("id") ?: 0L
-      message = preview?.optString("preview")?.takeIf { it.isNotEmpty() } ?: "Could not read this sidebar. Choose a StorableSidebar.json file up to 32 MB."
+      message = preview?.optString("preview")?.takeIf { it.isNotEmpty() } ?:
+        ((preview?.optString("error")?.ifEmpty { null } ?: "This file could not be read, or it is larger than 32 MB.") + " Nothing was changed.")
+      note = preview?.optString("note").orEmpty()
+      asOpen = preview?.optString("asOpen").orEmpty()
+      open = false
       busy = false
     }
   }
   AlertDialog(onDismissRequest = { if (!busy) dismiss() }, title = { Text("Import from Arc") },
-    text = { Text(if (busy) "Reading sidebar…" else message, Modifier.verticalScroll(rememberScrollState())) },
+    text = {
+      Column(Modifier.verticalScroll(rememberScrollState())) {
+        val list = !busy && !done && previewId != 0L && note.isNotEmpty()
+        Text(if (busy) "Reading the file…" else if (list && open) asOpen else message)
+        if (list) {
+          Text(note, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(open, role = Role.Checkbox) { open = it }, verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(open, onCheckedChange = null)
+            Text("As open tabs, not pinned", Modifier.padding(start = 12.dp))
+          }
+        }
+      }
+    },
     confirmButton = {
       TextButton(enabled = !busy, onClick = {
         when {
@@ -285,7 +307,7 @@ private fun SidebarImport(browser: Browser, dismiss: () -> Unit) {
           previewId == 0L -> picker.launch(arrayOf("*/*"))
           else -> {
             browser.saveSession()
-            val result = JSONObject(SummitCore.importSidebar("", browser.spaces.active, previewId))
+            val result = JSONObject(SummitCore.importSidebar("", browser.spaces.active, previewId, open))
             val summary = result.optString("summary")
             changed = summary.isNotEmpty()
             if (changed) browser.spaces.imported(result)
@@ -297,7 +319,7 @@ private fun SidebarImport(browser: Browser, dismiss: () -> Unit) {
             done = true
           }
         }
-      }) { Text(when { done -> "Done"; previewId != 0L -> "Import"; else -> "Choose StorableSidebar.json" }) }
+      }) { Text(when { done -> "Done"; previewId != 0L -> "Import"; else -> "Choose file" }) }
     }, dismissButton = {
       if (!done) TextButton(enabled = !busy, onClick = dismiss) { Text("Cancel") }
       else if (changed && browser.spaces.canUndo) TextButton(onClick = { browser.spaces.undoImport(); dismiss() }) { Text("Undo import") }

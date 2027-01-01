@@ -1049,21 +1049,37 @@ SUMMIT_JNI(jstring, sidebarLocation)(JNIEnv* env, jclass)
     return ToJava(env, std::string(kSidebarPlaceOnMac) + "\n\n" + kSidebarPlaceOnWindows);
 }
 
+static summit::importing::SidebarChoice EverythingIn(const summit::importing::Sidebar& sidebar, bool asOpen)
+{
+    summit::importing::SidebarChoice choice;
+    for (const auto& [profile, pages] : sidebar.favorites) choice.profiles.insert(profile);
+    for (const auto& space : sidebar.spaces) choice.profiles.insert(space.profile);
+    choice.asOpen = asOpen;
+    return choice;
+}
+
 // The picker supplies a bounded copy in the app's cache. Read and parse
 // outside gLock. Import and Undo run against the latest saved tab list.
-SUMMIT_JNI(jstring, importSidebar)(JNIEnv* env, jclass, jstring path, jstring shown, jlong previewId)
+SUMMIT_JNI(jstring, importSidebar)(JNIEnv* env, jclass, jstring path, jstring shown, jlong previewId, jboolean asOpen)
 {
     using namespace summit::importing;
     if (!previewId) {
-        auto sidebar = ReadSidebarFile(ToString(env, path));
+        std::string error;
+        auto sidebar = ReadSidebarFile(ToString(env, path), &error);
         std::lock_guard lock(gLock);
         gPreview = std::move(sidebar);
-        if (!gPreview) return ToJava(env, "{}");
-        return ToJava(env, json{{"id", ++gPreviewId}, {"preview", ListSidebar(*gPreview, gProfile.spaces).Text()}}
-            .dump(-1, ' ', true, json::error_handler_t::replace));
+        if (!gPreview) return ToJava(env, json{{"error", error}}.dump(-1, ' ', true, json::error_handler_t::replace));
+        json result = {{"id", ++gPreviewId}, {"preview", ListSidebar(*gPreview, gProfile.spaces).Text()}};
+        // The list of links that Arc exports for people (#1364).
+        if (gPreview->list) {
+            result["note"] = kListNote;
+            result["asOpen"] = ListSidebar(ChooseSidebar(*gPreview, EverythingIn(*gPreview, true)), gProfile.spaces).Text();
+        }
+        return ToJava(env, result.dump(-1, ' ', true, json::error_handler_t::replace));
     }
     std::lock_guard lock(gLock);
     if (!gOpen || !gWritable || !gPreview || previewId != gPreviewId) return ToJava(env, "{}");
+    if (asOpen && gPreview->list) gPreview = ChooseSidebar(*gPreview, EverythingIn(*gPreview, true));
     auto added = StoreSidebar(gProfile, *gPreview, TabsOpenIn(gProfile), ToString(env, shown));
     gPreview.reset();
     json tabs = json::array();

@@ -107,7 +107,7 @@ object SummitCore {
   @JvmStatic external fun sidebar(): String
   @JvmStatic external fun editSidebar(request: ByteArray): String
   @JvmStatic external fun sidebarLocation(): String
-  @JvmStatic external fun importSidebar(path: String, shown: String, previewId: Long): String
+  @JvmStatic external fun importSidebar(path: String, shown: String, previewId: Long, asOpen: Boolean): String
   @JvmStatic external fun discardSidebar(previewId: Long)
   @JvmStatic external fun undoSidebar()
   @JvmStatic external fun setSession(session: String)
