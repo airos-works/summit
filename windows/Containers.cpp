@@ -347,19 +347,18 @@ void Containers::changed(const std::string& event, uint32_t id)
 void Containers::forget(uint32_t id)
 {
     auto& profile = app.profile;
-    bool changed = std::erase_if(profile.containerRules, [id](const ContainerRule& rule) { return rule.container == id; }) > 0;
-    if (profile.newTabContainer == int64_t(id)) {
-        profile.newTabContainer = kNewTabsNoContainer;
-        changed = true;
-    }
-    changed |= std::erase(profile.temporaryContainers, id) > 0;
+    std::erase_if(profile.containerRules, [id](const ContainerRule& rule) { return rule.container == id; });
+    if (profile.newTabContainer == int64_t(id)) profile.newTabContainer = kNewTabsNoContainer;
+    const bool lasting = !std::erase(profile.temporaryContainers, id);
     // Its closed and cleaned tabs would open again outside it.
-    changed |= profile.ForgetContainers([id](uint32_t container) { return container == id; });
+    profile.ForgetContainers([id](uint32_t container) { return container == id; });
     if (app.sinceLastVisit) app.sinceLastVisit->forgetContainer(id);
     if (app.ownHistories) app.ownHistories->Removed(id);
     madeAt.erase(id);
     closedAt.erase(id);
-    if (changed) app.schedule();
+    // Its tabs were in the file, and are in the copy beside it.
+    if (lasting) app.scheduleRemoval();
+    else app.schedule();
     if (app.cleanedPage) app.cleanedPage->changed();
 }
 

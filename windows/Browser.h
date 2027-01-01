@@ -292,6 +292,8 @@ struct Tab {
     void explainFailure(const std::string& domain, int code, const std::string& url, const std::wstring& description);
     std::wstring failureText() const;
     std::string awaitingTitle;
+    // Loaded again because its site was forgotten: no visit of the person.
+    forgetting::LoadedByForgetting quiet;
     // The title of the page that is shown, and its address: the engine forgets
     // it for a load that then becomes a download or is stopped.
     std::string shownTitle, shownTitleURL;
@@ -1404,6 +1406,7 @@ struct Application {
     std::unique_ptr<Containers> containers; // null: the engine has none
     std::unique_ptr<McpService> mcp;
     UINT_PTR saveTimer = 0, updateTimer = 0, syncTimer = 0;
+    bool removal = false; // the next save is of one (scheduleRemoval)
     UINT syncInterval = 0;
     std::unique_ptr<TorService> tor;
     std::unique_ptr<PictureInPicture> pip;
@@ -1554,6 +1557,8 @@ struct Application {
     void newTorCircuits();
     void closed(Window*);
     void schedule();
+    // Something was removed that the copy beside the file is not to keep.
+    void scheduleRemoval();
     void setSyncTimer(UINT interval);
     void save();
     void check();
@@ -1620,7 +1625,7 @@ struct Application {
     void openOwnHistories();
     bool hasOwnHistory(uint32_t container) const;
     const Profile& historyOf(const Tab*) const;
-    bool changeHistory(const Tab&, const std::function<bool(Profile&)>& change);
+    bool changeHistory(const Tab&, const std::function<bool(Profile&)>& change, bool removal = false);
     FormHistory* formsOf(const Tab*) const;
     size_t formValues() const;
     void flushForms();

@@ -467,6 +467,7 @@ void Tab::navigate(std::string url, bool forPage)
     }
     // The name and icon a person gave the tab stay with it (#712).
     PageRecord next { std::move(url) };
+    if (next.url != record.url) quiet.Starts(true);
     next.tabName = record.tabName;
     next.tabIcon = record.tabIcon;
     if (containerMissing() && !(next.url == record.url && containerAgain())) {
@@ -661,6 +662,7 @@ void Tab::noteMethod(WKNavigationActionRef action)
 {
     const auto frame = adopt(WKNavigationActionCopyTargetFrameInfo(action));
     if (!frame || !WKFrameInfoGetIsMainFrame(frame.get())) return;
+    quiet.Starts(WKNavigationActionHasUnconsumedUserGesture(action), provisional && window.lastInput < provisional);
     const auto method = adopt(WKURLRequestCopyHTTPMethod(adopt(WKNavigationActionCopyRequest(action)).get()));
     posting = method && string(method.get()) == L"POST";
 }
@@ -834,6 +836,7 @@ bool Tab::canGoBack() const
 
 void Tab::reload(bool fromOrigin, LoadStart start)
 {
+    if (start == LoadStart::Person) quiet.Starts(true);
     if (failed && warning && warning->form) return start == LoadStart::Person ? resendForm() : void();
     // The person's own load goes on from its start; then a page that is not
     // there, or never was, is loaded and not loaded again.
@@ -963,7 +966,7 @@ void Tab::committed()
     loadStart = LoadStart::Page;
     formRefused = false;
     if (httpStatus >= 400) window.app.typedWatch.Closed(id);
-    else if (!unrecorded())
+    else if (!unrecorded() && !quiet.Quiet())
         if (auto redirect = window.app.typedWatch.Committed(id, record.url, {}, int64_t(GetTickCount64())))
             window.app.changeHistory(*this, [&](Profile& records) { return records.RememberTypedRedirect(*redirect, std::time(nullptr)); });
     sessionChanged = true;
@@ -1000,7 +1003,7 @@ void Tab::finished()
     if (!failed && !readerActive) requestIcon(*this);
     probeReader();
     if (window.app.translation) window.app.translation->loaded(*this);
-    if (!failed && !unrecorded() && !readerActive) {
+    if (!failed && !unrecorded() && !readerActive && !quiet.Quiet()) {
         window.titlePin(*this);
         if (window.app.changeHistory(*this, [&](Profile& records) { return records.Visit(savedPage()); }) && httpStatus < 400 && (record.title.empty() || record.title == record.url))
             awaitingTitle = record.url;

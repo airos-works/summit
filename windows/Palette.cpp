@@ -394,10 +394,10 @@ bool Palette::removePage(int index)
     auto& app = window.app;
     const auto* tab = window.tab();
     const auto remove = [&](Profile& records) { return records.RemoveSuggestion(row.text); };
-    if (!(tab && app.hasOwnHistory(tab->container) ? app.changeHistory(*tab, remove) : remove(app.profile))) return false;
+    if (!(tab && app.hasOwnHistory(tab->container) ? app.changeHistory(*tab, remove, true) : remove(app.profile))) return false;
     window.announce(L"Removed from history");
     rebuild();
-    window.app.schedule();
+    app.scheduleRemoval();
     return true;
 }
 

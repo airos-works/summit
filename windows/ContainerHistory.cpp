@@ -26,12 +26,12 @@ const Profile& Application::historyOf(const Tab* tab) const
     return own ? *own : profile;
 }
 
-bool Application::changeHistory(const Tab& tab, const std::function<bool(Profile&)>& change)
+bool Application::changeHistory(const Tab& tab, const std::function<bool(Profile&)>& change, bool removes)
 {
     if (tab.unrecorded()) return false;
-    if (hasOwnHistory(tab.container)) return ownHistories->Change(tab.container, change);
+    if (hasOwnHistory(tab.container)) return ownHistories->Change(tab.container, change, removes);
     if (!change(profile)) return false;
-    schedule();
+    removes ? scheduleRemoval() : schedule();
     return true;
 }
 

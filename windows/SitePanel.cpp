@@ -527,7 +527,10 @@ void Application::forgetSite(const std::string& site)
     for (const auto& window : windows) {
         if (window->privateMode || window->tor) continue;
         for (const auto& tab : window->tabs)
-            if (tab->page && !tab->apart() && !tab->failed && its(*tab)) tab->unload();
+            if (!tab->apart() && its(*tab)) {
+                if (tab->page && !tab->failed) tab->unload();
+                tab->quiet.Begin(); // those that are still to load too
+            }
         window->invalidate();
     }
     if (ownWorlds()) inOtherPages(*this, std::string(kStopFrames) + "(" + nlohmann::json(site).dump() + ")");

@@ -959,6 +959,7 @@ void Window::stepsMenu(unsigned button)
             for (int at = -int(WKBackForwardListGetBackListCount(list)); at <= int(WKBackForwardListGetForwardListCount(list)); ++at)
                 if (at && WKBackForwardListGetItemAtIndex(list, at) == wanted.get()) {
                     tab->loadStart = LoadStart::Person;
+                    tab->quiet.Starts(true);
                     WKPageGoToBackForwardListItem(tab->page, static_cast<WKBackForwardListItemRef>(wanted.get()));
                     return;
                 }

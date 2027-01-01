@@ -730,6 +730,12 @@ void Application::savingTrouble(const std::string& reason)
     if (front) front->showToast(reason.empty() ? L"Your changes are saved again." : L"Summit can’t save your changes: " + why + L". It keeps trying.");
 }
 
+void Application::scheduleRemoval()
+{
+    removal = true;
+    schedule();
+}
+
 void Application::save()
 {
     if (saveTimer) KillTimer(nullptr, saveTimer);
@@ -759,7 +765,7 @@ void Application::save()
         if (place.HasFrame()) profile.windows.push_back(std::move(place));
     } else if (!sessions.empty()) profile.windows = std::move(sessions);
     fitPins();
-    writer.Schedule(profile, path);
+    writer.Schedule(profile, path, std::exchange(removal, false));
 }
 
 void Application::check()

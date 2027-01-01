@@ -196,6 +196,7 @@ bool Window::create(const WindowSession* session)
         std::vector<int64_t> ids;
         for (size_t i = 0; i < session->tabs.size(); ++i) {
             auto& added = tabs.emplace_back(std::make_unique<Tab>(*this, session->tabs[i]));
+            if (std::exchange(added->record.byForgetting, false)) added->quiet.Begin();
             if (spacesOn()) {
                 // One that came to the session just now, or was closed in a
                 // space that is gone: into the one on show.
@@ -276,6 +277,7 @@ WindowSession Window::session() const
         // create() reads these as: its site has not answered.
         const bool waits = owner && !owner->unrecorded() && owner->answeredPage().url != owner->record.url;
         if (waits) value.title.clear();
+        value.byForgetting = owner && !owner->unrecorded() && owner->quiet.Quiet();
         result.tabs.push_back(std::move(value));
         result.lastUsed.push_back(waits ? 0 : item->lastUsed);
         result.containers.push_back(item->container);
@@ -517,6 +519,7 @@ void Window::navigate(std::string url)
     showSite();
     palette->leaveSite();
     app.typedWatch.Closed(tab()->id);
+    tab()->quiet.Starts(true);
     tab()->navigate(std::move(url));
     if (tab()->child) tab()->focus();
     chrome();
@@ -746,12 +749,14 @@ void Window::command(unsigned id)
             if (instead && tab()->child && !tab()->failed) tab()->focus();
         } else if (page && WKPageCanGoBack(page)) {
             tab()->loadStart = LoadStart::Person;
+            tab()->quiet.Starts(true);
             WKPageGoBack(page);
         }
         break;
     case Forward:
         if (page && WKPageCanGoForward(page)) {
             tab()->loadStart = LoadStart::Person;
+            tab()->quiet.Starts(true);
             WKPageGoForward(page);
         }
         break;
@@ -1084,7 +1089,11 @@ bool Window::handle(MSG& msg)
                 }
     const bool typing = msg.message == WM_KEYDOWN && (msg.hwnd == address || msg.hwnd == find) && GetKeyState(VK_CONTROL) >= 0
         && msg.wParam != VK_RETURN && (msg.wParam < VK_F1 || msg.wParam > VK_F24);
-    if (msg.message == WM_LBUTTONUP || msg.message == WM_MBUTTONUP || fingerUp || (msg.message == WM_KEYDOWN && !typing)) lastInput = GetTickCount64();
+    if (msg.message == WM_LBUTTONUP || msg.message == WM_MBUTTONUP || fingerUp || (msg.message == WM_KEYDOWN && !typing)) {
+        lastInput = GetTickCount64();
+        for (const auto& item : tabs)
+            if (item->quiet.Quiet() && item->child && (msg.hwnd == item->child || IsChild(item->child, msg.hwnd)) && GetKeyState(VK_CONTROL) >= 0) item->quiet.Used();
+    }
     if (cycleKey(msg) || mouseKey(msg)) return true;
     if (previewKey(msg)) return true;
     if (preview.frame && GetAncestor(msg.hwnd, GA_ROOT) == preview.frame && msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN) return false;

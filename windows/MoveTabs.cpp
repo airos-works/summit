@@ -72,6 +72,7 @@ std::unique_ptr<Tab> Tab::moved(Window& to)
     next->zoom = zoom;
     next->error = error;
     next->awaitingTitle = awaitingTitle;
+    next->quiet = quiet;
     next->drmKeySystem = drmKeySystem;
     next->status = status;
     next->media = media;

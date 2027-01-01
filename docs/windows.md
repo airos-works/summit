@@ -531,6 +531,8 @@ The icon opens the site's panel (`windows/SitePanel.cpp`):
 * the answers the site was given to its questions (camera, location and so on), which can be removed one by one;
 * **Forget this site…**: after a question, its cookies, stored data and cache, its history, what you typed into its
   forms, its finished downloads in the list and all its choices are removed. Its saved passwords stay.
+  Its open tabs load again, signed out; that is no visit, also after a restart, so history and icons stay without the
+  site until the person goes somewhere in the tab ([link-and-network-privacy.md](link-and-network-privacy.md)).
 
 Private and Tor windows show the connection and the count only. The choices that the other desktops have and Windows
 does not follow yet are not in the panel: fingerprinting protection, scripts, tracking

@@ -221,6 +221,7 @@ private:
             for (auto* tab : tabs) {
                 if (tab->page) {
                     tab->loadStart = LoadStart::Person;
+                    tab->quiet.Starts(true);
                     WKPageReload(tab->page);
                 }
                 else if (!tab->record.url.empty()) tab->navigate(tab->record.url);
