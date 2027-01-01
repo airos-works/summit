@@ -10,6 +10,21 @@ int main()
         auto path = summit::MakeTestFolder("summit-apple");
         CHECK(!path.empty());
         NSURL *folder = [NSURL fileURLWithPath:@(path.c_str()) isDirectory:YES];
+#if TARGET_OS_OSX
+        @autoreleasepool {
+            auto phone = [SummitViewport new];
+            CHECK(phone.width == 393 && phone.height == 852 && [phone.userAgent containsString:@"iPhone"]);
+            auto rotated = [phone sized:852 height:393];
+            CHECK(rotated.device == phone.device && [rotated.userAgent isEqual:phone.userAgent]);
+            auto custom = [rotated sized:20 height:9999];
+            CHECK(custom.device == -1 && custom.width == 50 && custom.height == 8192 && !custom.userAgent);
+            auto tablet = [custom choosingDevice:1];
+            CHECK(tablet.width == 820 && tablet.height == 1180 && [tablet.userAgent containsString:@"Macintosh"]);
+            CHECK(![tablet choosingAgent:1].userAgent);
+            CHECK([[[phone choosingDevice:2] userAgent] containsString:@"Android"]);
+            CHECK(phone.width == 393 && rotated.width == 852 && custom.device == -1);
+        }
+#endif
         @autoreleasepool {
             auto selection = [SummitTabLayout highlight:@[@2] active:2 target:1 selected:YES];
             CHECK([selection isEqualToArray:(@[@2, @1])]);

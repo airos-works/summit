@@ -57,6 +57,15 @@ else()
     target_compile_options(summit_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 if(APPLE)
+    # Keep the app and standalone Objective-C++ tests on the same bridge.
+    set(summit_apple_bridge
+        "${CMAKE_CURRENT_SOURCE_DIR}/apple/SummitCore.mm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/apple/SummitTabLayout.mm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/apple/SummitFetch.mm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/PageScripts.cpp")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+        list(APPEND summit_apple_bridge "${CMAKE_CURRENT_SOURCE_DIR}/linux/common/Responsive.cpp")
+    endif()
     option(SUMMIT_APPLE_APP "Generate the Apple app project without the host test targets" OFF)
     if(SUMMIT_APPLE_APP OR NOT CMAKE_CROSSCOMPILING OR CMAKE_CROSSCOMPILING_EMULATOR)
         include(apple/ExtensionSignatures.cmake)
@@ -75,7 +84,7 @@ target_link_libraries(summit_core_memory PRIVATE summit_core)
 enable_testing()
 if(APPLE AND (NOT CMAKE_CROSSCOMPILING OR CMAKE_CROSSCOMPILING_EMULATOR))
     enable_language(OBJCXX)
-    add_executable(summit_apple_tests tests/AppleCoreTests.mm apple/SummitCore.mm apple/SummitTabLayout.mm apple/SummitFetch.mm src/ui/PageScripts.cpp)
+    add_executable(summit_apple_tests tests/AppleCoreTests.mm ${summit_apple_bridge})
     set_target_properties(summit_apple_tests PROPERTIES OBJCXX_STANDARD 20)
     target_compile_options(summit_apple_tests PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
     target_link_libraries(summit_apple_tests PRIVATE summit_store_verifier "-framework Foundation" "-framework CoreGraphics")
