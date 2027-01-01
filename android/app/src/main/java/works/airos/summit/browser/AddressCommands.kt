@@ -27,6 +27,10 @@ internal object AddressNative {
   @JvmStatic external fun suggestAnswered(request: Long): String
   @JvmStatic external fun suggestStop(forget: Boolean)
   @JvmStatic external fun suggestNote(): String
+  // Sites never suggested, and what a page's row can lose (#1365).
+  @JvmStatic external fun neverSuggested(): String
+  @JvmStatic external fun neverSuggest(site: String, never: Boolean): Boolean
+  @JvmStatic external fun suggestionOf(url: String, container: Int): String
   @JvmStatic external fun engines(): String
   @JvmStatic external fun saveEngine(json: String): String
   @JvmStatic external fun removeEngine(id: String)

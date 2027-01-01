@@ -482,7 +482,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         if (panel == Panel.Page && !editing && !menuOpen) {
           SavedDetailsPrompt(browser, Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = 64.dp))
         }
-        if ((panel == Panel.Page || panel == Panel.Tabs || panel == Panel.Library) && !editing && !menuOpen) {
+        if ((panel == Panel.Page || panel == Panel.Tabs || panel == Panel.Library) && (!editing || browser.barMessage?.typing == true) && !menuOpen) {
           MessageBar(browser, Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = 64.dp))
         }
         PrivacyReportHost(browser)
@@ -839,6 +839,8 @@ private class AddressInput {
   private var beforeSite = ""
   /** What names the site of the "Search …" row: the text, or the visited site it is the start of. */
   var hintFor = ""
+  /** Counts what was taken out of the suggestions (#1365): they are looked up again. */
+  var removed by mutableIntStateOf(0)
 
   /** Tab's work on a keyboard, and the row's: searches the site whose name is in the field. */
   fun enterSite(privateTab: Boolean): Boolean {
@@ -1057,6 +1059,13 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
                 else if (!browser.focusPage()) focusManager.clearFocus()
                 true
               }
+              // As on the desktops (#1365).
+              android.view.KeyEvent.KEYCODE_FORWARD_DEL -> {
+                val row = input.selected ?: return@onPreviewKeyEvent false
+                if (!key.isShiftPressed || tab == null) return@onPreviewKeyEvent false
+                if (suggestionChoices(tab, row)?.second == true) removeSuggestion(browser, tab, input, row)
+                true
+              }
               android.view.KeyEvent.KEYCODE_TAB -> !key.isShiftPressed && tab?.tor != true && input.enterSite(tab?.private == true)
               android.view.KeyEvent.KEYCODE_DEL -> {
                 if (input.site == null || value.text.isNotEmpty()) return@onPreviewKeyEvent false
@@ -1200,7 +1209,7 @@ private fun Suggestions(browser: Browser, tab: Tab?, input: AddressInput) {
     }
   }
   val page = tab != null && tab.live && (tab.url.startsWith("https://") || tab.url.startsWith("http://"))
-  val matches = remember(typed, tabs, tab?.id, input.site, page, browser.ownHistories) {
+  val matches = remember(typed, tabs, tab?.id, input.site, page, browser.ownHistories, input.removed) {
     if (typed.isBlank()) null
     else SummitCore.match(input.site?.let { it.second + " " + typed } ?: typed, 8, false, tabs, tab?.private == true, tab?.tor == true,
       browser.commands.supported, page, input.site != null, tab?.containerId ?: 0)
@@ -1277,6 +1286,20 @@ private fun Suggestions(browser: Browser, tab: Tab?, input: AddressInput) {
   }
 }
 
+/** What a row can lose (#1365): its site, "" when that cannot be left out, and whether the history has it; null for a row that is no page. */
+private fun suggestionChoices(tab: Tab, page: SummitCore.Page): Pair<String, Boolean>? {
+  // A private or Tor tab writes nothing down.
+  if (tab.private || tab.tor || page.command.isNotEmpty() || page.search || page.site || page.tabID != 0L) return null
+  val found = JSONArray(AddressNative.suggestionOf(page.url, tab.containerId))
+  return (found.getString(0) to found.getBoolean(1)).takeIf { it.first.isNotEmpty() || it.second }
+}
+
+private fun removeSuggestion(browser: Browser, tab: Tab, input: AddressInput, page: SummitCore.Page) {
+  browser.privacy.removeHistory(page.url, if (tab.container in browser.ownHistories) tab.containerId else 0)
+  input.selected = null
+  input.removed++
+}
+
 /** A page, an open tab, or a browser command that matches what is typed. */
 @Composable
 private fun PageSuggestion(browser: Browser, tab: Tab?, input: AddressInput, page: SummitCore.Page, typed: String) {
@@ -1290,6 +1313,20 @@ private fun PageSuggestion(browser: Browser, tab: Tab?, input: AddressInput, pag
     page.tabID != 0L -> "Switch to " + page.label + " · " + SummitCore.shortAddress(page.url)
     else -> SummitCore.shortAddress(page.url)
   }
+  var choices by remember(page.url) { mutableStateOf<Pair<String, Boolean>?>(null) }
+  fun never() {
+    val site = tab?.let { suggestionChoices(it, page) }?.first.orEmpty()
+    if (site.isNotEmpty()) {
+      AddressNative.neverSuggest(page.url, true)
+      SummitCore.save()
+      input.removed++
+      browser.showBarMessage(Browser.BarMessage("$site is no longer suggested", "Undo", typing = true) {
+        AddressNative.neverSuggest(site, false)
+        SummitCore.save()
+        input.removed++
+      })
+    }
+  }
   Box(if (input.selected == page || input.selected == null && page.preferred) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier) {
     SuggestionRow(when {
       page.command.startsWith("settings:") -> SummitIcons.Settings
@@ -1299,16 +1336,36 @@ private fun PageSuggestion(browser: Browser, tab: Tab?, input: AddressInput, pag
       else -> SummitIcons.Reload
     }, page.title.ifBlank { page.url }, detail,
       // A command has no text to go on with, an open tab is there already, and what is typed is in the field.
-      onEdit = if (page.command.isNotEmpty() || page.tabID != 0L || page.title == typed) null else ({ input.completion = if (page.search) page.title else page.url })) {
+      onEdit = if (page.command.isNotEmpty() || page.tabID != 0L || page.title == typed) null else ({ input.completion = if (page.search) page.title else page.url }),
+      onOptions = if (tab == null || page.command.isNotEmpty() || page.search || page.site || page.tabID != 0L) null else ({ choices = suggestionChoices(tab, page) }),
+      onRemove = { if (tab != null && suggestionChoices(tab, page)?.second == true) removeSuggestion(browser, tab, input, page) },
+      onNever = { if (tab != null) never() }) {
       if (!browser.focusPage()) focusManager.clearFocus()
       choosePage(browser, tab, page, typed)
+    }
+    val (site, visited) = choices ?: ("" to false)
+    // The field keeps the focus and the keyboard.
+    DropdownMenu(expanded = choices != null, onDismissRequest = { choices = null }, properties = androidx.compose.ui.window.PopupProperties(focusable = false)) {
+      if (visited) DropdownMenuItem(text = { Text("Remove from history") }, onClick = {
+        choices = null
+        if (tab != null) removeSuggestion(browser, tab, input, page)
+      })
+      if (site.isNotEmpty()) DropdownMenuItem(text = { Text("Never suggest $site") }, onClick = {
+        choices = null
+        never()
+      })
     }
   }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun SuggestionRow(icon: ImageVector, title: String, subtitle: String, onEdit: (() -> Unit)? = null, onClick: () -> Unit) {
-  Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = if (onEdit == null) 16.dp else 4.dp)
+private fun SuggestionRow(icon: ImageVector, title: String, subtitle: String, onEdit: (() -> Unit)? = null,
+  onOptions: (() -> Unit)? = null, onRemove: () -> Unit = {}, onNever: () -> Unit = {}, onClick: () -> Unit) {
+  Row(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onOptions, onLongClickLabel = if (onOptions == null) null else "Options")
+    // The menu keeps the keyboard's focus in the field, and a screen reader wouldn't go to it.
+    .semantics { if (onOptions != null) customActions = listOf(CustomAccessibilityAction("Remove from history") { onRemove(); true },
+      CustomAccessibilityAction("Never suggest this site") { onNever(); true }) }.padding(start = 16.dp, end = if (onEdit == null) 16.dp else 4.dp)
     .heightIn(min = 56.dp).padding(vertical = if (onEdit == null) 10.dp else 4.dp),
     verticalAlignment = Alignment.CenterVertically) {
     Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)

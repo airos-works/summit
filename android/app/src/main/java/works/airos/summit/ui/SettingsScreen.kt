@@ -176,6 +176,7 @@ private fun SettingsContent(browser: Browser, page: SettingsPage, onFilterLists:
       OwnEngineSettings(browser)
       Toggle("Go to an open tab first", "openTabFirst",
         "Enter in the address field shows the tab that has the page, instead of loading it again.")
+      NeverSuggestedSettings()
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Heading("Bangs")
       var bangs by remember { mutableStateOf(SummitCore.flag("bangs")) }

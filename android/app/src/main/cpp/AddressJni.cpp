@@ -180,6 +180,33 @@ ADDRESS_JNI(jstring, suggestDue)(JNIEnv* env, jclass, jlong request)
     return ToJava(env, json::array({ url }));
 }
 
+// Sites never suggested (#1365).
+ADDRESS_JNI(jstring, neverSuggested)(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(gLock);
+    return ToJava(env, json(gProfile.neverSuggest));
+}
+
+// never: this address's site; else a host of the list may be suggested again.
+ADDRESS_JNI(jboolean, neverSuggest)(JNIEnv* env, jclass, jstring site, jboolean never)
+{
+    std::lock_guard lock(gLock);
+    return never ? gProfile.NeverSuggest(ToString(env, site)) : gProfile.neverSuggest.erase(ToString(env, site)) > 0;
+}
+
+// What a page's row can lose: [its site's name, "" when that cannot be left out; whether its history has it].
+ADDRESS_JNI(jstring, suggestionOf)(JNIEnv* env, jclass, jstring address, jint container)
+{
+    std::lock_guard lock(gLock);
+    const auto url = ToString(env, address);
+    auto host = summit::AddressHost(url);
+    if (host.starts_with("www.")) host.erase(0, 4);
+    const auto& records = HistoryFor(container);
+    const bool visited = std::any_of(records.history.begin(), records.history.end(), [&](const auto& page) { return page.url == url; })
+        || std::any_of(records.typedRedirects.begin(), records.typedRedirects.end(), [&](const auto& redirect) { return redirect.Opens() == url || redirect.target == url; });
+    return ToJava(env, json::array({ host, visited }));
+}
+
 // On a thread of its own. The answer is for suggestAnswered.
 ADDRESS_JNI(void, suggestAsk)(JNIEnv* env, jclass, jlong number, jstring url)
 {

@@ -1092,7 +1092,9 @@ class Browser private constructor(private val appContext: Context) {
    * A short message at the foot of the page or the tabs (MessageBar), with an action, as Chrome's: "Tab closed ·
    * Undo", "Downloaded … · Open". The next one replaces it; it goes after a few seconds.
    */
-  class BarMessage(val text: String, val action: String? = null, val download: Downloads.Item? = null, val run: () -> Unit = {})
+  /** [typing]: it belongs to the suggestions and shows over the keyboard too; the others wait until the field is left. */
+  class BarMessage(val text: String, val action: String? = null, val download: Downloads.Item? = null, val typing: Boolean = false,
+    val run: () -> Unit = {})
 
   /** An extension's blocking does not work yet (#1213): what ordinary and what private tabs say, while it lasts. */
   var blockingNotice by mutableStateOf("" to "")

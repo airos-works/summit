@@ -605,6 +605,11 @@ profile format matches the compiler's.
   acts on links followed in pages (`WPEResourceRequest.isLinkClick`), those
   that would open a tab of their own too, and on addresses from other apps.
   *Open in new tab* still opens a copy.
+- **Suggestions** (#1365). Press and hold a page in the address field's list, or
+  select it and press Shift+Delete on a keyboard: **Remove from history**, and
+  **Never suggest** its site. Its pages stay in the history and bookmarks, and
+  Settings › Search engine › **Sites never suggested** has the list. Private
+  and Tor tabs do not offer it: it would write a site down.
 - **Defaults for every site** (#730), at the top of Settings › Site
   permissions: *Block requests to send notifications* (sites already allowed
   keep their answer), autoplay (a site's own answer, which sync can bring,

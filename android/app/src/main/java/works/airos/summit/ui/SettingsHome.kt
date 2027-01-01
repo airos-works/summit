@@ -36,7 +36,7 @@ internal enum class SettingsPage(val title: String, val icon: ImageVector, val a
   SignIns("Saved sign-ins", SummitIcons.Key, Accent.Teal, "passwords passkeys autofill"),
   Tabs("Tabs and appearance", SummitIcons.Layers, Accent.Violet, "vertical bookmarks bar reopen restore start recent memory saver unload reduce motion archive archived close unused old already open switch duplicate energy saver battery power dark pages night websites smallest minimum text font size pull down reload refresh"),
   Links("Links", SummitIcons.Link, Accent.Teal, "rules routing open in container private tab other apps rewrite redirect host site test"),
-  Search("Search engine and home page", SummitIcons.Search, Accent.Blue, "url default private own custom add keyword opensearch open tab first address field bangs kagi ai chatgpt"),
+  Search("Search engine and home page", SummitIcons.Search, Accent.Blue, "url default private own custom add keyword opensearch never suggest suggestions hide site open tab first address field bangs kagi ai chatgpt"),
   Downloads("Downloads", SummitIcons.Download, Accent.Teal, "record where downloads came from origin files"),
   Media("Autoplay and video", SummitIcons.Audio, Accent.Amber, "media sound video block audio autoplay picture in picture pip floating"),
   Changes("Since Last Visit", SummitIcons.History, Accent.Rose, "track changes pages"),

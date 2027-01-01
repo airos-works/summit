@@ -690,7 +690,7 @@ SUMMIT_JNI(jstring, matchAddress)(JNIEnv* env, jclass, jstring typed, jint limit
     const auto& records = HistoryFor(container);
     auto& matches = parts.matches;
     matches = summit::MatchAddress(privateMode || tor ? empty : records.history, gProfile.bookmarks.Pages(), text, Now(),
-        static_cast<size_t>(limit), complete);
+        static_cast<size_t>(limit), complete, gProfile.neverSuggest);
     std::string resultBangTerms;
     json engines = json::array(), bangs = json::array(), pages = json::array();
     if (auto keyword = gProfile.bookmarks.ResolveKeyword(text); keyword && !site) {
@@ -720,7 +720,7 @@ SUMMIT_JNI(jstring, matchAddress)(JNIEnv* env, jclass, jstring typed, jint limit
                 tab.value("title", ""), tab.value("label", "")});
         }
         // Where a typed site leads, and an e-mail address's site (#722).
-        if (!privateMode && !tor) summit::AddTypedRedirects(matches, records.typedRedirects, text, limit, complete);
+        if (!privateMode && !tor) summit::AddTypedRedirects(matches, records.typedRedirects, text, limit, complete, gProfile.neverSuggest);
         summit::AddEmailSite(matches, text, limit);
         summit::AddOpenTabs(matches, tabs, text, limit);
         if (gProfile.openTabFirst) summit::PreferOpenTab(matches, tabs, text, limit);
@@ -818,7 +818,7 @@ SUMMIT_JNI(jstring, history)(JNIEnv* env, jclass, jint limit, jint source)
 void RemovePage(summit::Profile& profile, const std::string& url)
 {
     const auto isIt = [&](const summit::PageRecord& page) { return page.url == url; };
-    std::erase_if(profile.history, isIt);
+    profile.RemoveSuggestion(url);
     profile.ForgetClosedPages([&](const summit::PageRecord& page, int64_t) { return isIt(page); });
 }
 

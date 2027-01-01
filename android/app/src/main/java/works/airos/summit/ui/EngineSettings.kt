@@ -2,6 +2,7 @@ package works.airos.summit.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -9,15 +10,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -25,8 +30,11 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import org.json.JSONArray
 import org.json.JSONObject
+import works.airos.summit.browser.AddressNative
 import works.airos.summit.browser.Browser
+import works.airos.summit.core.SummitCore
 
 /** Settings › Search engine: the person's own engines (#721). They are choices of the lists above, too. */
 @Composable
@@ -82,5 +90,33 @@ internal fun EngineDialog(browser: Browser) {
       }) { Text("Save") }
     },
     dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } },
+  )
+}
+
+/** Sites the address field never offers (#1365), to take off the list again. */
+@Composable
+internal fun NeverSuggestedSettings() {
+  var version by remember { mutableIntStateOf(0) }
+  val sites = remember(version) { JSONArray(AddressNative.neverSuggested()).let { list -> List(list.length()) { list.getString(it) } } }
+  var open by remember { mutableStateOf(false) }
+  SettingsLink("Sites never suggested", if (sites.isEmpty()) "None" else "${sites.size}") { open = true }
+  if (open) AlertDialog(
+    onDismissRequest = { open = false },
+    title = { Text("Sites never suggested") },
+    text = {
+      Column(Modifier.verticalScroll(rememberScrollState())) {
+        Text("The address field leaves them out. Their pages stay in your history and bookmarks. To add a site, press and hold it in the suggestions.",
+          style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        for (site in sites) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+          Text(site, Modifier.weight(1f))
+          IconButton(onClick = {
+            AddressNative.neverSuggest(site, false)
+            SummitCore.save()
+            version++
+          }) { Icon(SummitIcons.Close, "Suggest $site again") }
+        }
+      }
+    },
+    confirmButton = { TextButton(onClick = { open = false }) { Text("Done") } },
   )
 }
