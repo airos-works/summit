@@ -111,7 +111,10 @@ BRect BrowserWindow::TabCardAnchor(int64 id) const
 {
     BRect frame = fTabStrip->TabFrame(id);
     if (!frame.IsValid()) frame = fTabStrip->Bounds();
-    if (fTabStrip->Vertical()) frame.right = fTabStrip->Bounds().right;
+    if (fTabStrip->Vertical()) {
+        frame.left = 0;
+        frame.right = fTabStrip->Bounds().right;
+    }
     else frame.bottom = fTabStrip->Bounds().bottom;
     return fTabStrip->ConvertToScreen(frame);
 }
@@ -159,7 +162,7 @@ void BrowserWindow::ShowTabCard(int64 id, bool focus)
     const BRect frame = TabCardAnchor(id);
     if (!fTabCard) fTabCard = new TabCardWindow(this);
     if (!fTabCard->Lock()) return;
-    fTabCard->ShowTab(info, frame, beside, focus && fCardTab != id);
+    fTabCard->ShowTab(info, frame, beside, focus && fCardTab != id, fTabStrip->Right());
     fTabCard->Unlock();
     // Its position (MediaCardResult), then each second.
     if (fCardTab != id && info.media) ReadMedia(*FindTabByID(id));

@@ -62,7 +62,7 @@ constexpr Binding kBindings[] = {
     {"show-reading-list", kShowReadingList}, {"feeds", kShowFeeds}, {"privacy-report", kShowPrivacyReport},
     {"copy-clean-link", kCopyCleanLink}, {"copy-address", kCopyAddress}, {"copy-markdown", kCopyMarkdown},
     {"copy-highlight-link", kCopyLinkWithHighlight}, {"start-speaking", kStartSpeaking}, {"share", kSharePage},
-    {"install-app", kInstallWebApp}, {"vertical-tabs", kToggleVerticalTabs}, {"bookmarks-bar", kToggleBookmarksBar},
+    {"install-app", kInstallWebApp}, {"vertical-tabs", kToggleVerticalTabs}, {"sidebar-side", kSidebarSide}, {"bookmarks-bar", kToggleBookmarksBar},
     {"compact-mode", kToggleCompactMode}, {"page-tweaks", kTogglePageTweaks}, {"focus-mode", kToggleFocusMode}, {"task-manager", kShowTaskManager},
     {"mute-site", kToggleSiteMute}, {"next-tab", kNextTab}, {"previous-tab", kPreviousTab},
     {"next-space", kSwitchSpace, true, "next"}, {"previous-space", kSwitchSpace, true, "previous"},

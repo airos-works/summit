@@ -227,6 +227,7 @@ private:
     BCheckBox* fBookmarksBar;
     BCheckBox* fVerticalTabs;
     BCheckBox* fAddressInSidebar = nullptr;
+    BMenuField* fSidebarSide = nullptr;
     BCheckBox* fVpnButton = nullptr;
     BCheckBox* fWebsiteColors = nullptr;
     BRadioButton* fHaikuStyle;

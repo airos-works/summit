@@ -1089,6 +1089,12 @@ void TabStripView::SetSidebarWidth(int points)
     fSidebarPoints = points;
     if (fVertical && !fCollapsed) InvalidateLayout();
 }
+void TabStripView::SetRight(bool right)
+{
+    if (right == fRight) return;
+    fRight = right;
+    Invalidate();
+}
 void TabStripView::SetMinimumWidth(float width)
 {
     if (width == fMinimumWidth) return;
@@ -1114,6 +1120,7 @@ BRect TabStripView::EdgeRect() const
 {
     if (!fVertical) return BRect();
     const BRect bounds = Bounds();
+    if (fRight) return BRect(bounds.left, bounds.top, bounds.left + 3, bounds.bottom);
     return BRect(bounds.right - 3, bounds.top, bounds.right, bounds.bottom);
 }
 void TabStripView::SetTabs(std::vector<StripTab> tabs, int64 selected, std::vector<TabGroupLabel> groups)
@@ -2160,16 +2167,18 @@ void TabStripView::DrawSidebar(const Layout& layout, rgb_color stripColor, rgb_c
     const float half = std::round(8 * Scale()), high = std::round(6 * Scale()), pane = std::round(5 * Scale()) + 0.5f;
     const BRect frame(c.x - half, c.y - high, c.x + half, c.y + high);
     StrokeRoundRect(frame, 2.5f * Scale(), 2.5f * Scale());
-    StrokeLine(BPoint(frame.left + pane, frame.top + 1), BPoint(frame.left + pane, frame.bottom - 1));
+    const float side = fRight ? frame.right - pane : frame.left + pane;
+    StrokeLine(BPoint(side, frame.top + 1), BPoint(side, frame.bottom - 1));
     SetPenSize(1);
     // The edge to drag, lit while it is held or under the pointer.
     const BRect edge = EdgeRect();
     if (fResizing || fHoverEdge) {
         SetHighColor(ui_color(B_CONTROL_HIGHLIGHT_COLOR));
-        FillRect(BRect(edge.right - 1, edge.top, edge.right, edge.bottom));
+        FillRect(fRight ? BRect(edge.left, edge.top, edge.left + 1, edge.bottom) : BRect(edge.right - 1, edge.top, edge.right, edge.bottom));
     } else {
         SetHighColor(Mix(text, Behind(edge, stripColor), 0.82f));
-        StrokeLine(BPoint(edge.right, edge.top), BPoint(edge.right, edge.bottom));
+        const float x = fRight ? edge.left : edge.right;
+        StrokeLine(BPoint(x, edge.top), BPoint(x, edge.bottom));
     }
 }
 void TabStripView::SetSpaces(std::vector<SpaceLabel> spaces)
@@ -2557,7 +2566,8 @@ void TabStripView::ResizeTo(BPoint where, bool done)
 {
     // Wider or narrower by as far as the pointer went; under the minimum
     // the sidebar collapses, and a collapsed one dragged out expands.
-    const float width = fResizeFromWidth + ConvertToScreen(where).x - fResizeFromX;
+    const float moved = ConvertToScreen(where).x - fResizeFromX;
+    const float width = fResizeFromWidth + (fRight ? -moved : moved);
     const bool collapse = width < CollapseWidth();
     if (collapse != fCollapsed) {
         BMessage message(kCollapseVerticalTabs);

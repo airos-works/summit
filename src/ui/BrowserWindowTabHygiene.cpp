@@ -337,6 +337,19 @@ void BrowserWindow::ShowStripMenu(BPoint where)
     AddTidyItem(menu);
     AddTabChangeItems(menu, true);
     menu->AddSeparatorItem();
+    if (fTabStrip->Vertical()) {
+        auto* sides = new BMenu("Side of the sidebar");
+        sides->SetRadioMode(true);
+        for (const auto& [label, side] : { std::pair("Left", "left"), std::pair("Right", "right") }) {
+            auto* move = new BMessage(kSidebarSide);
+            move->AddString("side", side);
+            auto* item = new BMenuItem(label, move);
+            item->SetMarked(fSidebarRight == !std::strcmp(side, "right"));
+            sides->AddItem(item);
+        }
+        sides->SetTargetForItems(this);
+        menu->AddItem(new BMenuItem(sides));
+    }
     auto* reopen = new BMenuItem("Reopen closed tab", new BMessage(kReopenTab));
     reopen->SetEnabled(HasClosedTab());
     menu->AddItem(reopen);

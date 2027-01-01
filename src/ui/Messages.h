@@ -56,6 +56,8 @@ constexpr uint32 kToggleVerticalTabs = 'tvtb';
 constexpr uint32 kCollapseVerticalTabs = 'tcvt';
 // The tab sidebar's edge was let go: "width" (int32, points at 100 %).
 constexpr uint32 kVerticalTabsWidth = 'tvtw';
+// The sidebar to the "side" ("left" or "right"), or to the other one.
+constexpr uint32 kSidebarSide = 'tsbs';
 // View › Compact Mode and Focus Mode (#630); the timer of their edge
 // rests and of their checks while the chrome is revealed.
 constexpr uint32 kToggleCompactMode = 'cmpm';

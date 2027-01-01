@@ -1664,6 +1664,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     });
     fVerticalTabsWidth = fShared->Read([](const Profile& profile) { return profile.verticalTabsWidth; });
     fAddressInSidebar = fShared->Read([](const Profile& profile) { return profile.addressInSidebar; });
+    fSidebarRight = fShared->Read([](const Profile& profile) { return profile.sidebarSide == "right"; });
     // A private window shows icons it already knows but writes none.
     fFavicons = std::make_unique<FaviconCache>(fShared->Path().parent_path() / "Favicons", !fPrivate);
 #if SUMMIT_MODERN_WEBKIT
@@ -1803,6 +1804,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fCollapseTabsItem = new BMenuItem("Collapse sidebar", new BMessage(kCollapseVerticalTabs), 'B', B_OPTION_KEY);
     view->AddItem(fVerticalTabsItem);
     view->AddItem(fCollapseTabsItem);
+    fSidebarRightItem = new BMenuItem("Sidebar on the right", new BMessage(kSidebarSide));
+    view->AddItem(fSidebarRightItem);
     // Spaces (#629): filled by RefreshSpacesMenu.
     fSpacesMenu = new BMenu("Spaces");
     view->AddItem(fSpacesMenu);
@@ -6747,8 +6750,10 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
             UpdateBookmarksRow();
             fBookmarksBarItem->SetLabel(bar ? "Hide bookmarks bar" : "Show bookmarks bar");
         }
-        if (style != fInterfaceStyle || vertical != fVerticalTabs) {
+        const bool right = fShared->Read([](const Profile& profile) { return profile.sidebarSide == "right"; });
+        if (style != fInterfaceStyle || vertical != fVerticalTabs || right != fSidebarRight) {
             fVerticalTabs = vertical;
+            fSidebarRight = right;
             fVerticalTabsCollapsed = collapsed;
             fVerticalTabsWidth = width;
             fInterfaceStyle = style;
@@ -7432,9 +7437,19 @@ void BrowserWindow::ApplyInterfaceStyle()
     PlaceAddress(false);
     static_cast<BGroupView*>(fTabRow)->GroupLayout()->SetOrientation(vertical ? B_VERTICAL : B_HORIZONTAL);
     if (vertical) {
-        fTabSplit->AddChild(0, fTabRow, 0.23f);
+        fTabSplit->AddChild(fSidebarRight ? fTabSplit->CountChildren() : 0, fTabRow, 0.23f);
         fTabSplit->SetCollapsible(false);
-    } else
+    }
+    // Docked tools are beside the page on the side that the tabs leave (#1378).
+    if (auto* beside = fSideSplit->GetLayout()) {
+        const int32 from = beside->IndexOfView(fSideDock), to = vertical && fSidebarRight ? 0 : 1;
+        if (from != to) {
+            const float weight = fSideSplit->ItemWeight(from);
+            fSideDock->RemoveSelf();
+            fSideSplit->AddChild(to, fSideDock, weight);
+        }
+    }
+    if (!vertical)
 #endif
         // Placed by its neighbours, not by a fixed index: the hidden mobile bars
         // and Compact Mode's reveal strip sit above the menu bar in the layout.
@@ -7649,6 +7664,9 @@ void BrowserWindow::UpdateTabSidebar()
     const bool vertical = fVerticalTabs && !fPopup && fWebApp.empty();
     const bool compact = vertical && fVerticalTabsCollapsed;
     fCollapseTabsItem->SetEnabled(vertical);
+    fSidebarRightItem->SetEnabled(vertical);
+    fSidebarRightItem->SetMarked(vertical && fSidebarRight);
+    fTabStrip->SetRight(vertical && fSidebarRight);
     fCollapseTabsItem->SetLabel(compact ? "Expand sidebar" : "Collapse sidebar");
     if (!fTabStrip->Resizing()) {
         fTabStrip->SetSidebarWidth(fVerticalTabsWidth);
@@ -10327,6 +10345,12 @@ void BrowserWindow::MessageReceived(BMessage* message)
             }, BMessenger(this));
             break;
         }
+        case kSidebarSide:
+            fShared->Change([side = std::string(message->GetString("side", ""))](Profile& profile) -> uint32 {
+                profile.sidebarSide = !side.empty() ? side : profile.sidebarSide == "right" ? "left" : "right";
+                return SharedProfile::kSettingsChanged;
+            }, BMessenger(this));
+            break;
         case kVerticalTabsWidth:
             fShared->Change([width = std::clamp(message->GetInt32("width", 0), int32(0), int32(1000))](Profile& profile) -> uint32 {
                 if (profile.verticalTabsWidth == width) return 0;

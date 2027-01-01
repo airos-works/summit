@@ -29,7 +29,7 @@ public:
     // The window is locked. from: the frame on the screen of the label or
     // tile it is for; beside: to its right (a sidebar), else below it.
     // focus: with the keyboard in the filter.
-    void ShowTabs(const std::string& title, std::vector<GroupPanelTab> tabs, int64 selected, BRect from, bool beside, bool focus);
+    void ShowTabs(const std::string& title, std::vector<GroupPanelTab> tabs, int64 selected, BRect from, bool beside, bool focus, bool left = false);
     void HidePanel();
     void MessageReceived(BMessage*) override;
     void DispatchMessage(BMessage*, BHandler*) override;

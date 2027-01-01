@@ -140,7 +140,7 @@ void BrowserWindow::ConcealChrome()
     // Gone while the page is scrolled down (#732).
     if (!hides && fScrollToolbar.Hidden()) wanted = {static_cast<BView*>(fToolbar), fBookmarksRow};
     // Focus Mode: the sidebar too, and the status line; Compact Mode: the
-    // sidebar until the left edge reveals it.
+    // sidebar until its edge of the window reveals it.
     if (hides && sidebar && (fFocus || !fRevealSide)) wanted.push_back(fTabRow);
     if (hides && fFocus) wanted.push_back(fStatusLine);
     bool changed = false;
@@ -287,7 +287,8 @@ void BrowserWindow::ChromePointerMoved(BPoint where)
     int zone = 0;
     if (!fRevealTop && where.y >= bounds.top && where.y < bounds.top + kEdgeZone && where.x >= bounds.left && where.x <= bounds.right)
         zone = 1;
-    else if (sidebar && !fRevealSide && where.x >= bounds.left && where.x < bounds.left + kEdgeZone
+    else if (sidebar && !fRevealSide && where.x >= bounds.left && where.x <= bounds.right
+        && (fSidebarRight ? where.x > bounds.right - kEdgeZone : where.x < bounds.left + kEdgeZone)
         && where.y >= bounds.top && where.y <= bounds.bottom)
         zone = 2;
     if (zone == fEdgeZone) return;
@@ -317,6 +318,11 @@ void BrowserWindow::ChromeTick()
     // A rest in an edge zone reveals its part.
     if (fEdgeZone && now - fEdgeSince >= kEdgeRest) {
         const int zone = fEdgeZone;
+        // The page's scroll bar is at the right edge: not while it is held.
+        BPoint at;
+        uint32 held = 0;
+        fPages->GetMouse(&at, &held, false);
+        if (zone == 2 && held) return;
         fEdgeZone = 0;
         RevealChrome(zone == 1, zone == 2);
         return;
@@ -344,7 +350,7 @@ void BrowserWindow::ChromeTick()
     }
     if (fRevealSide && fTabRow->Parent() == static_cast<BView*>(fTabSplit) && !fTabRow->IsHidden(fTabRow)) {
         const BRect column = fTabRow->ConvertToScreen(fTabRow->Bounds()).OffsetByCopy(-ConvertToScreen(BPoint(0, 0)));
-        over |= where.x <= column.right + 2 && where.y >= column.top;
+        over |= (fSidebarRight ? where.x >= column.left - 2 : where.x <= column.right + 2) && where.y >= column.top;
     }
     // Pressed buttons keep it (a drag that started in it).
     if ((over && inWindow) || ChromeHeld() || (buttons && over)) {

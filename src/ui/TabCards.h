@@ -57,7 +57,8 @@ public:
     explicit TabCardWindow(BWindow* owner);
     // The window is locked. tab: its frame on the screen, which the card
     // never covers; beside: to its right (a sidebar), else below it.
-    void ShowTab(const TabCardInfo&, BRect tab, bool beside, bool focus);
+    // left: beside it on the left, where there is room.
+    void ShowTab(const TabCardInfo&, BRect tab, bool beside, bool focus, bool left = false);
     void HideCard();
     int64 Tab() const { return fInfo.id; }
     void MessageReceived(BMessage*) override;

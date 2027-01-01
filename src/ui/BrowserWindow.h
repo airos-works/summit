@@ -1632,6 +1632,7 @@ private:
     BGroupView* fTabActions = nullptr;
     BMenuItem* fVerticalTabsItem = nullptr;
     BMenuItem* fCollapseTabsItem = nullptr;
+    BMenuItem* fSidebarRightItem = nullptr;
     BGroupView* fBookmarkActions = nullptr;
     ToolButton* fExtensionActionsOverflow = nullptr;
     std::vector<ExtensionActionButton*> fExtensionActionButtons;
@@ -2738,6 +2739,7 @@ private:
     bool fVerticalTabs = false;
     bool fVerticalTabsCollapsed = false;
     int fVerticalTabsWidth = 0;
+    bool fSidebarRight = false;
     // The tabs are the sidebar (vertical tabs in a browser window): it has
     // the bookmarks bar's bookmarks and extension buttons, the bar goes.
     bool fTabSidebar = false;

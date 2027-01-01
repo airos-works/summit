@@ -443,6 +443,9 @@ public:
     void SetVertical(bool, bool collapsed = false);
     // The expanded sidebar's width in points at 100 % (0: the default).
     void SetSidebarWidth(int points);
+    // On the right of the window: its edge is the left one (#1378).
+    void SetRight(bool right);
+    bool Right() const { return fRight; }
     // The sidebar is no narrower than this, in pixels (0: than its own least).
     void SetMinimumWidth(float width);
     // The bookmarks bar's folder for the sidebar (null: no bookmarks there).
@@ -517,6 +520,7 @@ private:
     float MaximumSidebarWidth() const { return std::ceil(480 * Scale()); }
     float CollapseWidth() const { return std::ceil(120 * Scale()); }
     int fSidebarPoints = 0;
+    bool fRight = false;
     std::shared_ptr<const BookmarkButton> fBookmarks;
     const std::shared_ptr<std::atomic<bool>>* fMenusCancelled = nullptr;
     // The sidebar's bookmarks (none without a bookmarks folder).

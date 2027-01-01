@@ -174,7 +174,8 @@ desktops and laptops) and arm64 boards (ROCK 5, Raspberry Pi 4, Cubie A7S).
   Drag it past its narrowest and it collapses to icons; drag a collapsed
   sidebar out again to expand it. Hover over an icon for its title.
   Command+Option+V switches layouts on air/OS and Command+Option+B collapses
-  or expands the sidebar. On Linux use Ctrl+Alt+V and Ctrl+Alt+B. The
+  or expands the sidebar; **Sidebar on the Right** in the View menu moves it to
+  the other side. On Linux use Ctrl+Alt+V and Ctrl+Alt+B. The
   layout, the collapsed state and the width are saved. On wide Android
   windows, turn on **Vertical tabs** in **Appearance**. Folding back to a
   narrow screen restores the phone controls without changing the

@@ -184,6 +184,16 @@ working like Firefox's address bar:
 This is air/OS; [linux.md](linux.md) and [windows.md](windows.md) say what is
 different there.
 
+*Side of the sidebar* (Settings › General, under *Show vertical tabs in a
+sidebar*; `sidebarSide` in the profile, #1378) puts the vertical tabs on the
+left, as at first, or on the right, in every window at once. So do the menu of
+the sidebar's empty part, View › **Sidebar on the right** and the command
+**Move sidebar to the other side**. On the right its left edge is the one to
+drag, Compact Mode brings it from the right edge (not while a button is held,
+since the page's scroll bar is there), and cards and lists of tabs open to its
+left. Developer tools docked beside the page go to the left then, where an
+extension's sidebar always is.
+
 *Show the address field in the sidebar* (Settings › General; off at first,
 `addressInSidebar` in the profile) puts the field over the tabs while the
 vertical tabs are shown and not collapsed, with Back, Forward, Reload, the

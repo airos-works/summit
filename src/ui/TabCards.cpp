@@ -106,7 +106,7 @@ TabCardWindow::TabCardWindow(BWindow* owner)
     Show();
 }
 
-void TabCardWindow::ShowTab(const TabCardInfo& info, BRect tab, bool beside, bool focus)
+void TabCardWindow::ShowTab(const TabCardInfo& info, BRect tab, bool beside, bool focus, bool left)
 {
     const bool same = info.id == fInfo.id && !IsHidden();
     if (!same || info.picture != fInfo.picture) {
@@ -148,7 +148,7 @@ void TabCardWindow::ShowTab(const TabCardInfo& info, BRect tab, bool beside, boo
     constexpr float kGap = 6;
     BPoint at = beside ? BPoint(tab.right + kGap, tab.top) : BPoint(tab.left, tab.bottom + kGap);
     if (beside) {
-        if (at.x + size.width > screen.right - 4) at.x = tab.left - kGap - size.width;
+        if ((left && tab.left - kGap - size.width >= screen.left + 4) || at.x + size.width > screen.right - 4) at.x = tab.left - kGap - size.width;
         at.y = std::max(screen.top + 4, std::min(at.y, screen.bottom - 4 - size.height));
     } else {
         if (at.y + size.height > screen.bottom - 4) at.y = tab.top - kGap - size.height;

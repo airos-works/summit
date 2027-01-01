@@ -182,7 +182,7 @@ DevToolsWindow::DevToolsWindow(BMessenger owner, int64 tab, const std::string& p
     add(fPerformance, "Performance");
     fDockButton = new BButton("dock", "Dock below", DockMessage(0));
     fDockButton->SetToolTip("Show the tools under the page in the browser window");
-    fDockRightButton = new BButton("dock-right", "Dock right", DockMessage(1));
+    fDockRightButton = new BButton("dock-right", "Dock beside", DockMessage(1));
     fDockRightButton->SetToolTip("Show the tools beside the page in the browser window");
     fUndockButton = new BButton("undock", "Undock", DockMessage(-1));
     fUndockButton->SetToolTip("Show the tools in a window of their own");

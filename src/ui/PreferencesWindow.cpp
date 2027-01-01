@@ -224,7 +224,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fUpdateInfo = new BStringView("updates-info", "");
     fUpdateInfo->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     ShowLastUpdateCheck(state.lastUpdateCheck);
-    fVerticalTabs = new BCheckBox("vertical-tabs", "Show vertical tabs on the left", new BMessage(verticalTabsToggled));
+    fVerticalTabs = new BCheckBox("vertical-tabs", "Show vertical tabs in a sidebar", new BMessage(verticalTabsToggled));
     fVerticalTabs->SetValue(state.verticalTabs ? B_CONTROL_ON : B_CONTROL_OFF);
     fBookmarksBar = new BCheckBox("show-bookmarks-bar", "Show the bookmarks bar under the toolbar",
         new BMessage(bookmarksBarToggled));
@@ -422,6 +422,12 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fVerticalTabs)
 #if SUMMIT_MODERN_WEBKIT
             .AddGroup(B_HORIZONTAL, 0).SetInsets(B_USE_BIG_INSETS, 0, 0, 0)
+                .Add(fSidebarSide = new ProfileMenuField("sidebar-side", "Side of the sidebar:", {{"Left", "left"}, {"Right", "right"}}, state.profile,
+                    [](const Profile& profile) { return profile.sidebarSide; },
+                    [](Profile& profile, const std::string& side) { profile.sidebarSide = side; }))
+                .AddGlue()
+            .End()
+            .AddGroup(B_HORIZONTAL, 0).SetInsets(B_USE_BIG_INSETS, 0, 0, 0)
                 .Add(fAddressInSidebar = new ProfileCheckBox("address-in-sidebar", "Show the address field in the sidebar", state.profile,
                     [](const Profile& profile) { return profile.addressInSidebar; },
                     [](Profile& profile, bool on) { profile.addressInSidebar = on; }))
@@ -456,6 +462,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
 #if SUMMIT_MODERN_WEBKIT
     // It has a place there only with vertical tabs.
     fAddressInSidebar->SetEnabled(state.verticalTabs);
+    fSidebarSide->SetEnabled(state.verticalTabs);
 #endif
     auto* data = new BGroupView("History and data", B_VERTICAL, 10);
     BLayoutBuilder::Group<>(data)
@@ -1454,6 +1461,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             changed.AddBool("vertical_tabs", fVerticalTabs->Value() == B_CONTROL_ON);
 #if SUMMIT_MODERN_WEBKIT
             fAddressInSidebar->SetEnabled(fVerticalTabs->Value() == B_CONTROL_ON);
+            fSidebarSide->SetEnabled(fVerticalTabs->Value() == B_CONTROL_ON);
 #endif
             fOwner.SendMessage(&changed);
             break;
@@ -1680,6 +1688,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 fVerticalTabs->SetValue(vertical ? B_CONTROL_ON : B_CONTROL_OFF);
 #if SUMMIT_MODERN_WEBKIT
                 fAddressInSidebar->SetEnabled(vertical);
+                fSidebarSide->SetEnabled(vertical);
 #endif
             }
             bool bar = false;
