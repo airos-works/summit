@@ -2681,6 +2681,12 @@ extension Browser {
               !Self.downloadTooLarge(-1, available: 0), !Self.downloadTooLarge(1025, available: nil) else { return false }
         #endif
         // The navigation must become a download even for displayable HTML.
+        #if os(iOS)
+        guard let presenter = second.view.window?.rootViewController else {
+            print("No attached window for the download test")
+            return false
+        }
+        #endif
         let attachment = URL(string: "http://127.0.0.1:\(port)/download")!
         second.load(URLRequest(url: attachment))
         for _ in 0..<600 {
@@ -2696,7 +2702,30 @@ extension Browser {
                   + (notice ?? second.failure ?? "no reported error"))
             return false
         }
+        print("Private attachment file verified")
+        #if os(iOS)
+        // The delegate sets panel as it finishes the download. Wait for
+        // UIKit to present the sheet before dismissing it or closing its tab.
+        func downloadsSheet(visible: Bool) async -> Bool {
+            for _ in 0..<200 {
+                let sheet = presenter.presentedViewController
+                if visible {
+                    if let sheet, panel == .downloads, sheet.viewIfLoaded?.window != nil,
+                       !sheet.isBeingPresented, sheet.transitionCoordinator == nil { return true }
+                } else if sheet == nil && presenter.transitionCoordinator == nil { return true }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            print("Timed out waiting for Downloads to \(visible ? "appear" : "close")")
+            return false
+        }
+        guard await downloadsSheet(visible: true) else { return false }
+        print("Private Downloads sheet presented")
+        #endif
         panel = nil
+        #if os(iOS)
+        guard await downloadsSheet(visible: false) else { return false }
+        print("Private Downloads sheet dismissed")
+        #endif
         select(tabs[0])
         guard !active.hidden && downloads.isEmpty && visibleTransfers.isEmpty && visiblePaused.isEmpty else { return false }
         select(second)
@@ -2874,6 +2903,9 @@ extension Browser {
         let activity = process.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Summit browser tests")
         defer { process.endActivity(activity) }
         #endif
+        // simctl attaches a pipe. Keep each completed step visible if the
+        // process exits before it reaches the final result marker.
+        setlinebuf(stdout)
         print("Testing private web process")
         fflush(stdout)
         #if os(iOS)

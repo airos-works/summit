@@ -8,6 +8,8 @@ import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import re
+import time
 from pathlib import Path
 import subprocess
 from threading import Event, Thread
@@ -153,6 +155,54 @@ def drive(executable):
                 server.terminate()
 
 
+def crash_summary(folder, device, pid, started):
+    """Only the current simulator launch, without paths, registers or user data."""
+    for path in folder.glob('Summit-*.ips'):
+        try:
+            if path.is_symlink() or path.stat().st_mtime < started:
+                continue
+            with path.open() as stream:
+                header = json.loads(stream.readline())
+                if header.get('bundleID') != 'works.airos.summit':
+                    continue
+                report = json.load(stream)
+            if report.get('pid') != pid or f'/Devices/{device}/' not in report.get('procPath', ''):
+                continue
+            exception = report.get('exception', {})
+            termination = report.get('termination', {})
+            reason = (f"Summit simulator termination: {exception.get('type', '?')} "
+                      f"{exception.get('signal', '')} {termination.get('namespace', '?')} "
+                      f"code={termination.get('code', '?')}")
+            thread = next((t for t in report.get('threads', []) if t.get('triggered')), {})
+            frames = report.get('lastExceptionBacktrace') or thread.get('frames', [])
+            symbols = [frame['symbol'][:180] for frame in frames[:16] if frame.get('symbol')]
+            return '\n'.join([reason, *symbols])
+        except (OSError, ValueError, AttributeError, TypeError):
+            # ReportCrash may still be writing. Keep the original test failure.
+            continue
+    return None
+
+
+def report_interruption(device, output, started):
+    # simctl launch --console can exit successfully after a terminated app.
+    # Look for a matching Apple crash report only on hosted simulator jobs.
+    if not device or os.environ.get('GITHUB_ACTIONS') != 'true':
+        return
+    match = re.search(r'^works\.airos\.summit: (\d+)$', output, re.MULTILINE)
+    if not match:
+        print('No Summit process ID from simctl', flush=True)
+        return
+    folder = Path.home() / 'Library/Logs/DiagnosticReports'
+    for attempt in range(6):
+        if attempt:
+            time.sleep(1)
+        summary = crash_summary(folder, device, int(match[1]), started)
+        if summary:
+            print(summary, flush=True)
+            return
+    print('No matching Summit simulator crash report found', flush=True)
+
+
 def check(sdk, device=None, filters=False, sync=None, stores=False):
     env = dict(os.environ)
     if device:
@@ -182,6 +232,7 @@ def check(sdk, device=None, filters=False, sync=None, stores=False):
                 # Keep switches paired with values. Otherwise AppKit can
                 # interpret the last argument as a file to open at launch.
                 arguments.extend(['--test-filters', 'YES'])
+            started = time.time()
             process = subprocess.run([*launcher, *arguments, '-SummitFixturePort', str(server.server_port)],
                                      env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                      text=True, timeout=480 if filters else 330)
@@ -194,6 +245,8 @@ def check(sdk, device=None, filters=False, sync=None, stores=False):
     if stores and 'Signed extension reviews passed' not in process.stdout.splitlines():
         raise SystemExit('Store reviews failed or WebKit does not support extensions on this OS')
     if process.returncode or 'SUMMIT_SMOKE_PASSED' not in process.stdout.splitlines():
+        if 'SUMMIT_SMOKE_FAILED' not in process.stdout:
+            report_interruption(device, process.stdout, started)
         raise SystemExit(f'Summit smoke test failed on {device or sdk} (exit {process.returncode})')
     if server.container_posts != 1:
         raise SystemExit(f'Container moves must never resubmit a form, got {server.container_posts} submissions')

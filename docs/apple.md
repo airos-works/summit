@@ -703,6 +703,14 @@ service can leave requests unanswered, which holds downloads indefinitely.
 This test does not verify the lookup service. Regular Summit use, including
 private browsing, retains WebKit's normal checks.
 
+The iOS smoke test waits for the private Downloads sheet to appear and
+finish dismissing before it switches tabs. On hosted simulator jobs a
+missing completion marker fails the run even if the launcher exits with
+code zero. For unexpected exits the runner looks for a new Summit crash
+report matching the simulator and process. It prints the termination
+reason and up to 16 frame symbols if available. It does not upload the
+report. A missing report leaves the cause unresolved.
+
 Open **Media and Graphics** on an HTTPS site to inspect WebGL 2, WebGPU,
 H.264 power efficiency and FairPlay key creation. The Cocoa media path
 uses WebKit's encrypted media support and AVFoundation. None of those
