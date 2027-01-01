@@ -276,13 +276,14 @@ std::optional<SharedPicture> VideoSurface::take()
     return m_state->slots[m_state->shown].picture;
 }
 
-bool VideoSurface::read(std::span<uint8_t> output, int width, int height)
+bool VideoSurface::read(Picture picture, std::span<uint8_t> output, int width, int height)
 {
     auto& state = *m_state;
     std::lock_guard guard(state.lock);
-    if (state.shown < 0 || width <= 0 || height <= 0 || output.size() < size_t(width) * height * 4)
+    int index = picture == Picture::Shown ? state.shown : state.written;
+    if (index < 0 || width <= 0 || height <= 0 || output.size() < size_t(width) * height * 4)
         return false;
-    auto& slot = state.slots[state.shown];
+    auto& slot = state.slots[index];
     if (slot.picture.width != width || slot.picture.height != height)
         return false;
     State::ContextLock context(state.device);

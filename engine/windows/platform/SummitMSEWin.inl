@@ -409,8 +409,17 @@ public:
         if (!m_converting)
             m_converting = std::make_unique<SummitMedia::VideoPicture>();
         sk_sp<SkImage> picture, paintImage;
-        if (wantsPixels && !prepareImages(frame, picture, paintImage))
-            return false;
+        if (wantsPixels) {
+            if (composited) {
+                // Reading the decoder's YUV planes here and the compositor's
+                // BGRA texture on demand gives different chroma interpolation.
+                // Read the pending texture, or retry on demand after publish.
+                auto& pixels = m_pixels[m_nextPixelBuffer];
+                m_nextPixelBuffer ^= 1;
+                picture = readSurface(SummitMedia::VideoSurface::Picture::Pending, { frame.width, frame.height }, pixels);
+            } else if (!prepareImages(frame, picture, paintImage))
+                return false;
+        }
         while (current(generation) && m_ready) {
             double rate = m_clock.rate();
             if (!m_clock.isRunning() || rate <= 0) {
@@ -446,7 +455,7 @@ public:
             if (m_ready && m_lastRequested != m_presented.count)
                 ++m_coalesced;
             m_info.size = IntSize(frame.width, frame.height);
-            if (picture || !wantsPixels)
+            if (picture || composited)
                 m_original.reset();
             else
                 m_original.swap(m_converting);
@@ -528,6 +537,15 @@ private:
         return SkImages::RasterFromData(format, pixels, format.minRowBytes());
     }
 
+    sk_sp<SkImage> readSurface(SummitMedia::VideoSurface::Picture picture, IntSize size, sk_sp<SkData>& pixels)
+    {
+        auto format = imageInfo(size);
+        auto dst = buffer(pixels, format.computeMinByteSize());
+        if (dst.empty() || !m_surface.read(picture, dst, size.width(), size.height()))
+            return nullptr;
+        return SkImages::RasterFromData(format, pixels, format.minRowBytes());
+    }
+
     // A resize, snapshot or canvas read can need the original dimensions.
     // Convert once and share the result for all reads of this frame.
     sk_sp<SkImage> fullImage() WTF_REQUIRES_LOCK(m_lock)
@@ -538,10 +556,7 @@ private:
         }
         if (!m_image && m_composited) {
             sk_sp<SkData> pixels;
-            auto format = imageInfo(m_presented.size);
-            auto dst = buffer(pixels, format.computeMinByteSize());
-            if (!dst.empty() && m_surface.read(dst, m_presented.size.width(), m_presented.size.height()))
-                m_image = SkImages::RasterFromData(format, pixels, format.minRowBytes());
+            m_image = readSurface(SummitMedia::VideoSurface::Picture::Shown, m_presented.size, pixels);
         }
         return m_image;
     }

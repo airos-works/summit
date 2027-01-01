@@ -41,8 +41,10 @@ public:
     void publish();
     // The picture to show, for the compositor.
     std::optional<SharedPicture> take();
-    // The picture to show, as tightly packed BGRA.
-    bool read(std::span<uint8_t>, int width, int height);
+    // The UI reads the shown picture. The worker can read the next one
+    // between convert() and publish(), using the same BGRA conversion.
+    enum class Picture { Shown, Pending };
+    bool read(Picture, std::span<uint8_t>, int width, int height);
     // Keeps only the picture to show.
     void trim();
 
