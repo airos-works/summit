@@ -838,10 +838,12 @@ Haiku has no SVG translator, so the engine offers an SVG icon only when the
 page names no other (`IconLoadingClientHaiku` in the engine's `WebView.cpp`
 scores it last), and Summit draws it itself with nanosvg (`vendor/nanosvg`,
 zlib licence; `RasterizeSvg` in `src/core/Favicon.cpp`) at 32 pixels before it
-caches it as usual. SVGs over 256 KiB are not drawn, and nanosvg does not
-read CSS `<style>` sheets, so an icon drawn only through one (GitHub's dark
-mode icon) stays the default; 15,000 damaged copies of five real favicons
-went through it under AddressSanitizer without a fault.
+caches it as usual. Summit falls back to the default icon for SVGs over
+256 KiB or those that require more than 4,096 dash transitions, including
+dashes outside the visible area. NanoSVG does not read CSS `<style>` sheets,
+so an icon drawn only through one (GitHub's dark mode icon) stays the
+default. In testing, 15,000 damaged copies of five real favicons went
+through it under AddressSanitizer without a fault.
 
 ## Back and Forward history menus (#151)
 

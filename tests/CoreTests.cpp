@@ -1058,6 +1058,12 @@ int main()
         CHECK(!RasterizeSvg("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>", 32, vector) && vector.Empty());
         CHECK(!RasterizeSvg("<svg", 32, vector) && !RasterizeSvg(svg, 0, vector));
         CHECK(!RasterizeSvg("<svg viewBox=\"0 0 16 16\"><path d=\"M1 1h1e30v1e30z\"/></svg>", 32, vector) && vector.Empty());
+        // Dashes are expanded even beyond the viewport. Keep ordinary gaps,
+        // but discard the whole icon if expansion exhausts its budget.
+        CHECK(RasterizeSvg(R"(<svg viewBox="0 0 32 32"><path d="M0 8h32" stroke="red" stroke-width="2" stroke-dasharray="4"/></svg>)", 32, vector));
+        CHECK(at(2, 8)[3] == 255 && at(6, 8)[3] == 0);
+        CHECK(!RasterizeSvg(R"(<svg viewBox="0 0 32 32"><rect width="8" height="8"/><path d="M8 0v5000" stroke="red" stroke-dasharray="1"/></svg>)", 32, vector));
+        CHECK(vector.Empty() && vector.rgba.empty());
         // Damaged input must not crash.
         for (size_t cut = 0; cut < svg.size(); cut += 7) RasterizeSvg(svg.substr(0, cut), 16, vector);
     }

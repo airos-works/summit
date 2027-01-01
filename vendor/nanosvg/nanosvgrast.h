@@ -735,7 +735,7 @@ static void nsvg__prepareStroke(NSVGrasterizer* r, float miterLimit, int lineJoi
 	}
 }
 
-static void nsvg__flattenShapeStroke(NSVGrasterizer* r, NSVGshape* shape, float scale)
+static int nsvg__flattenShapeStroke(NSVGrasterizer* r, NSVGshape* shape, float scale, int* dashBudget)
 {
 	int i, j, closed;
 	NSVGpath* path;
@@ -794,6 +794,7 @@ static void nsvg__flattenShapeStroke(NSVGrasterizer* r, NSVGshape* shape, float 
 				dashOffset += allDashLen;
 
 			while (dashOffset > shape->strokeDashArray[idash]) {
+				if (--*dashBudget < 0) return 0;
 				dashOffset -= shape->strokeDashArray[idash];
 				idash = (idash + 1) % shape->strokeDashCount;
 			}
@@ -805,6 +806,7 @@ static void nsvg__flattenShapeStroke(NSVGrasterizer* r, NSVGshape* shape, float 
 				float dist = sqrtf(dx*dx + dy*dy);
 
 				if ((totalDist + dist) > dashLen) {
+					if (--*dashBudget < 0) return 0;
 					// Calculate intermediate point
 					float d = (dashLen - totalDist) / dist;
 					float x = cur.x + dx * d;
@@ -844,6 +846,7 @@ static void nsvg__flattenShapeStroke(NSVGrasterizer* r, NSVGshape* shape, float 
 			nsvg__expandStroke(r, r->points, r->npoints, closed, lineJoin, lineCap, lineWidth);
 		}
 	}
+	return 1;
 }
 
 static int nsvg__cmpEdge(const void *p, const void *q)
@@ -1391,6 +1394,9 @@ void nsvgRasterize(NSVGrasterizer* r,
 	int i;
     int j;
     unsigned char paintOrder;
+    // Summit: even offscreen dashes produce edges for the scanline sort.
+    // Limit transitions across the entire favicon, including zero-length dashes.
+    int dashBudget = 4096;
 
 	r->bitmap = dst;
 	r->width = w;
@@ -1443,7 +1449,12 @@ void nsvgRasterize(NSVGrasterizer* r,
                 r->freelist = NULL;
                 r->nedges = 0;
 
-                nsvg__flattenShapeStroke(r, shape, scale);
+                if (!nsvg__flattenShapeStroke(r, shape, scale, &dashBudget)) {
+                    // RasterizeSvg rejects a blank icon. Never return a partial one.
+                    for (i = 0; i < h; i++)
+                        memset(&dst[i*stride], 0, w*4);
+                    return;
+                }
 
     //			dumpEdges(r, "edge.svg");
 
