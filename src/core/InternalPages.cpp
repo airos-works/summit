@@ -223,17 +223,36 @@ HistoryPage SelectHistoryPage(const std::vector<PageRecord>& history, const Hist
 
 HistoryPage SelectHistoryOf(const std::vector<HistorySource>& sources, const HistoryPageQuery& query, HistoryLowercase lowercase)
 {
-    const auto lower = [lowercase](std::string text) {
-        if (lowercase) return lowercase(text);
+    const auto lower = [lowercase](std::string& text) {
+        if (lowercase) {
+            text = lowercase(text);
+            return;
+        }
         for (char& c : text)
             if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-        return text;
     };
-    const auto filter = lower(query.filter);
+    std::string filter = query.filter;
+    lower(filter);
+    std::string text;
+    const auto matches = [&](const PageRecord& page) {
+        if (filter.empty()) return true;
+        text = page.title;
+        text += ' ';
+        text += page.url;
+        lower(text);
+        return text.find(filter) != std::string::npos;
+    };
     // Test each title and address once, including for pages visited on many
     // days. Only a potential clock match needs local time before pagination.
     const bool clock = !filter.empty() && filter.size() <= 5 && filter.find_first_not_of("0123456789:") == std::string::npos;
-    std::map<int64_t, bool> minutes;
+    // Nearby URLs often share a visit minute. Keep a bounded cache,
+    // with a size coprime to the 1,440 minutes between daily visits.
+    struct Minute {
+        int64_t value = -1;
+        bool matches = false;
+    };
+    constexpr size_t cacheSize = 257;
+    std::vector<Minute> minutes(clock ? cacheSize : 0);
     HistoryPage result;
     // One that is gone meanwhile: all.
     std::vector<const HistorySource*> chosen;
@@ -250,41 +269,51 @@ HistoryPage SelectHistoryOf(const std::vector<HistorySource>& sources, const His
     const auto newer = [](const Visit& a, const Visit& b) {
         return a.time != b.time ? a.time > b.time : a.source != b.source ? a.source < b.source : a.page < b.page;
     };
-    // Opening History and typing in the search field both ask for page
-    // one. Count every match but keep just the newest page in a heap,
-    // with its oldest visit at the front.
-    const bool firstPage = query.start < kHistoryPageSize;
+    // Keep the newest visits through the requested page. Partition in
+    // batches so a late match can displace an older visit without a heap
+    // update for every row. Never size an allocation from the offset alone.
     std::vector<Visit> visits;
-    size_t capacity = firstPage ? kHistoryPageSize : 0;
-    if (!firstPage) for (const auto* source : chosen) {
+    // Clamp before rounding up so even SIZE_MAX cannot wrap the limit.
+    const size_t pageIndex = std::min(query.start, visits.max_size()) / kHistoryPageSize;
+    const size_t keep = (pageIndex + 1) * kHistoryPageSize;
+    size_t capacity = 0;
+    for (const auto* source : chosen) {
         capacity += source->history->size();
-        if (filter.empty()) for (const auto& page : *source->history) capacity += page.earlier.size();
+        if (capacity < 2 * keep && filter.empty()) {
+            for (const auto& page : *source->history) {
+                capacity += page.earlier.size();
+                if (capacity >= 2 * keep) break;
+            }
+        }
+        if (capacity >= 2 * keep) break;
     }
-    visits.reserve(capacity);
+    visits.reserve(std::min(capacity, 2 * keep));
+    int64_t cutoff = INT64_MIN;
     for (const auto* source : chosen) for (const auto& page : *source->history) {
-        const bool match = filter.empty() || lower(page.title + " " + page.url).find(filter) != std::string::npos;
+        const bool match = matches(page);
         if (!match && !clock) continue;
         const auto add = [&](int64_t time) {
             if (!match) {
                 if (time <= 0) return;
-                auto [it, inserted] = minutes.try_emplace(time / 60);
-                if (inserted) it->second = VisitTime(time).find(filter) != std::string::npos;
-                if (!it->second) return;
+                const auto minute = time / 60;
+                auto& entry = minutes[minute % cacheSize];
+                if (entry.value != minute) entry = { minute, VisitTime(time).find(filter) != std::string::npos };
+                if (!entry.matches) return;
             }
             ++result.total;
-            Visit visit {&page, time, source};
-            if (firstPage && visits.size() == kHistoryPageSize) {
-                if (!newer(visit, visits.front())) return;
-                std::pop_heap(visits.begin(), visits.end(), newer);
-                visits.back() = visit;
-            } else visits.push_back(visit);
-            if (firstPage) std::push_heap(visits.begin(), visits.end(), newer);
+            if (time < cutoff) return;
+            visits.push_back({ &page, time, source });
+            if (visits.size() == 2 * keep) {
+                std::nth_element(visits.begin(), visits.begin() + keep - 1, visits.end(), newer);
+                visits.resize(keep);
+                cutoff = visits.back().time;
+            }
         };
         add(page.visited);
         // All these visits match the text. Count them together if none
-        // can enter the heap. Equal times lose to earlier profile rows.
-        if (match && firstPage && visits.size() == kHistoryPageSize
-            && std::none_of(page.earlier.begin(), page.earlier.end(), [&](int64_t time) { return time > visits.front().time; }))
+        // can enter the requested page. Equal times lose to earlier rows.
+        if (match && cutoff != INT64_MIN
+            && std::none_of(page.earlier.begin(), page.earlier.end(), [&](int64_t time) { return time > cutoff; }))
             result.total += page.earlier.size();
         else
             for (auto time : page.earlier) add(time);
@@ -295,12 +324,8 @@ HistoryPage SelectHistoryOf(const std::vector<HistorySource>& sources, const His
     result.start = std::min(query.start, result.total - 1) / kHistoryPageSize * kHistoryPageSize;
     const size_t count = std::min(kHistoryPageSize, result.total - result.start);
     auto first = visits.begin() + result.start;
-    if (firstPage) std::sort_heap(visits.begin(), visits.end(), newer);
-    else {
-        // Partition off previous pages and sort just this slice.
-        if (first != visits.begin()) std::nth_element(visits.begin(), first, visits.end(), newer);
-        std::partial_sort(first, first + count, visits.end(), newer);
-    }
+    if (first != visits.begin()) std::nth_element(visits.begin(), first, visits.end(), newer);
+    std::partial_sort(first, first + count, visits.end(), newer);
     result.rows.reserve(count);
     for (auto it = first; it != first + count; ++it) {
         result.rows.push_back({it->page->url, it->page->title, it->time});

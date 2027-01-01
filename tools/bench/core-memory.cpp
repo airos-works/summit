@@ -89,9 +89,10 @@ void History()
         for (size_t day = 1; day <= kMaxEarlierVisits; ++day) page.earlier.push_back(page.visited - day * 86400);
         history.push_back(std::move(page));
     }
-    for (const char* filter : {"", "article"}) {
+    for (size_t start : {0, 100, 2000}) for (const char* filter : {"", "article", "04:00"}) {
+        std::printf("Offset %zu, filter '%s'\n", start, filter);
         Start();
-        const auto page = SelectHistoryPage(history, {0, filter});
+        const auto page = SelectHistoryPage(history, {start, filter});
         Report(*filter ? "History search" : "History");
         std::printf("%zu rows of %zu visits\n", page.rows.size(), page.total);
     }

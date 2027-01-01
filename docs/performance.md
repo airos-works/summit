@@ -1,5 +1,40 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 1 January 2027 — Moving through History
+
+The History page shows 100 visits at a time. From page two onward it
+used to collect every matching visit before choosing the requested rows.
+It now keeps the newest visits through that page, discarding the older
+half of the candidates whenever it has twice as many as it needs.
+The search also reuses a buffer for the title and address, and keeps
+at most 257 minute comparisons for a clock search.
+
+The [core allocation probe](../tools/bench/core-memory.cpp) uses 2,000
+addresses with 60 earlier visits each. These are peak bytes requested
+through ordinary C++ allocations above the prepared history, including
+the result, on Linux x86-64 with GCC and libstdc++. The comparison
+used the same probe against the previous and revised selectors.
+The clock search used UTC and had no matches.
+
+| Page | Search | Before | After |
+| --- | --- | ---: | ---: |
+| 1 | All | 35,678 | 38,078 |
+| 1 | 04:00 | 105,011 | 9,110 |
+| 2 | All | 2,961,388 | 42,988 |
+| 2 | article | 4,608,088 | 43,061 |
+| 21 | All | 2,961,278 | 134,078 |
+| 21 | article | 4,608,088 | 288,161 |
+
+The first page trades 2,400 bytes for fewer heap updates. Requests
+close to the end can still need all the matches. In 31 alternating
+pairs of calls to the selectors compiled with GCC at `-O2`, page two
+used 91% less thread CPU for all visits and 94% less for `article`
+(median paired changes). The first page used 21% less for all visits.
+With only one visit per address in chronological order
+(newest last), page three took 126 instead of 109 microseconds.
+A separate comparison of 30,000 randomized selections found the same
+totals, offsets, rows and container assignments.
+
 ## 1 January 2027 — Shared GPU frames on the Framework Desktop
 
 The Radeon 8060S can use the [shared GPU frame path](hidpi.md#shared-gpu-frames-on-iris-xe-and-radeon-8060s)
