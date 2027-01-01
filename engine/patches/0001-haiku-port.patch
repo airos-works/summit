@@ -185469,7 +185469,7 @@ index 0000000000000000000000000000000000000000..ffffc3e626fe4618908848bf75e64e45
 +
 +#endif
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
-index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..fdd66fbf77128b658aba8895c9e228840b2555af 100644
+index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..72d4d92c30841bb047ac9b22ec6beaa7459eac63 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
 @@ -41,6 +41,17 @@
@@ -185660,7 +185660,7 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..fdd66fbf77128b658aba8895c9e22884
  }
  
  void RemoteGraphicsContextGL::didReceiveInvalidMessage(IPC::StreamServerConnection&, IPC::MessageName messageName, const Vector<uint32_t>&)
-@@ -240,13 +370,226 @@ void RemoteGraphicsContextGL::updateMemoryCost()
+@@ -240,13 +370,230 @@ void RemoteGraphicsContextGL::updateMemoryCost()
  void RemoteGraphicsContextGL::reshape(int32_t width, int32_t height)
  {
      assertIsCurrent(workQueue());
@@ -185830,10 +185830,12 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..fdd66fbf77128b658aba8895c9e22884
 +    }
 +#endif
 +#endif
-+    static const bool reuse = [] {
++    const bool local = webGLCompositesLocallySummit();
++    static const bool reuseEnabled = [] {
 +        const char* setting = std::getenv("SUMMIT_WEBGL_REUSE_BITMAP");
-+        return setting && !std::strcmp(setting, "1");
++        return setting ? !std::strcmp(setting, "1") : webGLCompositesLocallySummit();
 +    }();
++    const bool reuse = reuseEnabled && !(local && worker);
 +    // Only reuse the direct copy. A fallback can have different colour
 +    // or alpha settings. Both processes must have released this version.
 +    RefPtr released = reuse ? m_displayBitmapsSummit.takeIfReleased(releasedVersion) : nullptr;
@@ -185865,7 +185867,7 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..fdd66fbf77128b658aba8895c9e22884
 +    }
 +    uint64_t version = 0;
 +#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
-+    if (RemoteCompositorHaiku::addDisplay(RemoteCompositorHaiku::DisplaySource::WebGL, m_webProcessIDSummit, m_identifier.toUInt64(), m_displayVersionSummit + 1, WTF::move(bitmap), WTF::move(image))) {
++    if (!local && RemoteCompositorHaiku::addDisplay(RemoteCompositorHaiku::DisplaySource::WebGL, m_webProcessIDSummit, m_identifier.toUInt64(), m_displayVersionSummit + 1, WTF::move(bitmap), WTF::move(image))) {
 +        version = ++m_displayVersionSummit;
 +#if USE(LIBEPOXY)
 +        if (useImages && allowTextureOnly)
@@ -185873,7 +185875,9 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..fdd66fbf77128b658aba8895c9e22884
 +#endif
 +    }
 +#endif
-+    bool reusable = m_displayBitmapsSummit.remember(version, candidate, worker);
++    if (local && candidate)
++        version = ++m_displayVersionSummit;
++    bool reusable = m_displayBitmapsSummit.remember(version, candidate, worker, local);
 +    // Without a new handle the reply must identify a reusable bitmap.
 +    // A version alone means a texture in the compositor.
 +    if (knownMapping && !reusable) {
@@ -185888,7 +185892,7 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..fdd66fbf77128b658aba8895c9e22884
  void RemoteGraphicsContextGL::prepareForDisplay(CompletionHandler<void()>&& completionHandler)
  {
      assertIsCurrent(workQueue());
-@@ -258,7 +601,16 @@ void RemoteGraphicsContextGL::prepareForDisplay(CompletionHandler<void()>&& comp
+@@ -258,7 +605,16 @@ void RemoteGraphicsContextGL::prepareForDisplay(CompletionHandler<void()>&& comp
  void RemoteGraphicsContextGL::getErrors(CompletionHandler<void(GCGLErrorCodeSet)>&& completionHandler)
  {
      assertIsCurrent(workQueue());
@@ -185905,7 +185909,7 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..fdd66fbf77128b658aba8895c9e22884
  }
  
  void RemoteGraphicsContextGL::ensureExtensionEnabled(GCGLExtension extension)
-@@ -525,6 +877,9 @@ void RemoteGraphicsContextGL::framebufferDiscard(uint32_t target, std::span<cons
+@@ -525,6 +881,9 @@ void RemoteGraphicsContextGL::framebufferDiscard(uint32_t target, std::span<cons
  void RemoteGraphicsContextGL::setDrawingBufferColorSpace(WebCore::ColorSpace&& colorSpace)
  {
      assertIsCurrent(workQueue());
@@ -216922,10 +216926,10 @@ index 9c7d5544925cad9207c50cc091884dea5ab81083..e87b8ce452e115cf2263b89627b1b3c6
          return EXIT_SUCCESS;
 diff --git a/Source/WebKit/Shared/CanvasDisplayBitmapsSummit.h b/Source/WebKit/Shared/CanvasDisplayBitmapsSummit.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..a46978b1fe8839e5c842863d7403a908910279e6
+index 0000000000000000000000000000000000000000..081db0b795492e6a00f0780547fa640ce0e66f0c
 --- /dev/null
 +++ b/Source/WebKit/Shared/CanvasDisplayBitmapsSummit.h
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,115 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -216936,9 +216940,20 @@ index 0000000000000000000000000000000000000000..a46978b1fe8839e5c842863d7403a908
 +#include <atomic>
 +#include <cstddef>
 +#include <cstdint>
++#include <cstdlib>
++#include <cstring>
 +#include <utility>
 +
 +namespace WebKit {
++
++inline bool webGLCompositesLocallySummit()
++{
++    static const bool local = [] {
++        auto* remote = std::getenv("SUMMIT_GPU_PROCESS_COMPOSITING");
++        return !remote || std::strcmp(remote, "1");
++    }();
++    return local;
++}
 +
 +// Each end of one presentation context tracks its own references. The
 +// remote compositor can still look up the newest two versions. Workers
@@ -216966,7 +216981,7 @@ index 0000000000000000000000000000000000000000..a46978b1fe8839e5c842863d7403a908
 +        m_charge = 0;
 +    }
 +
-+    bool remember(uint64_t version, const BitmapPtr& bitmap, bool worker = false)
++    bool remember(uint64_t version, const BitmapPtr& bitmap, bool worker = false, bool local = false)
 +    {
 +        size_t size = bitmap ? bitmap->sizeInBytes() : 0;
 +        if (!version || !size || size > 16 * 1024 * 1024) {
@@ -216977,8 +216992,11 @@ index 0000000000000000000000000000000000000000..a46978b1fe8839e5c842863d7403a908
 +        // Charge each extra frame, with a floor for small canvases and
 +        // their area handles. The GPU process shares one budget across
 +        // all connections. Check it only on admission or a size change.
++        // Local composition also needs three slots: the layer can
++        // still be using the previous frame as the next arrives.
++        // There is no remote registry, so charge all slots.
 +        size_t count = worker ? 4 : 3;
-+        size_t charge = std::max<size_t>(size, 256 * 1024) * (count - 2);
++        size_t charge = std::max<size_t>(size, 256 * 1024) * (local ? count : count - 2);
 +        if (version != m_version + 1 || charge != m_charge || count != m_count)
 +            clear();
 +        if (!m_charge) {
@@ -368385,7 +368403,7 @@ index 0f6d109600de050765f95e4d3398448d0d29ef0e..c8eb339f622b9639cb1fb2611e1514fb
      RefPtr<WebCore::Element> m_element;
      WeakPtr<WebCore::Element, WebCore::WeakPtrImplWithEventTargetData> m_elementToRestore;
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
-index 2541ced76c686d1b10ee6b2f9976385526d88186..d1d1b840c4176cb6da115cbeeee0a95f3542cc7f 100644
+index 2541ced76c686d1b10ee6b2f9976385526d88186..4e08e9422491f05090fbe0e74b694e6c0747cc29 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
 +++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
 @@ -29,7 +29,13 @@
@@ -368439,7 +368457,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..d1d1b840c4176cb6da115cbeeee0a95f
  #include <wtf/StdLibExtras.h>
  #include <wtf/text/ParsingUtilities.h>
  
-@@ -83,6 +115,405 @@ std::optional<size_t> estimatedMemoryCostFromIPC(std::optional<uint64_t> memoryC
+@@ -83,6 +115,410 @@ std::optional<size_t> estimatedMemoryCostFromIPC(std::optional<uint64_t> memoryC
  
  }
  
@@ -368806,7 +368824,12 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..d1d1b840c4176cb6da115cbeeee0a95f
 +#if OS(ANDROID)
 +        m_directFrameSummit = std::nullopt;
 +#elif USE(TEXTURE_MAPPER)
-+        m_displayBitmapsSummit.remember(displayVersion, reusable ? bitmap : nullptr, !isMainThread());
++        const bool local = webGLCompositesLocallySummit();
++        m_displayBitmapsSummit.remember(displayVersion, reusable ? bitmap : nullptr, !isMainThread(), local);
++        // Local versions are only for the release handshake. There is
++        // no frame by that name in the GPU compositor.
++        if (local)
++            displayVersion = 0;
 +        bool keepBitmap = isMainThread();
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SKIA) && USE(LIBEPOXY) && !USE(GBM) && !OS(ANDROID)
 +        if (!keepBitmap) {
@@ -368845,7 +368868,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..d1d1b840c4176cb6da115cbeeee0a95f
  RefPtr<RemoteGraphicsContextGLProxy> RemoteGraphicsContextGLProxy::create(const WebCore::GraphicsContextGLAttributes& attributes, WebPage& page)
  {
      return RemoteGraphicsContextGLProxy::create(attributes, protect(page.ensureRemoteRenderingBackendProxy()), RunLoop::mainSingleton());
-@@ -128,6 +559,9 @@ void RemoteGraphicsContextGLProxy::initializeIPC(Ref<IPC::StreamClientConnection
+@@ -128,6 +564,9 @@ void RemoteGraphicsContextGLProxy::initializeIPC(Ref<IPC::StreamClientConnection
          Ref gpuProcessConnection = WebProcess::singleton().ensureGPUProcessConnection();
          gpuProcessConnection->createGraphicsContextGL(m_identifier, contextAttributes(), renderingBackend, WTF::move(serverHandle));
          m_gpuProcessConnection = gpuProcessConnection.get();
@@ -368855,7 +368878,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..d1d1b840c4176cb6da115cbeeee0a95f
          lazyInitialize(m_sharedResourceCache, gpuProcessConnection->sharedResourceCache());
  #if ENABLE(VIDEO)
          lazyInitialize(m_videoFrameObjectHeapProxy, Ref { gpuProcessConnection->videoFrameObjectHeapProxy() });
-@@ -186,6 +620,17 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
+@@ -186,6 +625,17 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
          return;
      if (m_currentWidth == width && m_currentHeight == height)
          return;
@@ -368873,7 +368896,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..d1d1b840c4176cb6da115cbeeee0a95f
      m_hasPreparedForDisplay = false;
      m_currentWidth = width;
      m_currentHeight = height;
-@@ -196,6 +641,10 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
+@@ -196,6 +646,10 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
  
  RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer buffer)
  {
@@ -368884,7 +368907,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..d1d1b840c4176cb6da115cbeeee0a95f
      if (isContextLost()) [[unlikely]]
          return nullptr;
      RefPtr renderingBackend = m_renderingBackend.get();
-@@ -209,6 +658,28 @@ RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer
+@@ -209,6 +663,28 @@ RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer
          return nullptr;
      if (buffer == SurfaceBuffer::DisplayBuffer && !m_hasPreparedForDisplay) [[unlikely]]
          return nullptr;
@@ -368913,7 +368936,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..d1d1b840c4176cb6da115cbeeee0a95f
      auto attributes = contextAttributes();
      // The image contents will be published in the shared resource cache by the GPU process. Adopt it
      // into this backend's cache right away, so that drawing it needs no further set up.
-@@ -242,6 +713,11 @@ RefPtr<WebCore::VideoFrame> RemoteGraphicsContextGLProxy::surfaceBufferToVideoFr
+@@ -242,6 +718,11 @@ RefPtr<WebCore::VideoFrame> RemoteGraphicsContextGLProxy::surfaceBufferToVideoFr
      if (!pixelBuffer)
          return nullptr;
      return VideoFrame::createFromPixelBuffer(pixelBuffer.releaseNonNull(), { });
@@ -368925,7 +368948,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..d1d1b840c4176cb6da115cbeeee0a95f
  #else
      auto reference = RemoteVideoFrameReference::generateForAdd();
      auto sendResult = sendSync(Messages::RemoteGraphicsContextGL::SurfaceBufferToVideoFrame(buffer, reference));
-@@ -662,6 +1138,9 @@ void RemoteGraphicsContextGLProxy::memoryCostChanged(std::optional<uint64_t> mem
+@@ -662,6 +1143,9 @@ void RemoteGraphicsContextGLProxy::memoryCostChanged(std::optional<uint64_t> mem
  
  void RemoteGraphicsContextGLProxy::markContextLost()
  {

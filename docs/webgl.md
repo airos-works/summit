@@ -128,6 +128,64 @@ SUMMIT_BENCH_HOST=workstation python3 tools/bench/run-probe.py \
     --env __EGL_VENDOR_LIBRARY_FILENAMES=/boot/home/summit-mesa/prefix-20260930/data/glvnd/egl_vendor.d/50_mesa.json
 ```
 
+## WebGL Aquarium on air/OS (2 January 2027)
+
+With local compositing, main-thread WebGL now reuses released display
+bitmaps and their read-only mappings. Aquarium used to allocate and map a
+new 4 MiB buffer for every frame. Two buffers were insufficient on the
+X12 because a layer could still hold the previous frame. Three kept the
+same mappings in use over hundreds of frames. The [release checks and
+memory limit](gpu-process.md#reusing-webgl-display-bitmaps) still apply.
+
+Each cell shows the mean with reuse off → on, over four trials per
+setting on the X12 and two on the Framework Desktop. CPU time sums the
+web and GPU processes, so it can exceed the frame interval. FPS measures
+animation callbacks and p95 is the 95th percentile interval between
+callbacks in each run. Both displays ran at 60 Hz.
+
+| Machine | Fish | FPS | CPU ms/frame | p95 interval (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| X12 | 500 | 59.86 → 59.86 | 9.55 → 6.92 | 18.00 → 18.00 |
+| X12 | 5,000 | 59.24 → 59.55 | 19.35 → 16.75 | 18.00 → 18.00 |
+| X12 | 10,000 | 56.49 → 58.44 | 36.06 → 36.98 | 22.50 → 18.50 |
+| X12 | 15,000 | 42.34 → 44.16 | 50.41 → 48.93 | 27.50 → 25.00 |
+| Framework Desktop | 500 | 59.89 → 59.87 | 10.55 → 6.62 | 18.00 → 18.00 |
+| Framework Desktop | 10,000 | 59.92 → 59.93 | 20.13 → 16.70 | 18.00 → 18.00 |
+| Framework Desktop | 30,000 | 53.35 → 54.13 | 41.30 → 38.45 | 24.00 → 24.00 |
+
+At 500 fish, reuse cut CPU time per frame by 27% on the X12 and 37%
+on the Framework Desktop. At 10,000 fish on the X12 the slow frames got
+shorter but mean CPU time rose by 2.5%. The four control runs ranged
+from 27.40 to 39.42 CPU ms/frame, so the CPU result at this load is
+inconclusive. At 15,000 fish each X12 run with reuse had a 95th percentile
+interval of at most 26 ms. Three of the four controls reached 28 ms.
+
+To reproduce the [individual runs](webgl-aquarium-2027-01-02.csv), use the x86-64 GPU process
+with local compositing, `SUMMIT_PRESENT_STATS=1` and a fresh test
+profile per trial. Compare
+`SUMMIT_WEBGL_REUSE_BITMAP=0` (off) with the default (on) in the same
+build. We used the 229b255 bundle with the WebGL changes, an X12 with
+Intel Iris Xe (air/OS 5087) and a Framework Desktop with Radeon 8060S
+(Zink over RADV, air/OS 5104).
+
+1. Open [Aquarium](https://webglsamples.org/aquarium/aquarium.html)
+   in a visible 1121 × 536 CSS pixel viewport. Leave the WebGL 2 canvas
+   at its default 1024 × 1024, with antialiasing off. Wait for the
+   animation and the content blocker to finish starting.
+2. Evaluate [aquarium.js](../tools/bench/aquarium.js) in the page.
+   Call `startAquariumRun(500, 4000, 8000)` for four seconds of warmup
+   and eight of measurement. Read `aquariumResult` once it is non-null.
+   It includes the 95th percentile frame interval and one reading per
+   second from the page's own counter.
+3. At the end of warmup run `summitctl sample 8000`. Sum the CPU cores
+   used by this instance's WebProcess and GPUProcess, multiply by 1000
+   and divide by measured FPS. Repeat for each fish count on that machine.
+4. Run off, on, on, off. Repeat in the opposite order on the X12.
+   For each setting, use ascending fish counts on odd trials and
+   descending counts on even trials. A file transfer overlapped the
+   fourth X12 trial with reuse on. The CSV includes that trial as
+   `4-transfer`. The means use its full rerun, labelled `4`.
+
 ## WebGL command costs (28 December 2026)
 
 Summit checks the texture unit and binding that WebGL already tracks

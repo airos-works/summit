@@ -81,9 +81,9 @@ through `MCP_URL` and `MCP_TOKEN`.
 | [Video planes](#video-pictures-as-planes) | Use generated frames or clips. Check the decoder separately from where the picture is composited. |
 | [Recovery](#a-gl-context-lost-in-a-gpu-process-that-lives-on) | Check context loss, process exit and [a stalled frame](#keeping-page-timers-running-during-a-stalled-gpu-frame) separately. |
 
-Bitmap reuse and shared WebGL textures are opt-in. Test them separately
-to distinguish the cost of allocating storage from the cost of reading
-pixels. The [accelerated 2D canvas experiment](../engine/experiments/475-remote-canvas/README.md)
+With remote compositing, bitmap reuse and shared WebGL textures are
+opt-in. Test them separately to distinguish the cost of allocating
+storage from the cost of reading pixels. The [accelerated 2D canvas experiment](../engine/experiments/475-remote-canvas/README.md)
 requires a separate build. See
 [what remains before changing the default](#what-remains-before-enabling-remote-compositing-by-default).
 
@@ -1190,12 +1190,17 @@ consistent gain. At 1440p the ordinary loop and AVX2 used 9.42 and
 existing 8-bit conversion.
 
 <a id="reusing-webgl-display-bitmaps"></a>
-**Reusing WebGL display bitmaps.** Try `SUMMIT_WEBGL_REUSE_BITMAP=1`
-with remote compositing on air/OS. It works for both a page and a worker
-when WebGL reads sRGB pixels directly into a shared bitmap. It is off by
-default. The extra storage can live as long as the context.
+**Reusing WebGL display bitmaps.** On air/OS the GPU process can
+reuse storage when WebGL reads sRGB pixels directly into a shared
+bitmap. With local compositing this is on by default for main-thread
+canvases. Set `SUMMIT_WEBGL_REUSE_BITMAP=0` to disable it. All three
+bitmaps count against the budget because there is no remote registry.
+The version identifies a release only and never goes to the compositor.
+See [Aquarium measurements](webgl.md#webgl-aquarium-on-airos-2-january-2027).
 
-The compositor keeps the two latest frames. For a page canvas each
+With remote compositing set `SUMMIT_WEBGL_REUSE_BITMAP=1` to try reuse
+for both pages and workers. The compositor already keeps the two latest
+frames, so only additional storage counts. For a page canvas each
 process can offer the third bitmap once its own layers and images have
 released it. With a worker the page often still holds that bitmap when
 the worker submits the next frame. Both processes wait one more frame
@@ -1211,8 +1216,9 @@ request. A reply with a new handle replaces it. A reply for a texture
 has no handle and is marked ineligible for reuse. Set
 `SUMMIT_WEBGL_REUSE_MAPPING=0` to request fresh handles for comparison.
 WebGL and WebGPU share a 64 MiB limit per process for the extra bitmaps.
-Each counts for at least 256 KiB and can be at most 16 MiB. Other live
-images and the compositor's two frames still use memory.
+Each counts for at least 256 KiB and can be at most 16 MiB. The storage
+can live as long as the context. Other live images and the remote
+compositor's two frames still use memory.
 
 For device checks use `SUMMIT_GPU_PROCESS_COMPOSITING=1`,
 `SUMMIT_WEBGL_SHARED_IMAGE=0`, `SUMMIT_WEBGL_REUSE_BITMAP=1` and

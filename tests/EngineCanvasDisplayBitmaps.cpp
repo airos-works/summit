@@ -190,6 +190,30 @@ bool sharedWorkerCapacity()
     return !worker.remember(1, std::make_shared<Bitmap>(1), true);
 }
 
+bool localComposition()
+{
+    // Unlike the remote compositor there is no registry holding two
+    // bitmaps already. All three local mappings count against the cap.
+    History local;
+    History other;
+    History extra;
+    auto frame = [] { return std::make_shared<Bitmap>(16 * MiB); };
+    auto held = frame();
+    if (!local.remember(1, held, false, true) || !local.remember(2, frame(), false, true)
+        || local.takeReleased().bitmap || !local.remember(3, frame(), false, true))
+        return false;
+    if (local.takeIfReleased(1) || !held->hasOneRef())
+        return false;
+    if (!local.remember(4, frame(), false, true) || !local.takeIfReleased(2))
+        return false;
+    if (other.remember(1, frame(), false, true) || !other.remember(2, frame()))
+        return false;
+    if (extra.remember(1, std::make_shared<Bitmap>(4)))
+        return false;
+    local.clear();
+    return extra.remember(2, frame(), false, true);
+}
+
 bool concurrentCapacity()
 {
     // Independent connections race to reserve a fourth and final slot.
@@ -224,7 +248,7 @@ bool concurrentCapacity()
 
 int main()
 {
-    if (retirement() && matchingReleases() && interruptions() && capacity() && workerRetirement() && sharedWorkerCapacity() && concurrentCapacity())
+    if (retirement() && matchingReleases() && interruptions() && capacity() && workerRetirement() && sharedWorkerCapacity() && localComposition() && concurrentCapacity())
         return 0;
     std::fprintf(stderr, "Canvas display bitmap retirement or budget failed\n");
     return 1;
