@@ -101,7 +101,7 @@ bool Tab::unanswered() const { return !unrecorded() && answeredURL.empty() && wa
 
 TabRecord Tab::mayRecord() const
 {
-    return unanswered() ? TabRecord::Undecided : RecordOf(apart(), unrecorded(), true, false, record.url);
+    return unanswered() || containerMissing() ? TabRecord::Undecided : RecordOf(apart(), unrecorded(), true, false, record.url);
 }
 
 PageRecord Tab::answeredPage() const

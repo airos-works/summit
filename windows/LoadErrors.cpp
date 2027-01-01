@@ -119,8 +119,8 @@ std::wstring tryAgainWith(const wchar_t* words)
 RECT Window::paintFailure(HDC buffer, const Colors& given, const Tab& shown, int top, int bottom, int width)
 {
     const int side = std::min(px(22), width / 10), room = std::max(1, std::min(width - 2 * side, px(640)));
-    // Off the record (#902) or a form that is not sent again (#912): no danger.
-    const bool question = shown.warning && (shown.warning->offTheRecord || shown.warning->form), danger = shown.warning && !question;
+    // Off the record (#902), a form that is not sent again (#912) or a missing container (#1382): no danger.
+    const bool question = shown.warning && shown.warning->question(), danger = shown.warning && !question;
     // A warning (#901) is red, unless the person chose the colours of Windows.
     const bool red = danger && !highContrast;
     auto color = given;

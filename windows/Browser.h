@@ -374,6 +374,12 @@ struct Tab {
     bool leavesPin(WKNavigationActionRef);
     bool toContainer(WKNavigationActionRef);
     bool withoutContainer();
+    // A web page whose container is not in the list any more (#1382): the tab
+    // shows a question in its place, and keeps the container's number until the
+    // answer (SiteWarnings.cpp).
+    bool containerMissing() const;
+    void askAboutContainer();
+    void openWithoutContainer();
     // HttpsOnly.cpp. HTTPS-Only: httpsSent is the https address that loads in
     // place of an http one, and since when. httpOffer: the http address that
     // the failure page lets a person go on to. typedHttp: that of a name typed

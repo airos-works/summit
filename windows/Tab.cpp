@@ -469,6 +469,11 @@ void Tab::navigate(std::string url, bool forPage)
     PageRecord next { std::move(url) };
     next.tabName = record.tabName;
     next.tabIcon = record.tabIcon;
+    if (containerMissing()) {
+        if (next.url == record.url) return askAboutContainer();
+        // Another address is a page of no container.
+        container = 0;
+    }
     if (next.url.empty() || next.url == "summit:home") {
         next.url.clear();
         if (offTheRecord) {

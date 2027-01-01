@@ -213,7 +213,9 @@ bool Window::create(const WindowSession* session)
                 const auto& place = added->record.closedPlace;
                 const auto id = place ? place->container : i < session->containers.size() ? session->containers[i] : 0;
                 // Kept where there are no containers: its page does not come with other cookies (withoutContainer).
-                added->container = app.containers ? app.containers->known(id) : id;
+                // Also where it is missing from the list (containerMissing).
+                added->container = id;
+                if (app.containers && !app.containers->find(id) && !added->containerMissing()) added->container = 0;
                 // A page that comes back is not moved by a site's rule.
                 added->placed = place || !added->record.sessionState.empty();
             }
@@ -364,7 +366,10 @@ Tab* Window::open(PageRecord data, bool activate, WKPageConfigurationRef config,
     }
     auto created = std::make_unique<Tab>(*this, std::move(data));
     auto* added = created.get();
-    if (*container) added->container = app.containers ? app.containers->known(*container) : *container;
+    if (*container) {
+        added->container = *container;
+        if (app.containers && !app.containers->find(*container) && !added->containerMissing()) added->container = 0;
+    }
     added->placed = back;
     // A closed tab, or a copy of another.
     if (added->record.closedPlace) added->answeredURL = added->record.url;
