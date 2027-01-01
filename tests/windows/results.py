@@ -30,7 +30,12 @@ def validate(data, clips, seek, bench, drop_limit, gap_limit=None, fullscreen=Fa
         check(feature, lambda v: v is True)
     check('workerResult', lambda v: v == 42)
     check('canvas', lambda v: v == [18, 52, 86, 255])
-    check('webgl', lambda v: v['pixel'] == [0, 255, 0, 255] and not v['error'] and not v['lost'])
+    def green(v):
+        # The canvas can differ by one in one colour channel (#464).
+        pixel = v['pixel']
+        return (v['picked'] == [0, 255, 0, 255] and len(pixel) == 4 and pixel[3] == 255
+                and sum(abs(a - b) for a, b in zip(pixel, v['picked'])) <= 1 and not v['error'] and not v['lost'])
+    check('webgl', green)
     check('offlineAudio', lambda v: v['seconds'] >= 5 and v['peak'] > 0)
     check('mse', lambda v: all(v[k] for k in ('mp4', 'webm', 'hevc', 'av1')))
     if bench:
