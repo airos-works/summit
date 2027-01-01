@@ -115,6 +115,11 @@ void TilePages::MouseDown(BPoint where)
 {
     fDragging = SplitterAt(where);
     if (!fDragging) return;
+    if (const auto* message = Window()->CurrentMessage(); message && message->GetInt32("clicks", 1) == 2) {
+        fHooks.equalize(*std::exchange(fDragging, std::nullopt));
+        SetCursorFor(SplitterAt(where));
+        return;
+    }
     fGrab = fDragging->Horizontal() ? where.y - fDragging->rect.top : where.x - fDragging->rect.left;
     SetMouseEventMask(B_POINTER_EVENTS, B_LOCK_WINDOW_FOCUS | B_NO_POINTER_HISTORY);
 }
@@ -210,7 +215,21 @@ void BrowserWindow::MoveTileSplitterOnScreen(const TileSplitter& splitter, float
         fPages->Layout(false);
         fPages->Invalidate();
     }
-    if (done) SaveSession();
+    if (!done) return;
+    // The strip's entry has the tiles' widths.
+    RefreshChrome();
+    SaveSession();
+}
+
+void BrowserWindow::EqualizeTilesOnScreen(const TileSplitter& splitter)
+{
+    auto* tiling = fSelected && ShownTiling() ? TilingOf(fSelected) : nullptr;
+    if (!tiling || !EqualizeTiles(*tiling, splitter)) return;
+    fPages->InvalidateLayout();
+    fPages->Layout(false);
+    fPages->Invalidate();
+    RefreshChrome();
+    SaveSession();
 }
 
 std::optional<BRect> BrowserWindow::FocusedTileFrame()

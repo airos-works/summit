@@ -2088,6 +2088,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         [this] { return TileSplittersOnScreen(); },
         [this](const TileSplitter& splitter, float position, bool done) { MoveTileSplitterOnScreen(splitter, position, done); },
         [this] { return FocusedTileFrame(); },
+        [this](const TileSplitter& splitter) { EqualizeTilesOnScreen(splitter); },
     });
 #else
     fPages = new BView("pages", 0);

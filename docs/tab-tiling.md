@@ -74,6 +74,9 @@ line, page menus. Clicking in a tile focuses it before the page gets the
 click. **Window › Tiling › Next Tile** (Command-Option-]) and **Previous
 Tile** (Command-Option-[) move the focus from the keyboard.
 
+A double click on the line between two tiles makes them equal (#1369). The commands **Pane on the Left**, **on the Right**, **Above** and
+**Below** move the focus that way (#1354).
+
 Selecting a tiled tab in the strip shows its whole tiling, focused on that
 tab. Selecting a tab that is not in the tiling shows that tab alone (or its
 own tiling); the tiling comes back when one of its tabs is selected again.

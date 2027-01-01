@@ -20,6 +20,8 @@ public:
         std::function<void(const TileSplitter&, float position, bool done)> move;
         // The focused tile's frame while tabs are tiled.
         std::function<std::optional<BRect>()> focused;
+        // A double click on splitter: its tiles get equal parts (#1369).
+        std::function<void(const TileSplitter&)> equalize;
     };
     explicit TilePages(Hooks hooks);
     void Draw(BRect update) override;

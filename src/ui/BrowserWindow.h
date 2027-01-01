@@ -3079,6 +3079,7 @@ private:
     // The page area's hooks (TilePages).
     std::vector<TileSplitter> TileSplittersOnScreen();
     void MoveTileSplitterOnScreen(const TileSplitter& splitter, float position, bool done);
+    void EqualizeTilesOnScreen(const TileSplitter& splitter);
     std::optional<BRect> FocusedTileFrame();
     // Shows the cards of the tiling on screen (or the selected tab's alone)
     // and lays them out again.
