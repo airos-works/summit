@@ -1,5 +1,6 @@
 // The archive of closed tabs (#1355): kept with the space, in a file that an
 // older version opens, cleared with the history also by that version, and the page.
+#include "core/Address.h"
 #include "core/InternalPages.h"
 #include "core/SpaceLock.h"
 #include <cstdlib>
@@ -198,6 +199,7 @@ static void Page()
     Check(render().find("work.test") != std::string::npos, "unlocked");
     const auto taken = profile.TakeCleanedTab(id);
     Check(taken && taken->url == "https://work.test/" && taken->closedPlace->space == work && !profile.TakeCleanedTab(id), "opened in its space, once");
+    Check(ResolveAddress("summit:archive").url == "summit:archive", "its address");
     Check(profile.ClearCleanedTabs() == 1 && render().find("not used for a while") != std::string::npos, "empty");
 }
 

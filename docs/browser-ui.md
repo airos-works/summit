@@ -377,7 +377,8 @@ that page (`BrowserWindow::NewTabIndex`, `JoinGroup`).
 - A space can have a time of its own (#1361, `Space::hours`): as in Settings,
   never, or one of the same choices. It is synced with the space. On air/OS it is
   in the space's menu.
-- **The archive's page** (#1355), `summit:archive`, lists them by day with the
+- **The archive's page** (#1355), `summit:archive` (on air/OS also History ›
+  Recently Cleaned › Show All), lists them by day with the
   address, the time and the space, and has a search field. Opening one puts it
   back in its space if that is still there, and in the container it was in. When
   a container is deleted, its tabs leave the list. What was cleaned by an older

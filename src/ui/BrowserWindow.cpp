@@ -2808,7 +2808,7 @@ std::string BrowserWindow::StoredURL(const BString& url) const
 #endif
     if (fPrivate && matches(FileURL((fShared->PagesDirectory() / "private.html").string()))) return "summit:home";
     if (matches(FileURL(GeneratedStartPagePath().string()))) return "summit:home";
-    for (const char* page : {kHistoryPage, kBookmarksPage, kReadingListPage, kPrivacyReportPage, kFeedsPage})
+    for (const char* page : {kHistoryPage, kBookmarksPage, kReadingListPage, kPrivacyReportPage, kFeedsPage, kArchivePage})
         if (matches(InternalPageLocation(page)) || matches(FileURL(InternalPagePath(page).string()))) return page;
 #if SUMMIT_MODERN_WEBKIT
     if (auto preview = FeedPreviewForFile(value); !preview.empty()) return preview;
@@ -3041,7 +3041,8 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     created.httpOffer = httpOffer;
     created.title = address.url == "summit:home" ? "Start page" : address.url == kHistoryPage ? "History"
         : address.url == kBookmarksPage ? "Bookmarks" : address.url == kReadingListPage ? "Reading list"
-        : address.url == kPrivacyReportPage ? "Privacy report" : address.url == kFeedsPage ? "Feeds" : "Loading…";
+        : address.url == kPrivacyReportPage ? "Privacy report" : address.url == kFeedsPage ? "Feeds"
+        : address.url == kArchivePage ? "Recently cleaned" : "Loading…";
     // A tab a page opened has a blank page until its own is there.
     if (newPage) created.hasPage = address.url == "about:blank";
     created.pageRevision = fPagesRevision;
@@ -6792,6 +6793,9 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
         if (auto* tab = ActiveTab(); tab && tab->url == kReadingListPage && !tab->loading && !ReadingListPageLeaving(*tab))
             RefreshInternalPage(*tab);
     }
+#if SUMMIT_MODERN_WEBKIT
+    if (changes & (SharedProfile::kClosedSessionsChanged | SharedProfile::kHistoryCleared)) RefreshArchivePage();
+#endif
     if (changes & SharedProfile::kSettingsChanged) {
         ShowSearchEngine();
 #if SUMMIT_MODERN_WEBKIT
@@ -7998,6 +8002,7 @@ std::filesystem::path BrowserWindow::InternalPagePath(const std::string& url, in
         : url == kReadingListPage ? "reading-list.html"
         : url == kPrivacyReportPage ? "privacy-report.html"
         : url == kFeedsPage ? "feeds.html"
+        : url == kArchivePage ? "archive.html"
         : bookmarkQuery ? BookmarkQueryPageName(bookmarkQuery, section) : "bookmarks.html");
 }
 std::string BrowserWindow::InternalPageLocation(const std::string& url, int64 bookmarkQuery, unsigned section) const
@@ -8062,6 +8067,8 @@ bool BrowserWindow::WriteInternalPage(const std::string& url, int64 bookmarkQuer
         html = ReadingListPageHTML();
     } else if (url == kFeedsPage) {
         html = FeedsPageHTML();
+    } else if (url == kArchivePage) {
+        html = ArchivePageHTML();
 #endif
     } else {
         const auto snapshot = fShared->Read([](const Profile& profile) { return std::pair{profile.bookmarks, profile.history}; });
@@ -8124,7 +8131,8 @@ std::string BrowserWindow::LoadableURL(const std::string& url)
 #if SUMMIT_MODERN_WEBKIT
     if (const auto feed = FeedPreviewTarget(url); !feed.empty()) return FeedPreviewFile(feed);
 #endif
-    if (url == kHistoryPage || url == kBookmarksPage || url == kReadingListPage || url == kPrivacyReportPage || url == kFeedsPage) {
+    if (url == kHistoryPage || url == kBookmarksPage || url == kReadingListPage || url == kPrivacyReportPage || url == kFeedsPage
+        || url == kArchivePage) {
         WriteInternalPage(url);
         return InternalPageLocation(url);
     }
@@ -8155,7 +8163,7 @@ void BrowserWindow::ShowBookmarkQuery(int64 id, unsigned section)
 void BrowserWindow::RefreshInternalPage(Tab& tab, bool force, bool navigate)
 {
     if (tab.url != kHistoryPage && tab.url != kBookmarksPage && tab.url != kReadingListPage && tab.url != kPrivacyReportPage
-        && tab.url != kFeedsPage) return;
+        && tab.url != kFeedsPage && tab.url != kArchivePage) return;
     if (!force && tab.pageRevision == fPagesRevision) return;
 #if SUMMIT_MODERN_WEBKIT
     if (!PrepareTabNavigation(tab)) return;
@@ -9758,6 +9766,11 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case B_WEBKIT_PAGE_CONTENTS:
             if (!ReadingListArchiveReceived(*message)) PageContentsReceived(*message);
             break;
+        case kShowArchive: if (!fPrivate) ShowInternalPage(kArchivePage); break;
+        case kClearArchive:
+            if (message->GetInt32("which", 0) != 1) break;
+            fShared->Change([](Profile& profile) { return profile.ClearCleanedTabs() ? uint32(SharedProfile::kClosedSessionsChanged) : 0u; });
+            break;
         // Reading List (#156).
         case kAddToReadingList: case kOpenReadingListItem: case kMarkReadingListItem:
         case kRemoveReadingListItem: case kShowReadingList: case kLoadLivePage:
@@ -11031,6 +11044,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 && FeedsPageRequest(*tab, source, message->GetString("url", "")))
                 break;
             if (message->what == B_WEBKIT_SCHEME_OPEN_REQUESTED && message->GetBool("main_frame", true)
+                && ArchivePageRequest(*tab, source, message->GetString("url", "")))
+                break;
+            if (message->what == B_WEBKIT_SCHEME_OPEN_REQUESTED && message->GetBool("main_frame", true)
                 && TorPageRequest(*tab, source, message->GetString("url", "")))
                 break;
             // An app link's own checks are in SchemeOpenRequested: a redirect
@@ -12275,7 +12291,9 @@ void BrowserWindow::LinkHovered(const BMessage& message)
     auto* tab = FindTab(sender);
     if (!tab || tab->id != fSelected) return;
     fHoveredLink = message.GetString("url", "");
-    // The status bar shows where a link goes, as in WebPositive.
+    // The status bar shows where a link goes, as in WebPositive, but not the
+    // buttons of Summit's own pages (summit-archive: and the like).
+    if (fHoveredLink.starts_with("summit-")) fHoveredLink.clear();
     if (fHoveredLink.empty()) ShowTabStatus(*tab);
     else fStatus->SetText(fHoveredLink.c_str());
 }
@@ -12618,7 +12636,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
                 if (recorded) tab->lastVisit = recorded;
             }
             internalPageLoaded = stored == kHistoryPage || stored == kBookmarksPage || stored == kReadingListPage
-                || stored == kPrivacyReportPage || stored == kFeedsPage;
+                || stored == kPrivacyReportPage || stored == kFeedsPage || stored == kArchivePage;
         }
     }
     const char* successfulURL = nullptr;

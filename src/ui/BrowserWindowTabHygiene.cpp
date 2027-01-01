@@ -487,25 +487,23 @@ void BrowserWindow::RefreshRecentlyCleanedMenu()
         return std::any_of(profile.closedSessions.begin(), profile.closedSessions.end(), [](const auto& closed) { return closed.window; });
     }));
     while (fRecentlyCleanedMenu->CountItems() > 0) delete fRecentlyCleanedMenu->RemoveItem(int32(0));
-    const auto cleaned = fShared->Read([](const Profile& profile) { return profile.recentlyCleaned; });
-    // Newest first.
-    for (size_t i = cleaned.size(); i-- > 0;) {
+    // The latest first; the page has the rest.
+    constexpr size_t kShown = 40;
+    const auto cleaned = fShared->Read([](const Profile& profile) { return SelectArchivePage(profile).tabs; });
+    auto* all = Hygiene("restore-cleaned");
+    for (const auto& page : cleaned) {
+        if (size_t(fRecentlyCleanedMenu->CountItems()) >= kShown) break;
         auto* restore = Hygiene("restore-cleaned");
-        restore->AddInt32("index", int32(i));
-        restore->AddString("url", cleaned[i].url.c_str());
-        auto* item = NewPageMenuItem(ShortTitle(cleaned[i].title, DisplayURL(cleaned[i].url)).c_str(), restore,
-            fFavicons->Icon(cleaned[i].url));
-        item->SetTarget(this);
+        restore->AddString("entry", ArchiveID(page).c_str());
+        all->AddString("entry", ArchiveID(page).c_str());
+        auto* item = NewPageMenuItem(ShortTitle(page.title, DisplayURL(page.url)).c_str(), restore, fFavicons->Icon(page.url));
         fRecentlyCleanedMenu->AddItem(item);
-        if (fRecentlyCleanedMenu->CountItems() >= 40) break;
     }
-    if (!cleaned.empty()) {
-        fRecentlyCleanedMenu->AddSeparatorItem();
-        auto* all = new BMenuItem("Reopen all", Hygiene("restore-cleaned"));
-        all->Message()->AddInt32("index", -1);
-        all->SetTarget(this);
-        fRecentlyCleanedMenu->AddItem(all);
-    }
+    fRecentlyCleanedMenu->AddSeparatorItem();
+    if (cleaned.size() <= kShown) fRecentlyCleanedMenu->AddItem(new BMenuItem("Reopen all", all));
+    else delete all;
+    fRecentlyCleanedMenu->AddItem(new BMenuItem("Show all", new BMessage(kShowArchive)));
+    fRecentlyCleanedMenu->SetTargetForItems(this);
     fRecentlyCleanedMenu->SetEnabled(!cleaned.empty() && !fPrivate);
 }
 
@@ -670,28 +668,10 @@ void BrowserWindow::TabHygieneCommand(const BMessage& message)
         return;
     }
     if (action == "restore-cleaned") {
-        const int32 index = message.GetInt32("index", -1);
-        const std::string url = message.GetString("url", "");
-        std::vector<PageRecord> restore;
-        fShared->Change([&](Profile& profile) -> uint32 {
-            auto& cleaned = profile.recentlyCleaned;
-            if (index < 0) restore = std::exchange(cleaned, {});
-            else if (size_t(index) < cleaned.size() && cleaned[size_t(index)].url == url) {
-                restore.push_back(cleaned[size_t(index)]);
-                cleaned.erase(cleaned.begin() + index);
-            }
-            return restore.empty() ? 0u : uint32(SharedProfile::kClosedSessionsChanged);
-        });
-        DropOfGoneContainers(restore);
-        for (size_t i = 0; i < restore.size(); ++i) {
-            // One comes to the front; all of them wait unloaded.
-            const bool front = restore.size() == 1;
-            fOpenDiscarded = !front;
-            fDiscardedTitle = restore[i].title;
-            CreateTab(restore[i].url, front, nullptr, -1, 0, 0, 0, ContainerOf(restore[i]));
-            fOpenDiscarded = false;
-            fDiscardedTitle.clear();
-        }
+        std::vector<std::string> ids;
+        const char* entry = nullptr;
+        for (int32 i = 0; message.FindString("entry", i, &entry) == B_OK; ++i) ids.push_back(entry);
+        ReopenCleanedTabs(ids);
         return;
     }
     if (action == "split-preview") {

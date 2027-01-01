@@ -3053,6 +3053,7 @@ private:
     std::filesystem::path ReadingListDirectory() const;
     // The summit:reading-list page (WriteInternalPage).
     std::string ReadingListPageHTML();
+    static const std::string& ReadingListSecret();
     // Feeds (#335, BrowserWindowFeeds.cpp): the address field's feed button,
     // the preview of a feed (summit:feed?url=) and the summit:feeds page.
     void ProbeFeeds(Tab& tab);
@@ -3070,6 +3071,12 @@ private:
     bool WriteFeedPreview(const std::string& feedURL);
     bool FeedsPageRequest(Tab& tab, const std::string& source, const std::string& url);
     std::string FeedsPageHTML();
+    // Recently Cleaned as a page (#1355).
+    bool ArchivePageRequest(Tab& tab, const std::string& source, const std::string& url);
+    std::string ArchivePageHTML();
+    void RefreshArchivePage();
+    // These of its tabs, by ArchiveID, each in its space again.
+    void ReopenCleanedTabs(const std::vector<std::string>& ids);
     void ReloadFeedPages(bool posts);
     FeedService& Feeds() const;
     struct FeedLink {
