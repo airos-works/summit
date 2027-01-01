@@ -99,11 +99,46 @@ jobs:
           if-no-files-found: error
           retention-days: 2
 
+  # Run the just-built app and WPE together, away from the signing keys.
+  website:
+    needs: apk
+    if: needs.apk.outputs.built == 'true' && contains(inputs.abis || 'arm64 x86_64', 'x86_64')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - *checkout
+      - *unsigned
+      - name: Start a disposable Android 13 phone
+        run: |
+          sudo apt-get install -qy python3-pil
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules > /dev/null
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          tools=$ANDROID_HOME/cmdline-tools/latest/bin
+          image="system-images;android-33;google_apis;x86_64"
+          (yes || true) | "$tools/sdkmanager" --install emulator "$image" > /dev/null
+          echo no | "$tools/avdmanager" create avd -n browser -k "$image" -d pixel_6
+          nohup "$ANDROID_HOME/emulator/emulator" -avd browser -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -partition-size 8192 > emulator.log 2>&1 &
+          timeout 300 adb -s emulator-5554 wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { tail -40 emulator.log; exit 1; }
+      - name: Check website behavior, displayed pixels and touch input
+        env:
+          ANDROID_SERIAL: emulator-5554
+        run: |
+          adb install "$RUNNER_TEMP/apk/summit-x86_64-debug.apk"
+          /usr/bin/python3 -B tests/browser/webcheck.py --android
+
   # The side-load key is on the build server only (/data2/signing): this job
   # runs there, after the build, and gets the unsigned APKs and the signed
   # bundle as artifacts. It runs nothing of the build.
   sideload:
-    needs: [apk, sign]
+    needs: [apk, sign, website]
+    # A manual arm64-only build has no emulator APK.
+    if: >-
+      !cancelled() && needs.apk.result == 'success' && needs.sign.result == 'success' &&
+      (needs.website.result == 'success' || needs.website.result == 'skipped')
     runs-on: [self-hosted, airos-android]
     timeout-minutes: 60
     permissions:

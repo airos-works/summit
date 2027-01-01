@@ -384,6 +384,9 @@ cmake --build build-host -j6
 ctest --test-dir build-host --output-on-failure
 ```
 
+[Browser regression tests](tests/browser/README.md) also run a local website
+in Summit and check the pixels before and after a click or tap.
+
 The Interop, Speedometer and BrowserAudit kit that produced the numbers above is in
 [tools/interop2026](tools/interop2026/README.md).
 

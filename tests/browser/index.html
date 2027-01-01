@@ -1,0 +1,348 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Running Summit website checks</title>
+<link rel="stylesheet" href="/style.css">
+<div id="tiles">
+    <button aria-label="Change colour"></button>
+    <img src="/tile.svg" alt="Blue">
+    <canvas width="100" height="60"></canvas>
+    <div></div>
+</div>
+<pre id="results">Running…</pre>
+<main id="stage">
+    <section class="cards"><div></div><div></div></section>
+    <section class="row"><div></div><div></div><div></div></section>
+    <section class="offer"><input type="checkbox"><div></div></section>
+    <section id="scroll"><header></header><footer></footer></section>
+    <article></article>
+    <order-total quantity="2"></order-total>
+    <label for="draft">Notes</label><input id="draft" inputmode="none" value="tea with milk">
+    <form action="/order" method="post" target="receipt">
+        <input name="item" required><input type="checkbox" name="extra" value="milk" checked>
+        <input name="ignore" value="disabled" disabled>
+        <button name="submit" value="send">Order</button>
+    </form>
+    <iframe name="receipt"></iframe>
+</main>
+<script type="module">
+const $ = selector => document.querySelector(selector);
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+const results = {};
+function equal(actual, expected, what) {
+    if (actual !== expected)
+        throw Error(what + ': expected ' + expected + ', got ' + actual);
+}
+async function check(name, test) {
+    let timer;
+    try {
+        await Promise.race([test(), new Promise((_, reject) => {
+            timer = setTimeout(() => reject(Error('timed out')), 8000);
+        })]);
+        results[name] = true;
+    } catch (error) {
+        results[name] = String(error);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+function success(request) {
+    return new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+}
+
+await check('grid', async () => {
+    const [first, second] = $('.cards').children;
+    equal(first.offsetWidth, 76, 'first track');
+    equal(second.offsetWidth, 152, 'second track');
+    equal(second.offsetLeft - first.offsetLeft, 88, 'column gap');
+    $('#stage').style.width = '180px';
+    equal(first.offsetWidth, 180, 'narrow track');
+    equal(second.offsetTop - first.offsetTop, 32, 'wrapped row');
+    $('#stage').style.width = '';
+    equal(second.offsetTop, first.offsetTop, 'wide again');
+});
+await check('flex', async () => {
+    const row = $('.row');
+    const [first, second, last] = row.children;
+    equal(last.offsetTop, first.offsetTop, 'single row');
+    row.style.width = '200px';
+    equal(second.offsetWidth, 96, 'shared space');
+    equal(last.offsetTop - first.offsetTop, 24, 'wrap');
+    equal(last.offsetWidth, 200, 'full final row');
+    row.dir = 'rtl';
+    equal(first.offsetLeft - second.offsetLeft, 104, 'RTL visual order');
+});
+await check('cascade', async () => {
+    const box = $('.offer div');
+    equal(box.offsetWidth, 42, 'initial inherited variable');
+    $('.offer input').click();
+    equal(box.offsetWidth, 82, 'ancestor invalidation');
+    $('.offer input').checked = false;
+    equal(box.offsetWidth, 42, 'scripted reset');
+});
+await check('text', async () => {
+    // Use the actual word width to avoid depending on the system font.
+    const article = $('article');
+    article.innerHTML = '<span>Summit</span> <span>Summit</span>';
+    const [a, b] = article.children;
+    article.style.width = Math.ceil(a.getBoundingClientRect().width) + 1 + 'px';
+    equal(b.offsetTop > a.offsetTop, true, 'word wrapped');
+    article.style.whiteSpace = 'nowrap';
+    equal(b.offsetTop, a.offsetTop, 'line recomputed');
+    const range = document.createRange();
+    range.selectNodeContents(article);
+    equal(range.toString(), 'Summit Summit', 'text across elements');
+    equal(range.getBoundingClientRect().width > a.offsetWidth, true, 'range geometry');
+});
+await check('scroll', async () => {
+    const scroller = $('#scroll');
+    scroller.scrollTop = 120;
+    await frame();
+    equal(scroller.scrollTop, 120, 'overflow scroll');
+    equal($('#scroll header').getBoundingClientRect().top, scroller.getBoundingClientRect().top, 'sticky header');
+    $('#scroll footer').style.height = '20px';
+    equal(scroller.scrollTop, 0, 'clamp after shrinking');
+});
+await check('hit testing', async () => {
+    const tile = $('#tiles div');
+    const {left, top, right} = tile.getBoundingClientRect();
+    equal(document.elementFromPoint(left + 20, top + 20), tile, 'transformed tile');
+    equal(document.elementFromPoint(left + 5, top + 20) === tile, false, 'clipped edge');
+    equal(document.elementFromPoint(right + 5, top + 20) === tile, false, 'old position');
+    tile.style.transform = 'none';
+    equal(document.elementFromPoint(right + 5, top + 20), tile, 'moved hit area');
+});
+await check('shadow DOM', async () => {
+    const host = $('article');
+    const root = host.attachShadow({mode: 'open'});
+    root.innerHTML = '<style>button {width:57px}</style><button><slot></slot></button>';
+    const button = root.querySelector('button');
+    equal(button.offsetWidth, 57, 'scoped style');
+    equal(button.querySelector('slot').assignedElements()[0], host.firstElementChild, 'slot');
+    let target;
+    host.addEventListener('click', event => { target = event.target; }, {once:true});
+    button.click();
+    equal(target, host, 'retargeted click');
+});
+await check('editing', async () => {
+    const field = $('#draft');
+    equal($('label').control, field, 'label association');
+    field.focus({preventScroll:true});
+    try {
+        equal(document.activeElement, field, 'focus');
+        field.setSelectionRange(9, 13, 'backward');
+        equal(field.selectionDirection, 'backward', 'selection direction');
+        field.setRangeText('lemon', field.selectionStart, field.selectionEnd, 'end');
+        equal(field.value, 'tea with lemon', 'replace selection');
+        equal(field.selectionStart, 14, 'caret after replacement');
+        equal(field.selectionEnd, 14, 'selection collapsed');
+    } finally {
+        field.blur();
+    }
+    equal(document.activeElement === field, false, 'blur');
+});
+await check('animation', async () => {
+    const box = $('.offer div');
+    const start = box.getBoundingClientRect().left;
+    const animation = box.animate([{transform:'translateX(0)'}, {transform:'translateX(80px)'}], 1000);
+    try {
+        // Seek while paused so slow frames cannot change the expected position.
+        animation.pause();
+        animation.currentTime = 500;
+        equal(box.getBoundingClientRect().left - start, 40, 'interpolated transform');
+        animation.currentTime = 250;
+        equal(box.getBoundingClientRect().left - start, 20, 'seeking backwards');
+    } finally {
+        animation.cancel();
+    }
+    equal(box.getBoundingClientRect().left, start, 'original position');
+});
+await check('module', async () => {
+    const total = $('order-total');
+    const module = await import('/component.js');
+    equal(total.textContent, '10', 'upgrade existing custom element');
+    total.setAttribute('quantity', '3');
+    equal(total.textContent, '15', 'update on attribute change');
+    equal(await import('./component.js'), module, 'same module after resolving URL');
+});
+await check('form', async () => {
+    const form = $('form');
+    equal(form.checkValidity(), false, 'required field');
+    form.elements.namedItem('item').value = 'café & tea';
+    const receipt = $('iframe');
+    await new Promise(resolve => {
+        receipt.onload = () => {
+            if (receipt.contentDocument.URL !== 'about:blank') resolve();
+        };
+        form.requestSubmit($('form button'));
+    });
+    equal(receipt.contentDocument.title, 'Order received', 'POST fields and submitter');
+    form.reset();
+    equal(form.elements.namedItem('item').value, '', 'form reset');
+});
+await check('storage', async () => {
+    const other = $('iframe').contentWindow;
+    for (const key of ['sessionStorage', 'localStorage']) {
+        window[key].setItem('order', 'tea');
+        equal(other[key].getItem('order'), 'tea', key + ' in same-origin frame');
+        other[key].removeItem('order');
+        equal(window[key].getItem('order'), null, key + ' removal');
+    }
+});
+await check('fetch', async () => {
+    document.cookie = 'order=tea; Path=/';
+    equal(document.cookie.includes('server='), false, 'HttpOnly visibility');
+    const response = await fetch('/redirect');
+    equal(response.redirected, true, 'redirect followed');
+    equal(response.url, location.origin + '/data', 'final URL');
+    const {cookies} = await response.json();
+    for (const cookie of ['order=tea', 'server=present'])
+        equal(cookies.split('; ').includes(cookie), true, cookie + ' sent');
+    document.cookie = 'order=; Max-Age=0; Path=/';
+});
+await check('worker', async () => {
+    const worker = new Worker('/worker.js');
+    try {
+        const bytes = new Uint8Array([1, 2, 255]);
+        const reply = new Promise((resolve, reject) => {
+            worker.onmessage = event => resolve(event.data);
+            worker.onerror = event => reject(Error(event.message));
+        });
+        worker.postMessage(bytes.buffer, [bytes.buffer]);
+        equal(bytes.byteLength, 0, 'buffer transferred');
+        equal((await reply).join(), '255,2,1', 'worker reply');
+    } finally {
+        worker.terminate();
+    }
+});
+await check('database', async () => {
+    const name = 'orders-' + Date.now();
+    const opening = indexedDB.open(name, 1);
+    opening.onupgradeneeded = () => opening.result.createObjectStore('items');
+    const db = await success(opening);
+    try {
+        const write = db.transaction('items', 'readwrite');
+        write.objectStore('items').put({quantity: 3}, 'tea');
+        await new Promise((resolve, reject) => {
+            write.oncomplete = resolve;
+            write.onabort = () => reject(write.error);
+        });
+        const order = await success(db.transaction('items').objectStore('items').get('tea'));
+        equal(order.quantity, 3, 'committed record');
+    } finally {
+        db.close();
+        indexedDB.deleteDatabase(name);
+    }
+});
+function pixel(context, x, y, expected) {
+    const actual = context.getImageData(x, y, 1, 1).data;
+    // Summit adds a small offset to canvas readbacks by default.
+    if (!expected.every((channel, i) => Math.abs(channel - actual[i]) <= 3))
+        throw Error('pixel ' + x + ',' + y + ': expected ' + expected + ', got ' + actual);
+}
+const ctx = $('canvas').getContext('2d');
+await check('image', async () => {
+    const image = $('img');
+    await image.decode();
+    equal(image.naturalWidth, 40, 'SVG intrinsic width');
+    ctx.drawImage(image, 0, 0);
+    pixel(ctx, 20, 10, [20, 100, 200, 255]);
+});
+await check('canvas', async () => {
+    ctx.fillStyle = '#18ac60';
+    ctx.fillRect(0, 0, 100, 60);
+    ctx.save();
+    ctx.translate(90, 0);
+    ctx.fillStyle = '#e08040';
+    ctx.fillRect(0, 0, 10, 60);
+    ctx.restore();
+    const image = new Image();
+    image.src = ctx.canvas.toDataURL('image/png');
+    await image.decode();
+    ctx.clearRect(0, 0, 100, 60);
+    ctx.drawImage(image, 0, 0);
+    pixel(ctx, 50, 30, [24, 172, 96, 255]);
+    pixel(ctx, 95, 30, [224, 128, 64, 255]);
+});
+await check('history', async () => {
+    history.replaceState({step:1}, '', '#cart');
+    history.pushState({step:2}, '', '#pay');
+    equal(location.hash, '#pay', 'pushState');
+    const popped = new Promise(resolve => addEventListener('popstate', resolve, {once:true}));
+    history.back();
+    equal((await popped).state.step, 1, 'restored state');
+    equal(location.hash, '#cart', 'back');
+});
+// Use a real document for Summit's page tools. The local scripts run
+// in this fixture's world so we can inspect their results directly.
+const article = $('iframe');
+await check('article', async () => {
+    await new Promise(resolve => {
+        article.onload = resolve;
+        article.src = '/article';
+    });
+    equal(article.contentDocument.title, 'A walk along the river', 'frame navigation');
+});
+await check('highlight', async () => {
+    const view = article.contentWindow;
+    const words = view.document.querySelector('strong').firstChild;
+    const range = view.document.createRange();
+    range.setStart(words, 1);
+    range.setEnd(words, 7);
+    const selection = view.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const result = JSON.parse(view.selectionLink());
+    selection.removeAllRanges();
+    equal(result.text, 'old stone', 'selection extended to words');
+    equal(result.directive, 'text=old%20stone', 'link to highlighted passage');
+});
+await check('reader', async () => {
+    const result = JSON.parse(article.contentWindow.extractArticle());
+    const page = new DOMParser().parseFromString(result.html, 'text/html');
+    equal(page.querySelector('main a.source').href, location.origin + '/article', 'original link');
+    equal(page.querySelector('article strong').textContent, 'old stone', 'article content');
+    equal(page.querySelector('article a').href, location.origin + '/route', 'relative link resolved');
+    equal(page.querySelector('form, input, script'), null, 'article without controls or scripts');
+    equal(article.contentDocument.querySelector('input').value, 'unsubmitted draft', 'original form preserved');
+});
+await check('translation', async () => {
+    const doc = article.contentDocument;
+    const translator = article.contentWindow.__summitTranslation;
+    const {epoch} = translator.begin('en', 'fr');
+    // Supply deterministic translations in place of downloading a model.
+    const values = [];
+    for (let i = 0; i < 10; ++i) {
+        const {groups} = translator.collect();
+        if (!groups.length) break;
+        for (const group of groups) {
+            const block = new DOMParser().parseFromString(group.html, 'text/html');
+            for (const span of block.querySelectorAll('[data-summit-id]')) {
+                const text = span.textContent;
+                equal(/unsubmitted draft|Leave this alone/.test(text), false, 'excluded text');
+                values.push({id: span.dataset.summitId, text: 'FR ' + text});
+            }
+        }
+    }
+    const emphasis = doc.querySelector('strong');
+    translator.apply(epoch, values);
+    equal(emphasis.textContent, 'FR old stone', 'translated inline text');
+    equal(doc.documentElement.lang, 'fr', 'translated language');
+    const heading = doc.querySelector('h1');
+    heading.firstChild.data = 'Updated by the site';
+    translator.restore();
+    equal(doc.documentElement.lang, 'en', 'original language');
+    equal(doc.querySelector('strong'), emphasis, 'same inline element');
+    equal(emphasis.textContent, 'old stone', 'original text');
+    equal(heading.textContent, 'Updated by the site', 'site edits survive restoration');
+});
+await frame();
+await frame();
+$('#results').textContent = JSON.stringify(results, null, 2);
+document.title = Object.values(results).every(value => value === true) ? 'PASS' : 'FAIL';
+$('#tiles button').onclick = event => { event.currentTarget.style.background = '#f0b020'; };
+await fetch('/report', {method:'POST', body:JSON.stringify(results)});
+</script>

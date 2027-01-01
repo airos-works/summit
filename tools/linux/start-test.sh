@@ -181,7 +181,7 @@ def call(tool, **arguments):
     head = {'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'Authorization': 'Bearer start-test'}
     answer = json.load(urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:7791/mcp', body, head), timeout=60))
     if 'error' in answer or answer['result'].get('isError'): sys.exit(f'{tool}: {json.dumps(answer)[:300]}')
-    return answer['result']['content'][0]['text']
+    return answer['result']['content'][0]['data' if tool == 'screenshot' else 'text']
 def tabs(): return [tab['id'] for window in json.loads(call('tabs')) for tab in window['tabs']]
 def processes():
     found = []
@@ -197,6 +197,21 @@ def wait(done, seconds):
 soft, hard = [line for line in open(f'/proc/{pid}/limits') if line.startswith('Max open files')][0].split()[3:5]
 if soft != 'unlimited' and int(soft) < (8192 if hard == 'unlimited' else min(8192, int(hard))): sys.exit(f'only {soft} open files of {hard}')
 first = tabs()
+# The build container has the checkout and ImageMagick. The installed
+# package and AppImage containers deliberately have neither.
+if os.environ.get('SUMMIT_START_TEST_WEBSITE'):
+    import base64, subprocess
+    sys.path.insert(0, os.environ['SUMMIT_START_TEST_WEBSITE'])
+    import paint, webcheck
+    webcheck.run(lambda url: call('open_tab', url=url))
+    def capture():
+        image = call('screenshot', max_width=8192)
+        ppm = subprocess.check_output(['convert', 'png:-', '-depth', '8', 'ppm:-'],
+                                      input=base64.b64decode(image), timeout=15)
+        return paint.ppm(ppm)
+    paint.check(capture, lambda x, y, w, h: call('click', selector='#tiles button'))
+    for tab in tabs():
+        if tab not in first: call('tab_control', tab=tab, action='close')
 # The isolated script can change the document without exposing its globals.
 call('open_tab', url=f'{site}/{shell}-tweak')
 script = lambda: [line.strip().split('-result?')[1] for line in open(work + '/asked') if f'/{shell}-tweak-result?' in line]
@@ -355,10 +370,12 @@ for _ in $(seq 600); do [ -s "$WORK/port" ] && break; sleep 0.1; done
 PORT="$(cat "$WORK/port")"
 
 export LC_ALL=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 GSETTINGS_BACKEND=memory
+unset SUMMIT_START_TEST_WEBSITE
 if [ -n "$APPIMAGE" ]; then
     install -m 755 "$APPIMAGE" "$WORK/Summit.AppImage"
     (cd "$WORK" && ./Summit.AppImage --appimage-extract >/dev/null)
 elif [ -z "$INSTALLED" ]; then
+    export SUMMIT_START_TEST_WEBSITE="$SUMMIT_REPO/tests/browser"
     export LD_LIBRARY_PATH="$SUMMIT_PREFIX/lib:$SUMMIT_DEPS_PREFIX/lib"
 fi
 export GTK_A11Y=none NO_AT_BRIDGE=1
@@ -417,6 +434,7 @@ J
     # With NVIDIA's driver Summit starts once more after a crash (StartGuard.cpp).
     if grep -q "crashed while starting" "$WORK/$shell.log"; then status=1; fi
     if [ $status = 0 ]; then
+        if [ -n "${SUMMIT_START_TEST_WEBSITE:-}" ]; then grep "^PASS " "$WORK/$shell.log"; fi
         echo "summit-$shell: starts, brings its tab back and ends ($(grep "came back after" "$WORK/$shell.log"); $(grep "^an extension" "$WORK/$shell.log"); ${APPIMAGE:+$(grep "^picture and" "$WORK/$shell.log"); }${SUMMIT_START_TEST_MEDIA:+$(grep "^a JPEG XL" "$WORK/$shell.log"); }${SUMMIT_START_TEST_FILES:+$(grep "^a click on" "$WORK/$shell.log"); }${SUMMIT_TEST_SHARED_TABS:+$(grep "^shared tab" "$WORK/$shell.log"); }$(grep "^web processes" "$WORK/$shell.log"))"
     else
         echo "summit-$shell: FAILED"
