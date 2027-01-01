@@ -308,7 +308,16 @@ void Window::insertTab(std::unique_ptr<Tab> created, Tab* opener)
         index = strip.Index(opener->id) + 1;
         group = strip.Find(opener->id)->group;
         while (index < tabs.size() && tabs[index]->opener == opener->id && (tabs[index]->space == created->space || strip.Find(tabs[index]->id)->pinned)) ++index;
-    } else if (app.profile.tabPreferences.newTabsNextToCurrent && tab()) index = active + 1;
+    } else if (tab()) {
+        using Place = Profile::TabPreferences::Place;
+        const auto place = app.profile.tabPreferences.NewTabPlace();
+        // In the group of the tab on show, at that end of it (#1372).
+        const auto* entry = app.profile.tabPreferences.newTabsInGroup && spaceOf(*tab()).id == ResolveSpace(app.spaces(), created->space).id ? strip.Find(tab()->id) : nullptr;
+        if (entry && !entry->pinned && (group = entry->group))
+            index = place == Place::Next ? active + 1 : strip.Index(place == Place::Top ? strip.Members(group).front() : strip.Members(group).back()) + (place == Place::End);
+        else if (place == Place::Next) index = active + 1;
+        else if (place == Place::Top) index = 0; // below the pins
+    }
     // Not between the tabs of a split view.
     while (index > 0 && index < tabs.size() && tilingOf(tabs[index]->id) && tilingOf(tabs[index]->id) == tilingOf(tabs[index - 1]->id)) ++index;
     auto* added = created.get();
@@ -1409,6 +1418,10 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (w) questionOver();
         break;
     case WM_ACTIVATE:
+        if (compact) {
+            usedAt = TabUseNow();
+            onMain([] { if (Application::shared && !Application::shared->ending) Application::shared->watchSmallWindows(); });
+        }
         if (!LOWORD(w)) {
             finishSwipe(false);
             dismiss();
@@ -1593,6 +1606,13 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (barMouse(msg, point)) return 0;
         if (stripMouse(msg, point)) return 0;
         if (msg == WM_RBUTTONUP && (barContextMenu(point, false) || spaceContextMenu(point, false) || containerButtonMenu(hit(point)))) return 0;
+        if (msg == WM_RBUTTONUP && hit(point) == OpenInMainWindow && webApp.empty() && !privateMode && app.spaces().size() > 1) {
+            PopupMenu menu;
+            homeSpacesMenu(menu);
+            ClientToScreen(hwnd, &point);
+            menu.show(hwnd, point);
+            return 0;
+        }
         // A pane without a page has no window of its own.
         if (const auto* shown = shownTiling(); shown && PtInRect(&pageRect, point))
             for (auto id : shown->Tabs())

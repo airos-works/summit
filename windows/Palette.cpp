@@ -29,6 +29,8 @@ const wchar_t* glyph(PaletteRow::Kind kind)
     case PaletteRow::Kind::Calculator: return L"\uE8EF";
     case PaletteRow::Kind::Create: return L"\uE710";
     case PaletteRow::Kind::Site: return L"\uE774";
+    case PaletteRow::Kind::Space: return L"\uF168";
+    case PaletteRow::Kind::Folder: return L"\uE8B7";
     }
     return L"\uE721";
 }
@@ -168,6 +170,7 @@ void Palette::build(bool complete)
         const auto tabs = openTabs(window);
         AddOpenTabs(matches, tabs, trimmed, kPages);
         if (profile.openTabFirst) PreferOpenTab(matches, tabs, trimmed, kPages);
+        if (window.pinsOn()) AddPlaces(matches, profile, trimmed, kPages, window.activeSpace().id);
     }
     fill = matches.fill;
     suggestSearches(matches);
@@ -282,6 +285,15 @@ PaletteRow Palette::row(const AddressRow& from) const
         }
         break;
     case What::Page:
+        if (item.kind == Suggestion::Kind::Space || item.kind == Suggestion::Kind::PinFolder) {
+            const bool folder = item.kind == Suggestion::Kind::PinFolder;
+            row.kind = folder ? Kind::Folder : Kind::Space;
+            row.title = wide(DisplayText(item.title, 200));
+            row.detail = folder ? L"Folder of pinned tabs" + (item.label.empty() ? L"" : L" · " + wide(DisplayText(item.label, 60))) : std::wstring(L"Go to space");
+            row.place = item.command;
+            row.text = text; // the field keeps what was typed
+            break;
+        }
         if (item.tabID) {
             row.kind = Kind::Tab;
             row.title = wide(DisplayText(item.title.empty() ? ShortAddress(item.url) : item.title, 200));
@@ -438,6 +450,13 @@ void Palette::choose(int index, Where where)
     }
     if (!row.command.empty()) {
         run(row.command);
+        return;
+    }
+    if (!row.place.empty()) {
+        hide();
+        window.editing = false;
+        window.leaveAddress();
+        window.showPlace(row.place, row.kind == PaletteRow::Kind::Folder);
         return;
     }
     if (row.tab) {

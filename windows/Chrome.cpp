@@ -208,7 +208,7 @@ void Window::layout()
         button(Back, px(9), toolbar + px(8), L"\uE72B", L"Back (Alt+Left)");
         button(Forward, px(43), toolbar + px(8), L"\uE72A", L"Forward (Alt+Right)");
         button(Reload, px(77), toolbar + px(8), L"\uE72C", tipFor(L"Reload or stop", "reload"));
-        if (compact) button(OpenInMainWindow, width - px(79), toolbar + px(8), L"\uE8A7", webApp.empty() ? L"Open in main window" : L"Open this page in Summit");
+        if (compact) button(OpenInMainWindow, width - px(79), toolbar + px(8), L"\uE8A7", !webApp.empty() ? L"Open this page in Summit" : !privateMode && app.spaces().size() > 1 ? L"Open in main window (right-click: in a space)" : L"Open in main window");
         else {
             button(Home, px(111), toolbar + px(8), L"\uE80F", L"Home (Alt+Home)");
             button(Star, width - px(79), toolbar + px(8), L"\uE734", tipFor(L"Bookmark this page", "bookmark"));
@@ -1042,6 +1042,7 @@ void Window::menu(unsigned kind)
     } else {
         if (compact) {
             add(root, OpenInMainWindow, webApp.empty() ? L"Open in &main window" : L"Open this page in &Summit");
+            if (!privateMode && webApp.empty() && app.spaces().size() > 1) homeSpacesMenu(spaceItems.emplace(submenu(L"Open in s&pace"), SpaceItem));
             add(root, KeepAbove, L"&Keep above other windows", true, above);
             separator(root);
         }

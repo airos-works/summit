@@ -494,7 +494,11 @@ PreferencePage tabs(Application& app)
     rows.push_back(toggle(app, "recent-tabs", L"Cycle through recently used tabs with Ctrl+Tab", profile.recentTabOrder));
     rows.push_back(toggle(app, "tabs-shared", L"Show the same tabs in every window", tabs.shareAcrossWindows,
         L"Click a picture to take over the page. Private and Tor windows keep their own tabs.", &Application::sharingChanged));
-    rows.push_back(toggle(app, "tabs-next", L"Open new tabs next to the current tab", tabs.newTabsNextToCurrent));
+    rows.push_back(choice("new-tab-place", L"Where new tabs open", { L"At the end", L"Next to the current tab", L"At the top, below the pinned tabs" }, int(tabs.NewTabPlace()), [&app](int index) {
+        app.profile.tabPreferences.SetNewTabPlace(Profile::TabPreferences::Place(index));
+        app.schedule();
+    }, L"A link that opens in a tab of its own goes beside its page."));
+    rows.push_back(toggle(app, "new-tabs-in-group", L"Open new tabs in the group of the current tab", tabs.newTabsInGroup));
     rows.push_back(toggle(app, "tabs-opener", L"Return to the opener when closing a tab", tabs.returnToOpener));
     std::vector<std::wstring> ages;
     int age = 0;
@@ -508,6 +512,13 @@ PreferencePage tabs(Application& app)
         for (auto& window : app.windows) window->scheduleCleanUp();
         app.schedule();
     }, L"Pinned tabs, tabs with sound and tabs with typed text stay. A message offers to bring the closed ones back."));
+    std::vector<std::wstring> spans;
+    for (int hours : kSmallWindowChoices) spans.push_back(hours ? std::to_wstring(hours) + L" hours" : L"Never");
+    rows.push_back(choice("small-window-hours", L"Close small windows not used for", spans, int(std::ranges::find(kSmallWindowChoices, SmallWindowHours(profile.smallWindowHours)) - std::begin(kSmallWindowChoices)), [&app](int index) {
+        app.profile.smallWindowHours = kSmallWindowChoices[index];
+        app.watchSmallWindows();
+        app.schedule();
+    }, L"One that plays, captures or has typed text stays. The pages are then in Recently cleaned, in the menu History, but not those of private windows."));
     rows.push_back(names(app, "preview-click-field", L"Preview links with", tabs.linkPreviewClick,
         { { "shift", L"Shift+click" }, { "alt", L"Alt+click" }, { "off", L"Off" } }, L"The page opens over this one. Keep it as a tab, or close it with Esc."));
     rows.push_back(heading(L"Background tabs"));

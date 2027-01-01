@@ -10,7 +10,7 @@
 namespace summit::win {
 namespace {
 constexpr int kRow = 34, kTile = 40, kIndent = 12;
-constexpr UINT_PTR kTip = 0x7ffe;
+constexpr UINT_PTR kTip = 0x7ffe, kBackTip = 0x7ffd;
 
 RECT inset(RECT r, int x, int y) { InflateRect(&r, -x, -y); return r; }
 uint32_t rgbOf(COLORREF color) { return uint32_t(GetRValue(color) << 16 | GetGValue(color) << 8 | GetBValue(color)); }
@@ -149,7 +149,24 @@ HBITMAP Window::listedIcon(const Listed& item, int side) const
     return item.tab ? icon(*item.tab, side) : item.url.empty() ? nullptr : pageIcon(item.url, side, false);
 }
 
+// The icon of a row whose tab left the pin's page: a click there goes back
+// (#1357). Empty where there is no room for that, as in a tile.
+RECT Window::backIcon(const StripItem& item) const
+{
+    const auto* row = item.pin < 0 ? nullptr : &pinItems[size_t(item.pin)];
+    if (!row || !row->tab || !vertical() || app.profile.verticalTabsCollapsed || row->space == kFavorites || !leftPin(*row->tab)) return {};
+    return { item.rect.left + px(4), item.rect.top, item.rect.left + px(32), item.rect.bottom };
+}
+
 // ---- Painting ----
+
+// At the corner of its icon.
+void Window::paintLeft(const Painter& paint, const Colors& color, COLORREF behind, const RECT& icon)
+{
+    const RECT mark { icon.right - px(8), icon.bottom - px(8), icon.right + px(5), icon.bottom + px(5) };
+    paint.fill(mark, behind, px(6));
+    paint.text(mark, tinyIcons, highContrast ? color.ink : color.accent, L"\uE7A7");
+}
 
 void Window::paintPin(const Painter& paint, const Colors& usual, const StripItem& item)
 {
@@ -211,6 +228,16 @@ void Window::paintPin(const Painter& paint, const Colors& usual, const StripItem
     else paint.text(place, icons, asleep && !highContrast ? mix(color.soft, behind, 40) : color.soft, L"\uE80F");
     if (const auto container = !row.tab ? row.container : row.tab->offTheRecord ? 0 : row.tab->container; container && !row.folder)
         paintContainerDot(paint, container, x + size - px(6), middle + size - px(6), behind);
+    if (row.tab && leftPin(*row.tab)) {
+        const auto back = backIcon(item);
+        POINT point;
+        GetCursorPos(&point);
+        ScreenToClient(hwnd, &point);
+        if (hot && PtInRect(&back, point)) {
+            paint.fill(inset(back, px(1), px(4)), mix(behind, color.ink, 15), px(4));
+            paint.text(place, icons, color.ink, L"\uE7A7");
+        } else paintLeft(paint, color, behind, { x, middle, x + size, middle + size });
+    }
     if (row.tab && std::ranges::find(remoteTabs, row.tab->id) != remoteTabs.end())
         paint.fill({ x - px(4), middle - px(4), x + px(5), middle + px(5) }, RGB(240, 130, 20), px(4));
     if (!line) {
@@ -267,9 +294,16 @@ void Window::pinTip(int64_t key)
     tool.uId = kTip;
     tool.uFlags = TTF_SUBCLASS;
     SendMessageW(tip, TTM_DELTOOLW, 0, LPARAM(&tool));
+    tool.uId = kBackTip;
+    SendMessageW(tip, TTM_DELTOOLW, 0, LPARAM(&tool));
     const auto* row = pinRowAt(key);
     const auto item = std::ranges::find(stripItems, key, &StripItem::key);
     if (!row || item == stripItems.end() || pinPanel(key)) return;
+    if (const auto back = backIcon(*item); IntersectRect(&tool.rect, &back, &stripRect)) {
+        tool.lpszText = const_cast<wchar_t*>(L"Back to pinned page");
+        SendMessageW(tip, TTM_ADDTOOLW, 0, LPARAM(&tool));
+    }
+    tool.uId = kTip;
     // A loaded one has a card, and a tip on its close button.
     if (row->tab && IsRectEmpty(&item->close)) return;
     IntersectRect(&tool.rect, row->tab ? &item->close : &item->rect, &stripRect);

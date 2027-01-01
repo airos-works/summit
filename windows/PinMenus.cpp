@@ -84,10 +84,7 @@ void Window::pinMenu(Tab& target, POINT screen)
     menu.separator();
     menu.add(L"U&npin tab", on([this](Tab& t) { pinTab(t, false); }));
     menu.add(favorite ? L"Remove from &favorites" : L"Add to &favorites", [this, pin, favorite] { pinCommand({ .what = favorite ? Do::Unfavorite : Do::Favorite, .pin = pin }); }, may);
-    menu.add(L"&Back to pinned page", on([this](Tab& t) {
-        if (&t != tab()) selectTab(t.id);
-        t.navigate(t.pinTarget);
-    }), away);
+    menu.add(L"&Back to pinned page", on([this](Tab& t) { backToPin(t); }), away);
     menu.add(L"Rena&me\tF2", on([this](Tab& t) { renameTab(t); }), may);
     menu.add(L"&Edit pin…", on([this](Tab& t) { editPin(t); }), may);
     auto page = menu.sub(L"&Page");

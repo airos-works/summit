@@ -228,16 +228,38 @@ StripState Window::snapshot(const std::vector<int64_t>& closing) const
     return state;
 }
 
+// Those of them that Undo can bring back.
+std::vector<int64_t> Window::undoable(std::vector<int64_t> ids) const
+{
+    if (!privateMode) std::erase_if(ids, [this](auto id) { const auto* item = findTab(id); return item && item->unrecorded(); });
+    return ids;
+}
+
+// "3 tabs", for the message about closing them: as many as Undo brings back.
+std::wstring Window::closedTabs(const std::vector<int64_t>& ids) const
+{
+    const auto back = undoable(ids).size();
+    const auto count = back ? back : ids.size();
+    return count == 1 ? L"1 tab" : std::to_wstring(count) + L" tabs";
+}
+
 void Window::changing(const char* what, const std::vector<int64_t>& closing)
 {
-    // Undo could only bring back an empty tab for one of an off-the-record
-    // visit. The others are in the list of closed tabs.
-    if (!privateMode && std::ranges::any_of(closing, [this](auto id) { const auto n = indexOf(id); return n < tabs.size() && tabs[n]->unrecorded(); })) {
+    // Undo brings back no tab that went off the record, and nothing of it is
+    // kept, not in an older step either.
+    const auto kept = undoable(closing);
+    if (kept.size() != closing.size()) {
         changes.Clear();
         pinChange.reset();
-        return;
+        if (kept.empty()) return;
     }
     auto before = snapshot(closing);
+    for (auto id : closing)
+        if (std::ranges::find(kept, id) == kept.end()) {
+            before.strip.Remove(id);
+            before.tabs.erase(id);
+            std::erase_if(before.tilings, [id](auto& tiling) { return RemoveTile(tiling, id) && tiling.Count() < 2; });
+        }
     if (pinsOn()) before.pins = std::make_shared<PinChange>();
     changes.Changed(std::move(before), what, int64_t(GetTickCount64()));
     pinChange = changes.NextUndo()->pins; // two that come together are one change
@@ -496,10 +518,13 @@ void Window::closeTogether(const std::vector<int64_t>& ids, const std::wstring& 
         standsFor = closing.front();
         standInTyped = false;
     }
+    const auto text = message.empty() ? L"Closed " + closedTabs(closing) + L"." : message;
+    const auto kept = undoable(closing);
+    if (!kept.empty() && standsFor == closing.front()) standsFor = kept.front();
     changing(cleaned ? "Clean up tabs" : change, closing);
     remove(closing, !cleaned);
-    const auto count = closing.size() == 1 ? std::wstring(L"1 tab") : std::to_wstring(closing.size()) + L" tabs";
-    showToast(message.empty() ? L"Closed " + count + L"." : message, L"Undo", [this] { undoTabs(false); });
+    if (kept.empty()) showToast(text);
+    else showToast(text, L"Undo", [this] { undoTabs(false); });
 }
 
 void Window::closeByUser(Tab* target)
@@ -558,6 +583,7 @@ std::vector<HygieneTab> Window::hygieneTabs() const
         }
         one.lastUsed = item->lastUsed;
         one.pinned = entry && entry->pinned;
+        if (spacesOn()) one.space = spaceOf(*item).id;
         one.group = entry ? entry->group : 0;
         one.grouped = one.group;
         one.audible = item->audible && !item->muted;
@@ -607,18 +633,10 @@ void Window::cleanUp()
     cleanUpDue = 0;
     const auto hours = CloseUnusedHours(app.profile.tabPreferences.closeUnusedHours);
     if (!privateMode && !closing && hours) {
-        const auto now = TabUseNow();
-        const auto ids = TabsToCleanUp(hygieneTabs(), now, int64_t(hours) * 3600);
-        std::vector<summit::CleanedTab> pages;
-        for (auto id : ids)
-            if (auto* old = findTab(id)) {
-                auto page = old->answeredPage();
-                pages.emplace_back(std::move(page.url), std::move(page.title), old->space, old->container, old->mayRecord());
-            }
+        const auto ids = TabsToCleanUp(hygieneTabs(), TabUseNow(), int64_t(hours) * 3600);
         if (!ids.empty()) {
-            app.profile.RecordCleanedTabs(std::move(pages), now);
-            closeTogether(ids, L"Closed " + (ids.size() == 1 ? std::wstring(L"1 tab") : std::to_wstring(ids.size()) + L" tabs")
-                + L" you had not used for a while.", true);
+            recordCleaned(ids);
+            closeTogether(ids, L"Closed " + closedTabs(ids) + L" you had not used for a while.", true);
         }
     }
     scheduleCleanUp();

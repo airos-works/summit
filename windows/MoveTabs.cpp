@@ -131,9 +131,10 @@ Tab* Application::transfer(Tab& tab, Window& to, size_t index, bool merging)
     return added;
 }
 
-void Application::moveToWindow(Tab& tab, Window& to)
+void Application::moveToWindow(Tab& tab, Window& to, const std::string* space)
 {
     if (auto* moved = transfer(tab, to, to.tabs.size())) {
+        if (space && to.spacesOn()) moved->space = ResolveSpace(spaces(), *space).id;
         to.selectTab(moved->id);
         to.dropBlank();
         if (IsIconic(to.hwnd)) ShowWindow(to.hwnd, SW_RESTORE);

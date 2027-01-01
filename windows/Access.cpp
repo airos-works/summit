@@ -410,6 +410,7 @@ private:
             if (const auto* folder = window.app.placeOfPin(row->parent)) text += L", in the folder " + wide(PinLabel(folder->pin));
             if (row->folder) return row->unread ? text + L", something unread" : text;
             if (const auto* tab = row->tab) {
+                if (window.leftPin(*tab)) text += L", at another page";
                 if (window.app.profile.tabPreferences.unreadBadges)
                     if (const auto unread = ParseUnreadTitle(tab->record.title).count; unread) text += L", " + wide(UnreadBadgeText(unread)) + L" unread";
                 if (tab->captureKinds()) text += L", capturing";
@@ -434,6 +435,7 @@ private:
         auto text = label(*tab);
         if (entry->pinned) {
             text += L", pinned";
+            if (window.leftPin(*tab)) text += L", at another page";
             if (window.app.profile.tabPreferences.unreadBadges)
                 if (const auto unread = ParseUnreadTitle(tab->record.title).count; unread) text += L", " + wide(UnreadBadgeText(unread)) + L" unread";
         }

@@ -230,6 +230,45 @@ void Application::moveToSmall(Tab& tab)
     to->blankTab = 0;
 }
 
+// Those nobody used for the hours of the setting close, each once its page has
+// nothing typed or running; their pages are in Recently Cleaned (#1371). Not
+// the window of a web app.
+void Application::watchSmallWindows()
+{
+    if (smallTimer) KillTimer(nullptr, std::exchange(smallTimer, 0));
+    const int hours = SmallWindowHours(profile.smallWindowHours);
+    if (!hours || ending) return;
+    const auto front = GetForegroundWindow();
+    std::vector<HygieneTab> small;
+    for (const auto& window : windows) {
+        if (!window->compact || !window->webApp.empty() || window->closing || !window->tab()) continue;
+        auto one = window->hygieneTabs().front();
+        one.id = int64_t(window->id);
+        one.lastUsed = window->usedAt;
+        one.shown = window->hwnd == front;
+        small.push_back(std::move(one));
+    }
+    const auto now = TabUseNow();
+    const auto due = SmallWindowsToClose(small, now, hours);
+    for (const auto& window : windows) {
+        if (std::ranges::find(due, int64_t(window->id)) == due.end()) continue;
+        window->usedAt = now; // asked again after the same time
+        const auto close = [hwnd = window->hwnd] {
+            for (const auto& one : shared->windows)
+                if (one->hwnd == hwnd && !one->closing && one->tab()) {
+                    one->recordCleaned({ one->tab()->id });
+                    return void(PostMessageW(hwnd, WM_CLOSE, 1, 0));
+                }
+        };
+        if (!window->tab()->page) onMain(close);
+        else ifIdle(window->tab()->id, [close](Tab* tab) { if (tab) close(); });
+    }
+    if (!due.empty())
+        for (auto& one : small) if (std::ranges::find(due, one.id) != due.end()) one.lastUsed = now;
+    if (const auto delay = CleanUpDelay(NextSmallWindowClose(small, hours), now); delay >= 0)
+        smallTimer = SetTimer(nullptr, 0, UINT(delay * 1000), [](HWND, UINT, UINT_PTR, DWORD) { if (shared) shared->watchSmallWindows(); });
+}
+
 // The engine adds to the size of the page what getWindowFrame has more than
 // the page has.
 void Tab::popUpSized(WKRect frame)

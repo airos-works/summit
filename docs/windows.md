@@ -215,7 +215,8 @@ the strip is `src/core/TabStrip`.
   playing tabs and split views stay.
 * **Close duplicate tabs**, **Sort tabs**, **Unload other tabs** and **Tabs → Close tabs not used for**. Tabs that
   close together can come back with **Undo** in the bar below the toolbar; **Undo** and **Redo** in the strip's menu
-  take back moves, pins, groups, names and icons too. Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) do it where no text field
+  take back moves, pins, groups, names and icons too. Undo leaves out a tab that was off the record, and the message
+  counts those that it can bring back. Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) do it where no text field
   has the focus and the page does not use the keys itself (#724).
   The tabs that **Close tabs not used for** closed, the latest 100, are kept in **History → Recently cleaned**
   (`windows/RecentlyCleaned.cpp`, #1041), which lists 40: choose one, or **Reopen all**. They open as new pages, without
@@ -236,6 +237,13 @@ the strip is `src/core/TabStrip`.
   isn't room for all of them **All spaces** lists them. Showing icons only, there is one mark, which opens the list.
   A tab, a pin or a folder of pins dropped on a mark goes to that space, and **Undo** brings it back (#1360). Resting on
   the mark for 0.6 s while dragging shows the space, so that it can be dropped at a place in it.
+  **Close unpinned tabs** in a space's menu (#1356) leaves the tab on show, and those that play or use the camera or
+  microphone; the others are in **Recently cleaned**, and **Undo** brings them back.
+* **A pinned tab that left its page** (#1357) has a dot on its icon, and "at another page" in its accessible name. A
+  click on the icon goes back to the pin's page, as does **Back to pinned page** in its menu. A favorite's tile has the
+  dot only: a click shows its tab. **Return all pinned tabs to their pages** is in a space's menu.
+* What the menus of tabs, pins and spaces do are commands too (#1354, `windows/TabCommands.cpp`), to be found in the
+  address field and given a key in Settings → Shortcuts. None has one at first.
   The space's color tints the sidebar, except in high contrast. A sideways swipe or a tilted wheel over the sidebar
   goes to the next space. Still missing here: a container for a space's new tabs. **Theme…** in a space's menu gives
   its sidebar a gradient of up to three colors, with an angle, a strength and a grain; the dialog shows it in light and
@@ -272,6 +280,9 @@ the strip is `src/core/TabStrip`.
   Pictures of pages come from the engine's `WKSummitTakeSnapshot` when a card needs one, 480 x 300 pixels, 8 MB in all,
   in memory only; with an engine that lacks it the cards show the site's icon.
   The card of a tab that plays has Play or Pause, and a slider for the position where the page lets it move (#1367).
+  The commands **Mute all tabs**, which unmutes them when it runs again, and **Pause all media** are for every window.
+* **Settings → Tabs → Where new tabs open** has the end, next to the current tab, and the top below the pinned tabs.
+  **Open new tabs in the group of the current tab** is off at first (#1372).
 * **Settings → Shortcuts → Mouse** has mouse gestures (off by default), what each gesture and the two side buttons
   do, zooming with Ctrl and the wheel (#717, #740), and scrolling by pressing the middle button on a page (#718, on by
   default: [scrolling.md](scrolling.md)). While the right button is held the page gets nothing; a plain click is passed
@@ -365,7 +376,8 @@ A window can show several of its tabs at once, as on the other desktops ([tab-ti
 tab onto the middle of another one, or onto a side of the page ("Drop to split" shows where it goes), choose
 **Split with** in a tab's menu, **Split View** in the address field, or **Open Link in Split View** on a link. The
 tabs stand together in the strip with a line between them. The pane with the accent border is the one the toolbar
-goes by; click a pane or press Ctrl+Alt+] and Ctrl+Alt+[ to change it. Drag the gap between panes to resize them, and
+goes by; click a pane or press Ctrl+Alt+] and Ctrl+Alt+[ to change it. Commands go to the pane on the left, on the
+right, above or below (#1369). Drag the gap between panes to resize them, and
 double-click it for equal sizes. The menu's **Split view** has the arrangements, **Open links in the other pane**,
 **Separate this tab** and **End split view**. Split views are saved with the session, and Undo takes them back.
 
@@ -567,7 +579,9 @@ line there, and its keys follow the registry and the profile (`src/core/Shortcut
 A small window (#716) has one page and its address, without tabs: **New small window** (Ctrl+Alt+N) in the Summit menu under More tools
 to search from, **Open in small window** in a tab's menu, **Open Link in Small Window** in a page's. What it opens in a
 tab goes to the browser window used last. **Open in main window**, the button beside the address, moves the page there as
-it is. Small windows do not come back at the next start. The code is `Window::compact`.
+it is; a right click on it lists the spaces to open it in. **Close small windows not used for** in Settings › General
+closes them after 6, 12 or 24 hours (#1371, off at first), not one that plays or has something typed in it; their pages
+are in **Recently cleaned**. Small windows do not come back at the next start. The code is `Window::compact`.
 
 **Keep above other windows** (#841), the pin beside it and in the Summit menu, makes this small window topmost
 (`Window::setAbove`). "Keep small windows above other windows" in Settings › General (`Profile::smallWindowsAbove`,

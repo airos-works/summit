@@ -10,12 +10,13 @@
 namespace summit::win {
 struct Window;
 struct PaletteRow {
-    enum class Kind { Search, Bang, Page, Bookmark, Tab, Command, Settings, Calculator, Create, Site };
+    enum class Kind { Search, Bang, Page, Bookmark, Tab, Command, Settings, Calculator, Create, Site, Space, Folder };
     Kind kind = Kind::Search;
     std::wstring title, detail, shortcut;
     // What the field shows for it, and what Enter opens.
     std::string text;
     int64_t tab = 0;
+    std::string place; // a space or a folder of pins (#1354)
     // A one-off search with this engine, a command's id, or the sum's result.
     std::string engine, command, result;
     // Tab's search of one site: what it is entered with.

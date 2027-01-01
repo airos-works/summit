@@ -151,6 +151,7 @@ enum Command : unsigned {
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ShowBookmarks = 321, EditBookmark = 322, BookmarkTabs = 323, NewBookmarkFolder = 324, // Bookmarks.cpp
     BookmarksBar = 325, BarMore = 326, BarEntry = 400, BarEntryEnd = 800, // BookmarkBar.cpp
+    GoToSpace = 810, MoveToSpace = 819, ClearSpace, FavoriteTab, NewPinFolderHere, BackToPin, ReturnPins, UnloadTab, PaneLeft, PaneRight, PaneUp, PaneDown, MuteAllTabs, PauseAllMedia, // TabCommands.cpp
     SpaceItem = 1520, // and the numbers after it: the menu Spaces (SpaceMenus.cpp)
     SpaceButton = 1660, MoreSpaces = 1692, AddSpaceButton = 1693, // the marks at the sidebar's foot (SpaceFoot.cpp)
     MediaCard = 1650, MediaCardPrevious, MediaCardPlay, MediaCardNext, MediaCardMute, MediaCardPicture, MediaCardClose, // SideMedia.cpp
@@ -982,6 +983,8 @@ struct Window {
     std::shared_ptr<const ClosedPlace> closedPlace(const Tab&) const;
     void putBack(Tab&, size_t index);
     std::vector<Tab*> reopenSession(ClosedSession);
+    std::vector<int64_t> undoable(std::vector<int64_t>) const;
+    std::wstring closedTabs(const std::vector<int64_t>&) const;
     void closeTogether(const std::vector<int64_t>&, const std::wstring& message, bool cleaned = false, const char* change = "Close tabs");
     std::vector<HygieneTab> hygieneTabs() const;
     void closeDuplicates();
@@ -1114,6 +1117,8 @@ struct Window {
     void openImported(const std::vector<importing::StoredSidebar::OpenTab>&, uint64_t mark);
     void closeImported(uint64_t mark);
     void pinTip(int64_t key);
+    RECT backIcon(const StripItem&) const;
+    void paintLeft(const Painter&, const Colors&, COLORREF behind, const RECT& icon);
     std::wstring pinTipText;
     bool dropPinPlace(POINT);
     std::shared_ptr<PinChange> pinChange; // of the change going on
@@ -1146,6 +1151,23 @@ struct Window {
     void spaceMenu(PopupMenu&, const std::string& id);
     void spacesMenu(PopupMenu&);
     void toSpaceMenu(PopupMenu&, Tab&);
+    void spaceChoices(PopupMenu&, Tab&);
+    void homeSpacesMenu(PopupMenu&); // of a small window (#1371)
+    int64_t usedAt = 0;              // when it last had the focus
+    // TabCommands.cpp: what the menus do, as commands (#1354).
+    std::optional<bool> offersTabCommand(unsigned) const;
+    bool tabCommand(unsigned);
+    POINT menuPlace(int64_t key) const;
+    std::vector<int64_t> otherTabs() const;
+    int64_t paneBeside(unsigned command) const;
+    bool leftPin(const Tab&) const; // its tab is at another page (#1357)
+    void backToPin(Tab&);
+    std::vector<int64_t> pinsAway(const std::string& space) const;
+    void returnPins(const std::string& space);
+    void recordCleaned(const std::vector<int64_t>&);
+    std::vector<int64_t> clearable(const std::string& space) const;
+    void clearSpace(const std::string& id);
+    void showPlace(const std::string& id, bool folder);
     // Startup.cpp: the questions before closing (#729).
     bool asking = false;
     bool ask(Closing, const ClosingState&);
@@ -1461,6 +1483,8 @@ struct Application {
     // For an extension: nothing is asked, and nothing for done when something
     // would be lost with the page.
     void unloadIfIdle(int64_t tab, std::function<void(Tab*)> done);
+    // Only asks the page; null when something would be lost with it.
+    void ifIdle(int64_t tab, std::function<void(Tab*)> done);
     energy::Tab energyTab(const Tab&) const;
     // PrivateLock.cpp (#948)
     UINT_PTR privateTimer = 0;
@@ -1471,7 +1495,13 @@ struct Application {
     void checkPrivateWindows();
     // MoveTabs.cpp
     Tab* transfer(Tab&, Window& to, size_t index, bool merging = false);
-    void moveToWindow(Tab&, Window&);
+    void moveToWindow(Tab&, Window&, const std::string* space = nullptr);
+    void muteAll(Window& from);
+    void pauseAll(Window& from);
+    std::set<int64_t> mutedTogether;
+    // Small windows that nobody used for some hours close (#1371, Links.cpp).
+    void watchSmallWindows();
+    UINT_PTR smallTimer = 0;
     Window* moveToNewWindow(Tab&, const POINT* at = nullptr);
     size_t mergeWindows(Window& into);
     void torChanged();

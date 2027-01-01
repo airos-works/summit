@@ -374,6 +374,7 @@ void Window::paintTab(const Painter& paint, const Colors& usual, const StripItem
         paint.fill(dot, here ? color.bar : color.strip, px(5));
         paint.fill({ dot.left + px(1), dot.top + px(1), dot.right - px(1), dot.bottom - px(1) }, RGB(240, 130, 20), px(4));
     }
+    if (leftPin(shown)) paintLeft(paint, color, behind, { x, middle, x + size, middle + size });
     const auto unread = entry->pinned && app.profile.tabPreferences.unreadBadges
             && !app.profile.tabPreferences.unreadBadgesOff.contains(AddressHost(shown.pinTarget.empty() ? shown.record.url : shown.pinTarget))
         ? ParseUnreadTitle(shown.record.title).count : 0;
@@ -718,7 +719,10 @@ bool Window::stripMouse(UINT msg, POINT point)
         endDrag(true);
         if (resized) app.schedule();
         else if (!moved && pinRowAt(key)) {
+            const auto* pressed = stripHit(point);
+            const auto back = pressed ? backIcon(*pressed) : RECT {};
             if (key < 0) chooseFolder(key);
+            else if (pressed && pressed->key == key && PtInRect(&back, point)) backToPin(*findTab(key));
             else selectTab(key);
         } else if (!moved && key < 0) {
             if (const auto* group = strip.FindGroup(-key)) collapse(group->id, !group->collapsed);

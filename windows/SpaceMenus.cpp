@@ -161,6 +161,9 @@ void Window::spaceMenu(PopupMenu& menu, const std::string& id)
     menu.add(L"Move &earlier", move(-1), all.front().id != entry.id);
     menu.add(L"Move &later", move(1), all.back().id != entry.id);
     menu.separator();
+    if (pinsOn()) menu.add(L"Re&turn all pinned tabs to their pages", [this, id] { returnPins(id); }, !pinsAway(id).empty());
+    menu.add(L"Close &unpinned tabs", [this, id] { clearSpace(id); }, !clearable(id).empty());
+    menu.separator();
     menu.add(L"&Delete space", [this, id] { deleteSpace(id); }, all.size() > 1);
 }
 
@@ -182,17 +185,38 @@ void Window::spacesMenu(PopupMenu& menu)
     spaceMenu(current, shown);
 }
 
+// The page of a small window goes to one of them, in the main window.
+void Window::homeSpacesMenu(PopupMenu& menu)
+{
+    for (const auto& entry : app.spaces()) {
+        menu.add(itemOf(entry), [this, id = entry.id] {
+            if (auto& home = tabHome(); &home != this) app.moveToWindow(*tab(), home, &id);
+        });
+        menu.icon(dotOf(entry.space.color, px(16)));
+    }
+}
+
 // In a tab's menu.
 void Window::toSpaceMenu(PopupMenu& menu, Tab& target)
 {
     if (!spacesOn() || strip.Find(target.id)->pinned) return;
-    const auto own = spaceOf(target).id;
     auto list = menu.sub(L"Move tab to s&pace");
+    spaceChoices(list, target);
+}
+
+void Window::spaceChoices(PopupMenu& list, Tab& target)
+{
+    const auto* place = app.placeOfPin(target.pin);
+    const auto own = place ? place->space : spaceOf(target).id;
     for (const auto& entry : app.spaces()) {
         if (entry.id == own) continue;
-        list.add(itemOf(entry), [this, id = target.id, to = entry.id] { if (auto* item = findTab(id)) moveTabToSpace(*item, to); });
+        list.add(itemOf(entry), [this, id = target.id, pin = place ? target.pin : std::string(), to = entry.id] {
+            if (!pin.empty()) pinCommand({ .what = PinCommand::Do::Space, .pin = pin, .space = to });
+            else if (auto* item = findTab(id)) moveTabToSpace(*item, to);
+        });
         list.icon(dotOf(entry.space.color, px(16)));
     }
+    if (place) return;
     list.separator();
     list.add(L"&New space…", [this, id = target.id] { newSpace(id); }, app.spaces().size() < kMaxSpaces);
 }
