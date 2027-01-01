@@ -598,8 +598,10 @@ profile format matches the compiler's.
   ([tab discarding](tab-discarding.md)); pinned, playing and private tabs and
   tabs in containers stay. A space can have a time of its own (#1361): **Archive
   unused tabs** in its **Space options**. It goes with the space to the
-  other devices. The message offers Undo, and the last 100 are in
-  **Archived tabs**, there and at the top of History. Summit looks when it
+  other devices. The message offers Undo, and the last
+  2000 are in **Archived tabs**, there and at the top of History (#1355): by
+  day, with a search of titles, addresses and spaces. One opens again in its
+  space when that is still there. Summit looks when it
   starts, when it comes back and at the time the next one is due.
 - **Go to a page that is already open** (#731, off), in the same place. It
   acts on links followed in pages (`WPEResourceRequest.isLinkClick`), those

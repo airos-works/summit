@@ -199,6 +199,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         "show-reading-list" -> library(1)
         "show-history" -> library(2)
         "device-tabs" -> browser.showDeviceTabs?.invoke()
+        "show-archive" -> browser.showArchivedTabs?.invoke()
         "downloads" -> panel = Panel.Downloads
         "extensions" -> panel = Panel.Extensions
         "privacy-report" -> works.airos.summit.browser.PrivacyReport.get(shareContext).reportShown = true

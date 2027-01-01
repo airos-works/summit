@@ -58,7 +58,7 @@ fun LibraryScreen(browser: Browser, initialSection: Int = 0, onOpen: (String) ->
   var query by remember(section) { mutableStateOf("") }
   var folder by remember { mutableLongStateOf(BookmarkEdit.OTHER) }
   val searching = query.isNotBlank()
-  val archived = remember(section, browser.archive.version) { if (section == 2) browser.archive.pages().size else 0 }
+  val archived = remember(section, browser.archive.version) { if (section == 2) browser.archive.count() else 0 }
   val syncsTabs = remember(section) { section == 2 && browser.deviceTabs.devices() != null }
   val separate = browser.ownHistories
   var source by remember(separate) { mutableIntStateOf(-1) }
@@ -219,7 +219,7 @@ private fun BookmarkFilesMenu(browser: Browser, onNewFolder: () -> Unit) {
 private val BOOKMARK_FILES = arrayOf("text/html", "application/xhtml+xml", "application/json", "text/plain", "application/octet-stream")
 
 /** "Today", "Yesterday", or the date of the day of a time (milliseconds). */
-private fun dayLabel(millis: Long): String {
+internal fun dayLabel(millis: Long): String {
   val day = Calendar.getInstance().apply { timeInMillis = millis }
   val today = Calendar.getInstance()
   fun same(a: Calendar, b: Calendar) = a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
@@ -231,7 +231,7 @@ private fun dayLabel(millis: Long): String {
 
 /** The Library's search field: filters the list shown by title and address. */
 @Composable
-private fun LibrarySearch(query: String, hint: String, onChange: (String) -> Unit) {
+internal fun LibrarySearch(query: String, hint: String, onChange: (String) -> Unit) {
   Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).clip(RoundedCornerShape(20.dp))
     .background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(start = 12.dp),
     verticalAlignment = Alignment.CenterVertically) {

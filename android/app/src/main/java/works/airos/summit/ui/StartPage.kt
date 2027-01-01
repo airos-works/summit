@@ -149,8 +149,7 @@ private fun Archived(browser: Browser) {
   val pages = remember(browser.archive.version) { browser.archive.pages() }
   if (pages.isNotEmpty()) Section("Archived tabs") {
     for (page in pages.take(3)) PageRow(page.title.ifBlank { page.url }, SummitCore.shortAddress(page.url)) {
-      browser.go(page.url)
-      browser.archive.remove(page)
+      browser.archive.open(page)
     }
     if (pages.size > 3) TextButton(onClick = { browser.showArchivedTabs?.invoke() }) { Text("All ${pages.size} archived tabs") }
   }

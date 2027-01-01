@@ -4,8 +4,10 @@
 #include "core/ChangeStack.h"
 #include "core/EnergySaver.h"
 #include "core/FrequentSites.h"
+#include "core/InternalPages.h"
 #include "core/MemorySaver.h"
 #include "core/Pins.h"
+#include "core/Spaces.h"
 #include "core/TabGroups.h"
 #include "core/TabHygiene.h"
 #include "core/TabOrganizer.h"
@@ -152,25 +154,37 @@ TABS_JNI(void, recordArchived)(JNIEnv* env, jclass, jstring list)
     gProfile.RecordCleanedTabs(std::move(pages), summit::TabUseNow());
 }
 
+// The archive (#1355), newest first: {"tabs", "locked": some of a locked space were left out}.
 TABS_JNI(jstring, archived)(JNIEnv* env, jclass)
 {
+    summit::ArchivePage archive;
+    {
+        std::lock_guard lock(gLock);
+        archive = summit::SelectArchivePage(gProfile);
+    }
     json pages = json::array();
-    std::lock_guard lock(gLock);
-    for (auto page = gProfile.recentlyCleaned.rbegin(); page != gProfile.recentlyCleaned.rend(); ++page)
-        pages.push_back({ { "url", page->url }, { "title", page->title }, { "time", page->visited } });
-    return ToJava(env, pages);
+    for (const auto& page : archive.tabs) {
+        const auto space = page.closedPlace ? page.closedPlace->space : std::string();
+        pages.push_back({ { "id", summit::ArchiveID(page) }, { "url", page.url }, { "title", page.title }, { "time", page.visited },
+            { "space", summit::HasSpace(archive.spaces, space) ? summit::ResolveSpace(archive.spaces, space).id : "" },
+            { "known", summit::HasSpace(archive.spaces, space) } });
+    }
+    return ToJava(env, { { "tabs", pages }, { "locked", archive.locked } });
 }
 
-TABS_JNI(void, removeArchived)(JNIEnv* env, jclass, jstring address, jlong time)
+TABS_JNI(jint, archivedCount)(JNIEnv*, jclass)
 {
-    const auto url = ToString(env, address);
     std::lock_guard lock(gLock);
-    auto& pages = gProfile.recentlyCleaned;
-    if (url.empty())
-        return pages.clear();
-    auto found = std::find_if(pages.begin(), pages.end(), [&](const auto& page) { return page.url == url && page.visited == time; });
-    if (found != pages.end())
-        pages.erase(found);
+    return static_cast<jint>(summit::SelectArchivePage(gProfile).tabs.size());
+}
+
+// Takes one out, to open or remove it; "" for all.
+TABS_JNI(void, removeArchived)(JNIEnv* env, jclass, jstring id)
+{
+    const auto one = ToString(env, id);
+    std::lock_guard lock(gLock);
+    if (one.empty()) gProfile.ClearCleanedTabs();
+    else gProfile.TakeCleanedTab(one);
 }
 
 TABS_JNI(jboolean, leavesPinnedSite)(JNIEnv* env, jclass, jstring page, jstring destination)

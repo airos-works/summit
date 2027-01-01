@@ -21,7 +21,9 @@ object TabRules {
   /** [{"url", "title", "time"}], newest first. */
   @JvmStatic external fun archived(): String
   /** Takes one off the list; "" clears it. */
-  @JvmStatic external fun removeArchived(url: String, time: Long)
+  /** "" for all. */
+  @JvmStatic external fun removeArchived(id: String)
+  @JvmStatic external fun archivedCount(): Int
   /** Whether a link leads from a pinned tab's site to another (#632). */
   @JvmStatic external fun leavesPinnedSite(page: String, destination: String): Boolean
   /** The tab that already shows url (#731) by the profile's setting, 0 for none. */

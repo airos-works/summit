@@ -14,7 +14,8 @@ import org.json.JSONObject
  * tabs and tabs with a store of their own (containers), which would come back in another.
  */
 class TabArchive(private val browser: Browser, private val handler: Handler) {
-  class Page(val url: String, val title: String, val time: Long)
+  /** [space]: where it was, null when that is gone or not known. */
+  data class Page(val id: String, val url: String, val title: String, val time: Long, val space: String?)
 
   /** Changes with the list, for the screens that show it. */
   var version by mutableIntStateOf(0)
@@ -66,7 +67,7 @@ class TabArchive(private val browser: Browser, private val handler: Handler) {
     val urls = pages.map(::address)
     browser.closeTabs(due, undoable = true, done = done, undone = {
       val back = urls.toMutableList()
-      for (page in pages()) if (back.remove(page.url)) TabRules.removeArchived(page.url, page.time)
+      for (page in pages()) if (back.remove(page.url)) TabRules.removeArchived(page.id)
       version++
     })
     version++
@@ -77,21 +78,30 @@ class TabArchive(private val browser: Browser, private val handler: Handler) {
 
   fun pause() = handler.removeCallbacks(check)
 
-  /** Newest first. */
-  fun pages(): List<Page> {
-    val list = JSONArray(TabRules.archived())
-    return (0 until list.length()).map { list.getJSONObject(it) }
-      .map { Page(it.getString("url"), it.optString("title"), it.optLong("time")) }
+  /** Newest first, without those of a locked space; [onLocked] is told when there are some. */
+  fun pages(onLocked: () -> Unit = {}): List<Page> {
+    val archive = JSONObject(TabRules.archived())
+    if (archive.getBoolean("locked")) onLocked()
+    val list = archive.getJSONArray("tabs")
+    return List(list.length()) { list.getJSONObject(it) }.map {
+      Page(it.getString("id"), it.getString("url"), it.optString("title"), it.optLong("time"), it.getString("space").takeIf { _ -> it.getBoolean("known") })
+    }
   }
 
-  /** Opens one again and takes it off the list. */
-  fun open(page: Page, select: Boolean = true) {
-    browser.newTab(page.url, select = select)
+  fun count() = TabRules.archivedCount()
+
+  /** Opens one again, in its space when that is still there, and takes it off the list. */
+  fun open(page: Page) {
+    val tab = browser.newTab(page.url, select = false)
+    if (page.space != null) tab.space = page.space
+    tab.title = page.title
+    browser.select(tab)
     remove(page)
   }
 
+  /** null for all. */
   fun remove(page: Page?) {
-    TabRules.removeArchived(page?.url ?: "", page?.time ?: 0)
+    TabRules.removeArchived(page?.id ?: "")
     version++
     works.airos.summit.core.SummitCore.save()
   }
