@@ -772,6 +772,12 @@ back. Until then they are in **Archived tabs**, except those of a container,
 which are in **Recently closed** only. All three are commands of the address
 field too.
 
+**Copy links** (#1363) puts a nested Markdown list on the clipboard: in **Space
+options** the space's pins and open tabs, in a folder's menu its pins, in a
+group's menu its tabs. **Open all** in a folder's menu opens its pins, and asks
+first from 11 on. **Export spaces** writes an HTML bookmarks file with a folder
+for each space, which other browsers read.
+
 **Preferences and site settings** in Sync includes the spaces, web pins,
 folders and favourites. Open tabs and their browsing sessions stay on the
 phone unless you separately share open tabs. **Import from Arc** takes

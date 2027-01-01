@@ -111,6 +111,7 @@ internal fun GroupMenuItems(browser: Browser, group: TabGroup, dismiss: () -> Un
   item("Edit group…") { browser.groups.editing = TabGroups.Edit(group, emptyList()) }
   tabs.lastOrNull()?.let { last -> item("New tab in group") { browser.newTab(private = last.private, tor = last.tor, after = last) } }
   if (tabs.any { it.live && it !== browser.visibleTab }) item("Unload tabs") { browser.groups.unload(group) }
+  item("Copy links") { browser.spaces.copyGroup(group) }
   item("Ungroup") { browser.groups.ungroup(group) }
   item("Close group") { browser.groups.close(group) }
 }

@@ -41,6 +41,10 @@ internal fun SpaceBar(browser: Browser, onDone: () -> Unit) {
   var action by remember { mutableStateOf("") }
   var item by remember { mutableStateOf("") }
   var importing by remember { mutableStateOf(false) }
+  val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/html")) { uri ->
+    browser.leftForResult = false
+    if (uri != null) browser.bookmarkFiles.exportSpaces(uri, spaces.openTabs())
+  }
   val choose = { what: String, id: String ->
     menu = false
     action = what
@@ -77,6 +81,16 @@ internal fun SpaceBar(browser: Browser, onDone: () -> Unit) {
         DropdownMenuItem(text = { Text("Archive unused tabs") }, onClick = { choose("Hours", current.id) })
         DropdownMenuItem(text = { Text("Delete space") }, enabled = spaces.list.size > 1,
           onClick = { choose("Delete space", current.id) })
+        DropdownMenuItem(text = { Text("Copy links") }, onClick = {
+          menu = false
+          spaces.copySpace(current.id)
+        })
+        DropdownMenuItem(text = { Text("Export spaces") }, onClick = {
+          menu = false
+          // The system's file picker covers Summit: that is not leaving it.
+          browser.leftForResult = true
+          if (runCatching { export.launch("spaces.html") }.isFailure) browser.leftForResult = false
+        })
         DropdownMenuItem(text = { Text("New folder") }, onClick = { choose("New folder", folder?.id ?: "") })
         DropdownMenuItem(text = { Text("Import from Arc") }, onClick = { menu = false; importing = true })
         if (spaces.canUndo) DropdownMenuItem(text = { Text("Undo import") }, onClick = {
@@ -120,7 +134,21 @@ internal fun SpaceBar(browser: Browser, onDone: () -> Unit) {
   val pin = spaces.pins[item]
   val dismiss = { action = "" }
   if (action == "Options" && pin != null)
-    PinOptions(browser, pin, dismiss) { choose("Rename", pin.id) }
+    PinOptions(browser, pin, dismiss, openAll = {
+      val (ids, ask) = spaces.pinsIn(pin.id)
+      when {
+        ids.isEmpty() -> { dismiss(); browser.showBarMessage(Browser.BarMessage("This folder has no pins")) }
+        ask -> choose("Open all", pin.id)
+        else -> { dismiss(); if (spaces.openAll(ids)) onDone() }
+      }
+    }) { choose("Rename", pin.id) }
+  else if (action == "Open all" && pin != null) {
+    val ids = remember(pin.id) { spaces.pinsIn(pin.id).first }
+    AlertDialog(onDismissRequest = dismiss, title = { Text("Open ${ids.size} pinned tabs?") },
+      text = { Text("The first one is shown. The others load when you open them.") },
+      confirmButton = { TextButton(onClick = { dismiss(); if (spaces.openAll(ids)) onDone() }) { Text("Open all") } },
+      dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
+  }
   else if (action == "Hours") SpaceHoursDialog(browser, current, dismiss)
   else if (action == "Delete space") {
     AlertDialog(onDismissRequest = dismiss, title = { Text("Delete " + current.name + "?") },
@@ -148,7 +176,7 @@ internal fun SpaceBar(browser: Browser, onDone: () -> Unit) {
 }
 
 @Composable
-private fun PinOptions(browser: Browser, pin: Spaces.Pin, dismiss: () -> Unit, rename: () -> Unit) {
+private fun PinOptions(browser: Browser, pin: Spaces.Pin, dismiss: () -> Unit, openAll: () -> Unit, rename: () -> Unit) {
   val spaces = browser.spaces
   fun move(space: String, parent: String = "") {
     dismiss()
@@ -160,6 +188,10 @@ private fun PinOptions(browser: Browser, pin: Spaces.Pin, dismiss: () -> Unit, r
         item {
           browser.tabs.find { it.pinId == pin.id && it.leftPin }?.let { tab ->
             TextButton(onClick = { dismiss(); spaces.backToPin(tab) }) { Text("Back to pinned page") }
+          }
+          if (pin.folder) {
+            TextButton(onClick = openAll) { Text("Open all") }
+            TextButton(onClick = { dismiss(); spaces.copyFolder(pin) }) { Text("Copy links") }
           }
           TextButton(onClick = rename) { Text("Rename") }
           TextButton(onClick = { dismiss(); spaces.change("deletePin", pin.id) }) {

@@ -3,6 +3,7 @@ package works.airos.summit.browser
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import org.json.JSONArray
 import org.json.JSONObject
 import works.airos.summit.core.SummitCore
 
@@ -128,6 +129,46 @@ class Spaces(private val browser: Browser) {
     }
     browser.select(tab)
     return true
+  }
+
+  /** The open tabs of [space] that are no pins and whose address may be written down, for links. */
+  private fun openTabs(space: String) = links(browser.tabs.filter {
+    it.recorded && it.app == null && it.pinId.isEmpty() && resolve(it.space) == space && browser.tabRecord(it) == "allowed"
+  })
+
+  private fun links(tabs: List<Tab>) = JSONArray(tabs.map {
+    JSONObject().put("url", if (it.awaitingResponse) it.lastCommittedUrl.ifEmpty { it.url } else it.url)
+      .put("title", if (it.awaitingResponse) "" else it.title).put("name", it.name)
+  })
+
+  /** Copy Links (#1363), as a nested Markdown list: a space's pins and then its open tabs; a folder's pins; a group's tabs. */
+  fun copySpace(id: String) = browser.bookmarkFiles.copyLinks(JSONObject().put("pins", true).put("space", id).put("tabs", openTabs(id)))
+  fun copyFolder(pin: Pin) = browser.bookmarkFiles.copyLinks(JSONObject().put("pins", true).put("space", pin.space).put("folder", pin.id))
+  fun copyGroup(group: TabGroup) =
+    browser.bookmarkFiles.copyLinks(JSONObject().put("name", group.title).put("tabs", links(browser.groups.tabs(group).filter { it.private || browser.tabRecord(it) == "allowed" })))
+
+  /** For Export Spaces. */
+  fun openTabs() = JSONObject().apply { for (space in list) put(space.id, openTabs(space.id)) }
+
+  /** Open All: the pins in a folder and its folders, and whether to ask first. */
+  fun pinsIn(folder: String): Pair<List<String>, Boolean> {
+    val found = JSONObject(BookmarkFilesNative.pinsIn(folder))
+    val ids = found.getJSONArray("pins")
+    return List(ids.length()) { ids.getString(it) } to found.getBoolean("ask")
+  }
+
+  /** Shows the first one; the others load when they are opened. */
+  fun openAll(ids: List<String>): Boolean {
+    for (id in ids) {
+      val pin = pins[id] ?: continue
+      val container = Container.entries.find { it.title == pin.container }
+      if (container == null && pin.container.isNotEmpty() || browser.tabs.any { it.pinId == id }) continue
+      val tab = browser.newTab(pin.url, select = false, container = container)
+      tab.title = pin.title
+      browser.attachPin(tab, true, id)
+    }
+    val shown = ids.firstOrNull { id -> browser.tabs.any { it.pinId == id } }
+    return shown != null && open(shown)
   }
 
   /** Back to Pinned Page. */
