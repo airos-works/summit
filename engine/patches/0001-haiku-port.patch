@@ -422110,10 +422110,33 @@ index 2957c75..74d19d9 100644
          lResult = onWheelEvent(hWnd, message, wParam, lParam, handled);
          break;
 diff --git a/Source/WebCore/layout/formattingContexts/inline/text/TextBreakingPositionCache.cpp b/Source/WebCore/layout/formattingContexts/inline/text/TextBreakingPositionCache.cpp
-index 50d0d74378042c5850144138170baae44a791d5d..105de0fb870469237232d7b98e50d41400816dad 100644
+index 50d0d74378042c5850144138170baae44a791d5d..0cbd52963e0c1fad4172c9975ca8838e32fc74bf 100644
 --- a/Source/WebCore/layout/formattingContexts/inline/text/TextBreakingPositionCache.cpp
 +++ b/Source/WebCore/layout/formattingContexts/inline/text/TextBreakingPositionCache.cpp
-@@ -101,8 +101,15 @@ void TextBreakingPositionCache::addWidths(const Key& key, const FontCascadeCache
+@@ -90,21 +90,46 @@ void TextBreakingPositionCache::addWidths(const Key& key, const FontCascadeCache
+         return;
+     auto& entry = *iterator->value;
+ 
++#if USE(SUMMIT)
++    // Changing font sizes can add widths without ever adding new text.
++    // Keep the breaking positions and existing widths when the budget is full.
++    constexpr auto hardLimit = evictionSoftThreshold * evictionHardCapMultiplier;
++    auto bytes = widthList.size() * sizeof(float) + sizeof(FontCascadeCacheKey);
++    if (m_cachedContentSize >= hardLimit || bytes > hardLimit - m_cachedContentSize)
++        return;
++#else
+     ASSERT(m_cachedContentSize >= widthsBytes(entry));
+     m_cachedContentSize -= widthsBytes(entry);
++#endif
+ 
+     auto replaced = false;
+     for (auto& cascadeWidths : entry.widthsByFontCascade) {
+         if (cascadeWidths.fontCascade == fontCascade) {
++#if USE(SUMMIT)
++            m_cachedContentSize -= cascadeWidths.widths.size() * sizeof(float) + sizeof(FontCascadeCacheKey);
++#endif
+             cascadeWidths.widths = WTF::move(widthList);
+             replaced = true;
              break;
          }
      }
@@ -422128,5 +422151,13 @@ index 50d0d74378042c5850144138170baae44a791d5d..105de0fb870469237232d7b98e50d414
          entry.widthsByFontCascade.append(Entry::FontCascadeWidths { fontCascade, WTF::move(widthList) });
 +    }
  
++#if USE(SUMMIT)
++    m_cachedContentSize += bytes;
++    if (m_cachedContentSize > evictionSoftThreshold && !m_delayedEvictionTimer.isActive())
++        m_delayedEvictionTimer.startOneShot(idleIntervalForEviction);
++#else
      m_cachedContentSize += widthsBytes(entry);
++#endif
  }
+ 
+ size_t TextBreakingPositionCache::approximateEntrySizeBytes(const String& text, const Entry& entry)

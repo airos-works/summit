@@ -1,5 +1,33 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 1 January 2027 — Text widths across changes of font size
+
+Adding new text already checked WebCore's break cache budget. Changing
+the font of existing text could append width lists indefinitely without
+passing that check. Summit now counts just the changed list, schedules
+the cache's ten-second eviction timer above 500,000 estimated bytes and
+stops admitting widths that would take the estimate past 2,500,000.
+These thresholds refer to the cache's estimate of content, which
+excludes spare capacity and allocator overhead.
+
+The [size sweep](../tools/bench/pages/text-width-sizes.html) rebuilds
+128 labels at 384 sizes and revisits every fourth size in reverse. The
+page checks the height on each return. In 24 alternating pairs of fresh
+Linux WPE browsers we measured from the first size through the last
+return. Private memory grew by 36,327 KiB before and 28,848 KiB after
+the change. The difference had a paired standard error of 121 KiB.
+All 24 pairs used less private memory. Anonymous memory grew by 5,166
+KiB less on average. The measurements use the same method as the
+single-font test below.
+
+The tradeoff was fewer width hits on the return trip. At the last
+100-hit reporting interval, `SUMMIT_TEXT_BREAK_STATS=1` counted 12,276
+width hits before and 4,849 after, with 61,300 break cache hits in
+both. Mean main-thread CPU time was 2,942 vs 2,853 ms (paired standard
+error 71 ms), an inconclusive difference. The single-font test kept
+all 3,000 width hits in every run of 24 pairs. The web tests and the
+size sweep also passed with `SUMMIT_VERIFY_TEXT_WIDTH_CACHE=1`.
+
 ## 1 January 2027 — Saving sessions and history
 
 The profile writer reserves space for larger saves using the size of

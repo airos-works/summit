@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Text size changes</title>
+<style>main { font: 16px/1.2 monospace; font-kerning: none; width: 490px }</style>
+<main></main>
+<script>
+"use strict";
+const main = document.querySelector("main");
+const expected = [];
+const html = Array.from({length: 128}, (_, i) => "<div>Article number " + i + " from the archive</div>").join("");
+function layout(n) {
+    main.style.fontSize = (12 + n / 16) + "px";
+    main.innerHTML = html;
+    return main.offsetHeight;
+}
+async function mark(name) {
+    await new Promise(resolve => setTimeout(resolve, 150));
+    performance.mark(name);
+}
+async function run() {
+    for (let i = 0; i < 384; ++i) {
+        expected.push(layout(i));
+        if (i === 0 || (i + 1) % 96 === 0) await mark("size-" + (i + 1));
+    }
+    for (let i = 383; i >= 0; i -= 4) {
+        if (layout(i) !== expected[i]) throw Error("Wrong height at size " + i);
+    }
+    await mark("returned");
+    await new Promise(resolve => setTimeout(resolve, 150));
+    document.title = "PASS";
+}
+run().catch(e => document.title = "FAIL " + e);
+</script>
