@@ -333,8 +333,9 @@ void Containers::forget(uint32_t id)
 
 // ---- Tabs ----
 
-uint32_t Containers::forNewTab()
+uint32_t Containers::forNewTab(const Window& window)
 {
+    if (const auto id = window.spaceContainer()) return id;
     const auto choice = app.profile.newTabContainer;
     return choice == kNewTabsTemporary ? createTemporary() : choice > 0 && choice <= UINT32_MAX ? known(uint32_t(choice)) : 0;
 }

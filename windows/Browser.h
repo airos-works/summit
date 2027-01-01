@@ -1029,6 +1029,7 @@ struct Window {
     std::string space;
     bool spacesOn() const; // not in private and small windows
     const SpaceEntry& activeSpace() const;
+    uint32_t spaceContainer() const;
     std::string newTabSpace() const { return spacesOn() ? activeSpace().id : std::string(); }
     const SpaceEntry& spaceOf(const Tab&) const;
     bool inSpace(const Tab&, const std::string& id) const;

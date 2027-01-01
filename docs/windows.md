@@ -247,7 +247,7 @@ the strip is `src/core/TabStrip`.
 * What the menus of tabs, pins and spaces do are commands too (#1354, `windows/TabCommands.cpp`), to be found in the
   address field and given a key in Settings → Shortcuts. None has one at first.
   The space's color tints the sidebar, except in high contrast. A sideways swipe or a tilted wheel over the sidebar
-  goes to the next space. Still missing here: a container for a space's new tabs. **Theme…** in a space's menu gives
+  goes to the next space. **Theme…** in a space's menu gives
   its sidebar a gradient of up to three colors, with an angle, a strength and a grain; the dialog shows it in light and
   in dark. A rule for links can name a space, a live folder can belong to one, and the MCP server's `tabs` says each
   tab's `space`, whether it is `in_strip`, and the window's `spaces`.
@@ -641,6 +641,8 @@ A container's tabs keep cookies, site storage, the HTTP cache and connections of
 * Private and Tor windows have none. Clearing cookies and site data, also when Summit quits, clears every container.
   Tracking prevention, the sites with cross-site cookies and the proxy hold for all. Passwords, history,
   bookmarks and extensions are the profile's.
+* **A space's container** (#1033): **Container for new tabs** in a space's menu comes before the choice in Settings. A new
+  space takes the container of the tab on show. A pin keeps its container by name ([spaces.md](spaces.md)).
 
 `windows/Containers.cpp` keeps the list, the stores, the rules and how long temporary ones last; `ContainerMenus.cpp`
 has the menus and what the window paints, `ContainerPreferences.cpp` the page in Settings. The engine keeps

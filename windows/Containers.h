@@ -62,8 +62,9 @@ public:
     // Extensions change them as well (Extensions.cpp).
     void changed(const std::string& event, uint32_t id);
 
-    // What a New tab command opens (Preferences, New tabs open in).
-    uint32_t forNewTab();
+    // What a New tab command opens: in the container of the window's space,
+    // else as Preferences say (New tabs open in).
+    uint32_t forNewTab(const Window&);
     void setForNewTab(int64_t choice);
     // choice: a container, kNewTabsNoContainer or kNewTabsTemporary. The tab,
     // or null when a temporary container could not be made.

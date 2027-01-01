@@ -790,7 +790,7 @@ void Window::command(unsigned id)
     case NewBookmarkFolder: makeBookmarkFolder(*this); break;
     case BookmarksBar: app.showBookmarksBar(!profile.showBookmarksBar); break;
     case BarMore: openBarEntry(id, false); break;
-    case NewTab: open({}, true, nullptr, nullptr, app.containers && !privateMode ? app.containers->forNewTab() : 0); break;
+    case NewTab: open({}, true, nullptr, nullptr, app.containers && !privateMode ? app.containers->forNewTab(*this) : 0); break;
     case CloseTab: closeByUser(tab()); break;
     case UndoClose:
         // Just closed: back to its place, group and split view.

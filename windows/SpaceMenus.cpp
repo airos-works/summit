@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "Containers.h"
 #include "Menu.h"
 #include "MenuLook.h"
 #include "core/SpaceLock.h"
@@ -108,8 +109,11 @@ void Window::newSpace(int64_t moving)
     std::string color;
     for (const char* each : { "blue", "green", "purple", "orange", "red", "cyan", "pink", "yellow", "grey" })
         if (color.empty() && std::ranges::none_of(app.spaces(), [&](const auto& entry) { return entry.space.color == each; })) color = each;
+    // Its new tabs open in the container of the tab on show.
+    const auto container = app.containers && tab() && !app.containers->temporary(tab()->container) ? app.containers->known(tab()->container) : 0;
     const auto made = AddSpace(app.profile.spaces, answer->first, color, answer->second);
     if (made.empty()) return showToast(L"The space could not be made.");
+    if (container) app.profile.spaceContainers[made] = container;
     app.refreshSpaces();
     app.schedule();
     if (auto* item = moving ? findTab(moving) : nullptr) moveTabToSpace(*item, made);
@@ -165,6 +169,27 @@ void Window::spaceMenu(PopupMenu& menu, const std::string& id)
     for (const auto& each : GroupColors()) color(wide(each.label), each.name);
     colors.separator();
     color(L"&None", {});
+    if (app.containers) {
+        auto box = menu.sub(L"Co&ntainer for new tabs");
+        const auto now = app.containers->known(entry.container);
+        const auto choice = [&](const std::wstring& label, uint32_t container) {
+            box.add(label, [this, id, container] {
+                app.editSpace(id, [&](const std::string& key) {
+                    auto& all = app.profile.spaceContainers;
+                    const auto current = all.find(key);
+                    if ((current == all.end() ? 0 : current->second) == container) return false;
+                    if (container) all[key] = container;
+                    else all.erase(key);
+                    return true;
+                });
+            }, true, now == container, true);
+        };
+        choice(L"&No container", 0);
+        for (const auto& one : app.containers->all()) {
+            if (app.containers->temporary(one.id)) continue;
+            choice(PopupMenu::plain(wide(DisplayText(one.name, 60))), one.id);
+        }
+    }
     menu.add(L"&Theme…", [this, id] { themeSpace(id); });
     // A time of its own for the tabs that are closed for not being used (#1361).
     auto unused = menu.sub(L"Close tabs not &used for");

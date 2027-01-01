@@ -165,12 +165,13 @@ void LiveFolders::refresh(const std::string& id)
 void LiveFolders::open(Window& window, const std::string& url, bool background)
 {
     if (url == kFeedsPage) return BookmarkPages::show(window, kFeedsPage);
+    const auto container = window.spaceContainer();
     if (!background) {
         std::vector<LoadedTab> open;
         for (const auto& each : app.windows)
             if (!each->privateMode && !each->closing)
                 for (const auto& tab : each->tabs) if (!tab->lockedAway()) open.push_back({ tab->id, tab->record.url, tab->container, each.get() == &window, tab->lastUsed });
-        const auto id = FindOpenTab(open, url, 0, SwitchToOpen::Everywhere);
+        const auto id = FindOpenTab(open, url, container, SwitchToOpen::Everywhere);
         for (const auto& each : app.windows) {
             if (!id || !each->findTab(id)) continue;
             each->selectTab(id);
@@ -181,7 +182,7 @@ void LiveFolders::open(Window& window, const std::string& url, bool background)
             return;
         }
     }
-    window.open({ url }, !background);
+    window.open({ url }, !background, nullptr, nullptr, container);
 }
 
 bool LiveFolders::visible(const live::Folder& folder) const

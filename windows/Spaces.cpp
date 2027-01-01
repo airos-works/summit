@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "Containers.h"
 #include "LiveFolders.h"
 #include "MainThread.h"
 #include "Preferences.h"
@@ -20,6 +21,12 @@ bool Window::spacesOn() const { return !privateMode && !compact; }
 
 const SpaceEntry& Window::activeSpace() const { return ResolveSpace(app.spaces(), space); }
 
+// The container of its new tabs; 0 for none, or one that is gone.
+uint32_t Window::spaceContainer() const
+{
+    return spacesOn() && app.containers ? app.containers->known(activeSpace().container) : 0;
+}
+
 // Of a pinned tab it says nothing: ask inSpace().
 const SpaceEntry& Window::spaceOf(const Tab& item) const { return ResolveSpace(app.spaces(), item.space); }
 
@@ -30,7 +37,7 @@ bool Window::inSpace(const Tab& item, const std::string& id) const
     // A pin of the profile says where it is; others show in every space.
     if (pinned && !item.pin.empty())
         if (const auto* place = app.pinSpace(item.pin)) return *place == kFavorites || *place == id;
-    return TabInSpace(app.spaces(), id, item.space, pinned, 0);
+    return TabInSpace(app.spaces(), id, item.space, pinned, item.container);
 }
 
 bool Window::inStrip(const Tab& item) const
@@ -146,7 +153,7 @@ void Window::selectSpace(const std::string& id)
     for (const auto& item : tabs)
         if (inSpace(*item, next) && !item->lockedAway() && (!best || rank(*item) > rank(*best))) best = item.get();
     if (best) selectTab(best->id);
-    else open(); // An empty one starts with a new tab.
+    else open({}, true, nullptr, nullptr, spaceContainer()); // An empty one starts with a new tab.
     announce(L"Space " + wide(DisplayText(activeSpace().space.name, 60)));
 }
 

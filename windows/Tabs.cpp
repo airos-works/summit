@@ -553,7 +553,7 @@ void Window::unloadPinned(Tab& target, bool reset)
         const auto shown = stripTabs();
         const auto at = size_t(std::ranges::find(shown, &target) - shown.begin());
         if (pinned) selectTab(pinned->id);
-        else if (shown.size() < 2) open();
+        else if (shown.size() < 2) open({}, true, nullptr, nullptr, spaceContainer());
         else selectTab(shown[at + 1 < shown.size() ? at + 1 : at - 1]->id);
     }
     target.unload();
