@@ -89,11 +89,19 @@ TABS_JNI(jstring, cleanLabel)(JNIEnv* env, jclass, jstring name, jstring icon)
     return ToJava(env, json::array({summit::CleanTabName(ToString(env, name)), summit::CleanTabIcon(ToString(env, icon))}));
 }
 
+// Browser.tabRecord; undecided when it isn't said.
+static summit::TabRecord Record(const json& tab)
+{
+    const auto name = tab.value("record", "");
+    return name == "allowed" ? summit::TabRecord::Allowed : name == "never" ? summit::TabRecord::Never : summit::TabRecord::Undecided;
+}
+
 static std::vector<summit::HygieneTab> HygieneTabs(const std::string& list)
 {
     std::vector<summit::HygieneTab> tabs;
     for (const auto& tab : List(list)) {
         summit::HygieneTab entry;
+        entry.record = Record(tab);
         entry.id = tab.value("id", int64_t {});
         entry.lastUsed = tab.value("lastUsed", int64_t {});
         entry.pinned = tab.value("pinned", false);
@@ -135,9 +143,9 @@ TABS_JNI(jstring, archiveDue)(JNIEnv* env, jclass, jstring list)
 
 TABS_JNI(void, recordArchived)(JNIEnv* env, jclass, jstring list)
 {
-    std::vector<summit::PageRecord> pages;
+    std::vector<summit::CleanedTab> pages;
     for (const auto& page : List(ToString(env, list)))
-        pages.push_back({ page.value("url", ""), page.value("title", "") });
+        pages.emplace_back(page.value("url", ""), page.value("title", ""), page.value("space", ""), Record(page));
     std::lock_guard lock(gLock);
     gProfile.RecordCleanedTabs(std::move(pages), summit::TabUseNow());
 }

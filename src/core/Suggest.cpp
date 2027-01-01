@@ -244,8 +244,20 @@ double MatchWeight(SearchText& text, const std::string& title, const std::vector
 }
 }
 
+bool NeverSuggested(const std::set<std::string>& never, std::string_view host)
+{
+    if (never.empty()) return false;
+    if (const auto port = host.rfind(':'); port != std::string_view::npos && !host.ends_with(']')) host = host.substr(0, port);
+    for (;;) {
+        if (never.contains(std::string(host))) return true;
+        const auto dot = host.find('.');
+        if (dot == std::string_view::npos) return false;
+        host.remove_prefix(dot + 1);
+    }
+}
+
 AddressMatches MatchAddress(const std::vector<PageRecord>& history, const std::vector<PageRecord>& bookmarks,
-    std::string_view typed, int64_t now, size_t limit, bool complete)
+    std::string_view typed, int64_t now, size_t limit, bool complete, const std::set<std::string>& never)
 {
     const auto total = history.size() + bookmarks.size();
     InlineCompletion inlineCompletion(typed, complete, total);
@@ -257,7 +269,7 @@ AddressMatches MatchAddress(const std::vector<PageRecord>& history, const std::v
     MatchIndex seen(total);
     const auto scan = [&](const std::vector<PageRecord>& pages, Suggestion::Kind kind) {
         for (const auto& page : pages) {
-            if (!text.Set(page, inlineCompletion.NeedsPath())) continue;
+            if (!text.Set(page, inlineCompletion.NeedsPath()) || NeverSuggested(never, text.authority)) continue;
             const double weight = kind == Suggestion::Kind::Bookmark ? kBookmarkWeight : Frecency(page, now);
             if (inlineCompletion.Active()) inlineCompletion.Add(text, weight);
             if (words.empty()) continue;
@@ -361,9 +373,9 @@ void AddPlaces(AddressMatches& matches, const Profile& profile, std::string_view
 }
 
 Autofill AutofillAddress(const std::vector<PageRecord>& history, const std::vector<PageRecord>& bookmarks,
-    std::string_view typed, int64_t now)
+    std::string_view typed, int64_t now, const std::set<std::string>& never)
 {
-    return MatchAddress(history, bookmarks, typed, now, 0, true).fill;
+    return MatchAddress(history, bookmarks, typed, now, 0, true, never).fill;
 }
 
 std::vector<Suggestion> SuggestPages(const std::vector<PageRecord>& history, const std::vector<PageRecord>& bookmarks,

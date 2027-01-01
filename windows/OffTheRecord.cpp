@@ -88,6 +88,12 @@ bool Tab::apart() const { return window.privateMode || offTheRecord; }
 // The question of a listed site counts too: nothing may say that it was there.
 bool Tab::unrecorded() const { return apart() || (warning && warning->offTheRecord); }
 
+// Without a page of the engine it was there before.
+TabRecord Tab::mayRecord() const
+{
+    return RecordOf(apart(), unrecorded(), !page || !arrivedURL().empty(), record.url);
+}
+
 bool Window::unrecorded() const { return privateMode || (tab() && tab()->unrecorded()); }
 
 bool Tab::canGoOffTheRecord() const

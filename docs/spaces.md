@@ -130,6 +130,10 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
     version between two syncs leaves the theme, as nothing shows that it was
     gone.
 - **Locks**: see [Locked spaces](#locked-spaces-1377).
+- **Hours** (#1361, `Space::hours`) after which unused tabs of the space close.
+  They are in `spaceHours`, apart like the themes, and go with the space. If a
+  version from before 25 December 2026 drops this or another setting of January
+  2027 from the file, the next sync brings it back (`Profile::lostSettings`).
 - **Pins of the profile** (#1030, `src/core/Pins.{h,cpp}` on all platforms):
   favourites, which every space shows, and pinned
   tabs of one space, in folders that can hold folders (8 deep, 2000 pins).

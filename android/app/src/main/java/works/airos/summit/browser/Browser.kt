@@ -322,6 +322,9 @@ class Browser private constructor(private val appContext: Context) {
 
   /** The tab's site has answered, and no question stands in its place: only then do closed and archived tabs keep its address. */
   internal fun answered(tab: Tab) = !tab.awaitingResponse && !tab.neverAnswered && !offTheRecord.asking(tab)
+
+  /** The core's TabRecord, for the clean-up. */
+  internal fun tabRecord(tab: Tab) = if (!tab.recorded) "never" else if (hasAnswered(tab) && !offTheRecord.asking(tab)) "allowed" else "undecided"
   private val backgroundDiscard = Runnable {
     pictures.clear()
     discardPages(keepSelected = false)

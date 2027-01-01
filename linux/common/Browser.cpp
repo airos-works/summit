@@ -810,6 +810,7 @@ std::vector<summit::HygieneTab> Window::hygieneTabs() const
     list.reserve(fTabs.size());
     for (const auto& tab : fTabs) {
         summit::HygieneTab entry;
+        entry.record = tab->mayRecord();
         entry.id = static_cast<int64_t>(tab->fId);
         entry.url = tab->fUrl;
         entry.title = tab->fTitle;
@@ -1007,22 +1008,11 @@ void Window::separateFromPin(Tab& tab)
     unloadPinned(tab, true);
 }
 
-// One that no page has come to yet stays: the list would have its address.
-std::vector<summit::HygieneTab> Window::cleanableTabs() const
-{
-    auto tabs = hygieneTabs();
-    std::erase_if(tabs, [this](const auto& entry) {
-        const Tab* tab = find(static_cast<uint64_t>(entry.id));
-        return tab && !tab->answered();
-    });
-    return tabs;
-}
-
 void Window::scheduleCleanUp()
 {
     const int hours = summit::CloseUnusedHours(fBrowser->fProfile.tabPreferences.closeUnusedHours);
     const int64_t due = fPrivate || fClosing || !hours ? 0
-        : summit::NextCleanUpTime(cleanableTabs(), static_cast<int64_t>(hours) * 3600);
+        : summit::NextCleanUpTime(hygieneTabs(), static_cast<int64_t>(hours) * 3600);
     if (due == fCleanUpDue && (fCleanUpSource || !due))
         return;
     if (fCleanUpSource)
@@ -1049,15 +1039,14 @@ void Window::cleanUp()
     if (!fPrivate && !fClosing && hours) {
         const int64_t now = summit::TabUseNow();
         std::vector<uint64_t> ids;
-        std::vector<summit::PageRecord> records;
-        for (int64_t id : summit::TabsToCleanUp(cleanableTabs(), now, static_cast<int64_t>(hours) * 3600)) {
+        std::vector<summit::CleanedTab> records;
+        for (int64_t id : summit::TabsToCleanUp(hygieneTabs(), now, static_cast<int64_t>(hours) * 3600)) {
             Tab* tab = find(static_cast<uint64_t>(id));
             if (!tab)
                 continue;
             ids.push_back(tab->fId);
             // Its address and title (it comes back as a new page).
-            if (!tab->unrecorded() && !tab->fUrl.empty())
-                records.push_back({ tab->closedURL(), tab->fTitle });
+            records.emplace_back(tab->closedURL(), tab->fTitle, tab->fSpace, tab->mayRecord());
         }
         if (!ids.empty()) {
             g_message("Summit: closed %zu tabs not used for %d hours", ids.size(), hours);

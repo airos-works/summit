@@ -691,6 +691,11 @@ private:
     std::optional<PageRecord> ListedPage(const Tab& tab) const;
     // Nothing: and the clean-up leaves such a tab open.
     bool Unanswered(const Tab& tab) const { return !ListedPage(tab); }
+    // For the clean-up.
+    TabRecord MayRecord(const Tab& tab) const
+    {
+        return Unrecorded(tab) ? TabRecord::Never : Unanswered(tab) ? TabRecord::Undecided : TabRecord::Allowed;
+    }
 #else
     bool LeavesNoRecord(const Tab&) const { return false; }
     std::optional<PageRecord> ListedPage(const Tab& tab) const { return PageRecord { tab.url, tab.title }; }

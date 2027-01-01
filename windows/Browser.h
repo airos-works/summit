@@ -399,6 +399,7 @@ struct Tab {
     bool apart() const;
     BrowsingKind kind() const; // a visit counts as private
     bool unrecorded() const;
+    summit::TabRecord mayRecord() const; // for the clean-up
     bool canGoOffTheRecord() const;
     void visitOffTheRecord(const std::string& url);
     void endVisit();

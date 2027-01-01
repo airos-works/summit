@@ -5,6 +5,7 @@
 // each tab, closing long-unused and duplicate tabs, sorting, and the click
 // that previews a link. Pure functions, host-tested in tests/TabHygieneTests.cpp.
 
+#include "Spaces.h"
 #include <algorithm>
 #include <cstdint>
 #include <string>
@@ -60,8 +61,35 @@ std::string UnreadBadgeText(int count);
 // the same value with its own exclusions (DueTabs, NextDueTime).
 int64_t TabUseNow();
 
-// A tab as the clean-up rules see it.
+// Whether Summit may write down that a tab was there. RecordOf decides it.
+enum class TabRecord {
+    // Not known yet, in two cases: the question whether to visit its site off
+    // the record is still open, or its https site has not answered yet, and the
+    // answer can ask for no record. Such a tab is never due: it stays open. This
+    // is the default, so that a front end that doesn't say closes nothing.
+    Undecided,
+    // A private, Tor or off-the-record tab. It can be closed, and is written
+    // nowhere.
+    Never,
+    // Every other one. Also one that loads its next page, with its last answered
+    // address, and a restored one that has not been loaded since the start.
+    Allowed,
+};
+
+// answered: a page of the tab was committed from its site, also before a
+// restart. Not one that waits, was stopped, or never began to load. The session
+// keeps it, for example with a WindowSession::lastUsed of 0.
+inline TabRecord RecordOf(bool unrecorded, bool asking, bool answered, std::string_view url)
+{
+    if (unrecorded)
+        return TabRecord::Never;
+    return asking || (!answered && url.starts_with("https://")) ? TabRecord::Undecided : TabRecord::Allowed;
+}
+
+// A tab as the clean-up rules see it. When one goes from Undecided to Allowed,
+// the front end asks NextCleanUpTime again.
 struct HygieneTab {
+    TabRecord record = TabRecord::Undecided;
     int64_t id = 0;
     std::string url, title;
     int64_t lastUsed = 0;
@@ -74,13 +102,23 @@ struct HygieneTab {
     std::string space {};
 };
 
+// A tab for Profile::RecordCleanedTabs. Nothing has a default: no front end can
+// forget to say what it is.
+struct CleanedTab {
+    CleanedTab(std::string url, std::string title, std::string space, TabRecord record)
+        : url(std::move(url)), title(std::move(title)), space(std::move(space)), record(record) { }
+    std::string url, title;
+    std::string space; // its id, or "" as in the session
+    TabRecord record;
+};
+
 // The choices of "Close tabs not used for", in hours (0: never, the default).
 constexpr int kCloseUnusedChoices[] = { 0, 8, 12, 24, 7 * 24, 30 * 24 };
 // The nearest choice to a stored value (an unknown value becomes 0).
 int CloseUnusedHours(int stored);
 
 // Tabs closed automatically: not pinned, grouped, tiled, audible,
-// capturing or shown, with a known last use.
+// capturing, shown or undecided, with a known last use.
 bool CleanUpCandidate(const HygieneTab&);
 // Of tabs a rule applies to (a predicate such as CleanUpCandidate), those
 // last used maxAge seconds or more before now, oldest first.
@@ -92,19 +130,24 @@ template<typename Rule>
 int64_t NextDueTime(const std::vector<HygieneTab>&, int64_t maxAge, Rule rule);
 std::vector<int64_t> TabsToCleanUp(const std::vector<HygieneTab>&, int64_t now, int64_t maxAge);
 int64_t NextCleanUpTime(const std::vector<HygieneTab>&, int64_t maxAge);
+// The same with the time of each tab's space (#1361, Space::hours); hours is
+// the one in Settings, for the spaces without one. Either can be 0, never: call
+// them whatever Settings says.
+std::vector<int64_t> TabsToCleanUp(const std::vector<HygieneTab>&, int64_t now, int hours, const SpaceMap&);
+int64_t NextCleanUpTime(const std::vector<HygieneTab>&, int hours, const SpaceMap&);
 // How long a front end waits for that time: at least a second, at most an
 // hour (the wall clock can jump while the computer sleeps); -1 for none.
 int64_t CleanUpDelay(int64_t due, int64_t now);
 
 // Close Unpinned Tabs of This Space (#1356): all of its tabs, in their order,
-// except those that are pinned, audible, capturing or shown. The front end
+// except those that are pinned, audible, capturing, shown or undecided. The front end
 // hands their pages to Profile::RecordCleanedTabs and closes them in one step
 // of Undo Tab Change, which takes them out of Recently Cleaned again.
 std::vector<int64_t> TabsToClear(const std::vector<HygieneTab>&, const std::string& space);
 
 // Small windows (#1371) not used for Profile::smallWindowHours close. A front
 // end gives each as a HygieneTab: id is the window's, lastUsed when it last had
-// the focus, shown while it has it. One that plays or records stays. The pages
+// the focus, shown while it has it. One that plays, records or is undecided stays. The pages
 // of ordinary ones go to Recently Cleaned, those of private and Tor ones
 // nowhere. 0 hours: none, the default.
 constexpr int kSmallWindowChoices[] = { 0, 6, 12, 24 };

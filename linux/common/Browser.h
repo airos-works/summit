@@ -176,6 +176,11 @@ public:
     // Recorded nowhere (history, sessions, closed tabs, zoom, statistics):
     // a private window's tab, or one off the record. As air/OS's Unrecorded.
     bool unrecorded() const { return fPrivate || fOtr; }
+    // For the clean-up: one that no page has come to yet stays.
+    summit::TabRecord mayRecord() const
+    {
+        return unrecorded() ? summit::TabRecord::Never : answered() ? summit::TabRecord::Allowed : summit::TabRecord::Undecided;
+    }
     // The page, or null while the tab has none (not yet shown, or discarded
     // to save memory: it loads again when shown).
     WebKitWebView* view() const { return fView; }
@@ -1024,7 +1029,6 @@ public:
     // "Close tabs not used for" (#633): one timer, aimed at when the next
     // tab falls due; re-aimed when that changes. Never in private windows.
     void scheduleCleanUp();
-    std::vector<summit::HygieneTab> cleanableTabs() const;
     // Link preview (#645, core/LinkPreview.h): one page per window, outside
     // the tab list, for a link of the selected tab, in its session and
     // container. previewLink: false when it cannot (one is shown, source is

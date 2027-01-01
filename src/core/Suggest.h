@@ -1,6 +1,7 @@
 #pragma once
 #include "Profile.h"
 #include <cstdint>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -25,7 +26,7 @@ struct Autofill {
 // ("github.com/jm" -> "github.com/jmgasper/"). Text with spaces, a search
 // term, or nothing visited that starts that way is not completed.
 Autofill AutofillAddress(const std::vector<PageRecord>& history, const std::vector<PageRecord>& bookmarks,
-    std::string_view typed, int64_t now);
+    std::string_view typed, int64_t now, const std::set<std::string>& never = {});
 
 // Transient snapshot of a window's tabs. The caller supplies only tabs
 // visible in the current browsing context, never a profile-wide registry.
@@ -73,8 +74,12 @@ void AddPlaces(AddressMatches&, const Profile&, std::string_view typed, size_t l
 void DropLockedTabs(std::vector<OpenTab>&, const Profile&);
 bool HasOpenTab(const std::vector<OpenTab>&, int64_t id);
 
+// never: Profile::neverSuggest. Pages of these sites are left out, bookmarks
+// too; an open tab still shows.
 AddressMatches MatchAddress(const std::vector<PageRecord>& history, const std::vector<PageRecord>& bookmarks,
-    std::string_view typed, int64_t now, size_t limit, bool complete);
+    std::string_view typed, int64_t now, size_t limit, bool complete, const std::set<std::string>& never = {});
+// host: lower case, a port may follow.
+bool NeverSuggested(const std::set<std::string>& never, std::string_view host);
 
 // Pages whose address or title contains every word typed (without case),
 // best first: most visited and most recent, with sites that start with the

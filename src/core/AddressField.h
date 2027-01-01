@@ -6,8 +6,8 @@
 //
 // How a front end uses it. For the list under the field, in this order:
 //
-//   auto matches = MatchAddress(history, bookmarks, typed, now, limit, complete);
-//   AddTypedRedirects(matches, profile.typedRedirects, typed, limit, complete);
+//   auto matches = MatchAddress(history, bookmarks, typed, now, limit, complete, profile.neverSuggest);
+//   AddTypedRedirects(matches, profile.typedRedirects, typed, limit, complete, profile.neverSuggest);
 //   AddEmailSite(matches, typed, limit);
 //   AddOpenTabs(matches, tabs, typed, limit);
 //   if (profile.openTabFirst) PreferOpenTab(matches, tabs, typed, limit);
@@ -102,7 +102,7 @@ bool LeavesSite(std::string_view url, std::string_view target);
 // Up to two rows of where addresses that start with the text lead ("gmai" ->
 // mail.google.com), before the pages, and the typed address completed in the
 // field when nothing else is and `complete` says so.
-void AddTypedRedirects(AddressMatches&, const std::vector<TypedRedirect>&, std::string_view typed, size_t limit, bool complete);
+void AddTypedRedirects(AddressMatches&, const std::vector<TypedRedirect>&, std::string_view typed, size_t limit, bool complete, const std::set<std::string>& never = {});
 
 // "name@company.example" -> "https://company.example/"; empty for anything
 // else, for mail services everyone uses (gmail.com) and for names that are

@@ -432,8 +432,36 @@ void Undo()
 }
 }
 
+// #1365: a site that is never suggested, and a page taken out of the list.
+static void Never()
+{
+    Profile profile;
+    const auto page = [](const char* url, const char* title) { PageRecord page { url, title }; page.visited = 1000; page.visits = 5; return page; };
+    profile.history = { page("https://www.gifts.test/list", "Gift list"), page("https://shop.gifts.test/", "Gift shop"), page("https://gifts.test:8443/", "Gift test"), page("https://giftshop.test/", "Gift shop two") };
+    const std::vector<PageRecord> bookmarks { { "https://gifts.test/saved", "Gift saved" } };
+    profile.typedRedirects = { { "https://gift.test/", "https://gifts.test/", "Gift", 3, 1000 } };
+    const auto offered = [&](const char* typed) {
+        auto matches = MatchAddress(profile.history, bookmarks, typed, 2000, 8, true, profile.neverSuggest);
+        AddTypedRedirects(matches, profile.typedRedirects, typed, 8, true, profile.neverSuggest);
+        return matches;
+    };
+    Expect(offered("gift").pages.size() == 6 && offered("gifts").fill.text == "gifts.test/", "offered at first");
+    Expect(profile.NeverSuggest("https://www.gifts.test/list") && !profile.NeverSuggest("gifts.test") && !profile.NeverSuggest("") && !profile.NeverSuggest("a/b"), "a site");
+    auto matches = offered("gift");
+    Expect(matches.pages.size() == 1 && matches.pages[0].url == "https://giftshop.test/" && matches.fill.text == "giftshop.test/", "its pages and subdomains aren't offered, others are");
+    Expect(offered("gifts.test/l").fill.Empty() && profile.history.size() == 4, "nor completed, and the history stays");
+    std::vector<OpenTab> tabs { { 1, "https://gifts.test/list", "Gift list", {} } };
+    AddOpenTabs(matches, tabs, "gift", 8);
+    Expect(matches.pages.size() == 2, "an open tab is");
+    Expect(profile.ForgetSite("gifts.test") && profile.neverSuggest.empty(), "forgotten with the site");
+
+    Expect(profile.RemoveSuggestion("https://www.gifts.test/list") && !profile.RemoveSuggestion("https://www.gifts.test/list") && profile.history.size() == 3, "one page");
+    Expect(profile.RemoveSuggestion("https://gifts.test/") && profile.typedRedirects.empty(), "where a typed address led");
+}
+
 int main()
 {
+    Never();
     LiteralAddresses();
     Undo();
     Order();

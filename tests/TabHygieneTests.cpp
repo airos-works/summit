@@ -27,6 +27,7 @@ void Unread(std::string_view title, int count, std::string_view shown)
 HygieneTab Tab(int64_t id, std::string url, int64_t lastUsed = 1000, std::string title = {})
 {
     HygieneTab tab;
+    tab.record = TabRecord::Allowed;
     tab.id = id;
     tab.url = std::move(url);
     tab.title = std::move(title);
@@ -186,21 +187,25 @@ int main()
         profile.tabPreferences.newTabsNextToCurrent = true;
         profile.tabPreferences.returnToOpener = true;
         profile.tabPreferences.linkPreviewClick = "alt";
-        std::vector<PageRecord> cleaned;
-        for (int i = 0; i < 105; ++i) cleaned.push_back({ "https://old.example/" + std::to_string(i), "Old" });
+        std::vector<CleanedTab> cleaned;
+        for (int i = 0; i < 2005; ++i) cleaned.push_back({ "https://old.example/" + std::to_string(i), "Old", "", TabRecord::Allowed });
         profile.RecordCleanedTabs(cleaned, 1700001000);
         Expect(profile.recentlyCleaned.size() == Profile::kMaxRecentlyCleaned
             && profile.recentlyCleaned.front().url == "https://old.example/5" && profile.recentlyCleaned.back().visited == 1700001000,
-            "Recently Cleaned keeps the newest 100");
+            "Recently Cleaned keeps the newest 2000");
         std::string error;
         auto read = Profile::FromJSON(nlohmann::json::parse(profile.Serialize()), error);
         Expect(error.empty() && read.tabPreferences == profile.tabPreferences, "tab preferences survive a restart");
         Expect(read.windows.size() == 1 && read.windows[0].PinTitle(0) == "Work mail" && read.windows[0].PinTitle(1).empty()
             && read.windows[0].lastUsed == window.lastUsed, "pin names and last use survive a restart");
         Expect(read.recentlyCleaned == profile.recentlyCleaned, "Recently Cleaned survives a restart");
+        auto unanswered = profile;
+        unanswered.windows[0].lastUsed = { 0, 0 };
+        Expect(Profile::FromJSON(nlohmann::json::parse(unanswered.Serialize()), error).windows[0].lastUsed == std::vector<int64_t> { 0, 0 },
+            "nor is it forgotten when no tab's site has answered");
         read.ForgetClosedPages([](const PageRecord& page, int64_t) { return page.url.ends_with("/7"); });
         Expect(read.recentlyCleaned.size() == Profile::kMaxRecentlyCleaned - 1, "forgetting pages reaches Recently Cleaned");
-        read.RecordCleanedTabs({ { "https://new.example/", "New" } }, 1700002000);
+        read.RecordCleanedTabs({ { "https://new.example/", "New", "", TabRecord::Allowed } }, 1700002000);
         read.ForgetVisitsSince(1700001500);
         Expect(read.recentlyCleaned.size() == Profile::kMaxRecentlyCleaned - 1 && read.recentlyCleaned.back().visited == 1700001000,
             "clearing recent history reaches Recently Cleaned");
@@ -210,7 +215,47 @@ int main()
             && Profile().tabPreferences.linkPreviewClick == "shift" && Profile().tabPreferences.unreadBadges, "defaults");
     }
 
+    // A time of its own for a space (#1361).
+    {
+        SpaceMap spaces;
+        std::string home;
+        const auto work = AddSpace(spaces, "Work", "", "", &home), play = AddSpace(spaces, "Play", "", "");
+        Expect(SetSpaceHours(spaces, work, 8) && !SetSpaceHours(spaces, work, 8) && SetSpaceHours(spaces, play, 0) && !SetSpaceHours(spaces, "none", 8), "hours of a space");
+        std::vector<HygieneTab> tabs { Tab(1, "https://a.test/", 1000), Tab(2, "https://b.test/", 1000), Tab(3, "https://c.test/", 1000), Tab(4, "https://d.test/", 1000) };
+        tabs[1].space = work;
+        tabs[2].space = play;
+        tabs[3].space = "gone";
+        const int64_t eight = 1000 + 8 * 3600, day = 1000 + 24 * 3600;
+        Expect(NextCleanUpTime(tabs, 24, spaces) == eight && TabsToCleanUp(tabs, eight, 24, spaces) == std::vector<int64_t> { 2 }, "the space's first");
+        auto due = TabsToCleanUp(tabs, day, 24, spaces);
+        std::sort(due.begin(), due.end());
+        Expect(due == std::vector<int64_t> { 1, 2, 4 }, "the others as in Settings, never where the space says so");
+        Expect(TabsToCleanUp(tabs, day * 100, 0, spaces) == std::vector<int64_t> { 2 } && NextCleanUpTime(tabs, 0, spaces) == eight, "never in Settings, but in the space");
+        Expect(TabsToCleanUp(tabs, day, 24, {}).size() == 4 && !NextCleanUpTime(tabs, 0, {}), "no spaces");
+        Profile profile;
+        profile.spaces = spaces;
+        std::string error;
+        Expect(Profile::FromJSON(nlohmann::json::parse(profile.Serialize()), error).spaces == spaces, "kept");
+        RenameSpace(spaces, work, "Office");
+        Expect(spaces.at(work).hours == 8, "renaming keeps it");
+    }
+
     // Close Unpinned Tabs of This Space (#1356), small windows (#1371).
+    {
+        // Whether a tab may be written down (#1355).
+        auto asked = Tab(1, "https://asks.test/", 1000), secret = Tab(2, "https://secret.test/", 1000), plain = Tab(3, "https://a.test/", 1000);
+        asked.record = HygieneTab().record;
+        secret.record = TabRecord::Never;
+        const std::vector<HygieneTab> tabs { asked, secret, plain };
+        constexpr int64_t later = 1000 + 9 * 3600;
+        Expect(RecordOf(true, true, false, "https://a.test/") == TabRecord::Never && RecordOf(false, true, true, "https://a.test/") == TabRecord::Undecided
+            && RecordOf(false, false, false, "https://a.test/") == TabRecord::Undecided && RecordOf(false, false, true, "https://a.test/") == TabRecord::Allowed
+            && RecordOf(false, false, false, "http://a.test/") == TabRecord::Allowed, "private, asking, unanswered, answered");
+        Expect(HygieneTab().record == TabRecord::Undecided, "who says nothing closes nothing");
+        Expect(TabsToCleanUp(tabs, later, int64_t(8 * 3600)) == std::vector<int64_t> { 2, 3 } && TabsToCleanUp(tabs, later, 8, SpaceMap()) == std::vector<int64_t> { 2, 3 }, "an undecided tab is not due");
+        Expect(!NextCleanUpTime({ asked }, int64_t(3600)) && !NextCleanUpTime({ asked }, 8, SpaceMap()), "nor waited for");
+        Expect(TabsToClear(tabs, "") == std::vector<int64_t> { 2, 3 } && SmallWindowsToClose(tabs, later, 6) == std::vector<int64_t> { 2, 3 } && !NextSmallWindowClose({ asked }, 6), "cleared space, small windows");
+    }
     {
         std::vector<HygieneTab> tabs;
         for (int64_t id = 1; id <= 8; ++id) tabs.push_back(Tab(id, "https://a.test/" + std::to_string(id)));

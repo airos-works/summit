@@ -16,6 +16,7 @@
 #include "SiteSearch.h"
 #include "Pins.h"
 #include "Spaces.h"
+#include "TabHygiene.h"
 #include "SyncTabs.h"
 #include <atomic>
 #include <cstdint>
@@ -65,7 +66,8 @@ struct WindowSession {
     // The folders among the profile's pins that this window shows closed.
     std::vector<std::string> closedPins;
     // When each tab was last used (#633, TabHygiene.h TabUseNow), seconds
-    // since the epoch; parallel to tabs, possibly shorter (0: unknown).
+    // since the epoch; parallel to tabs, possibly shorter (0: unknown, or
+    // the site of its https page had not answered yet, TabHygiene.h RecordOf).
     std::vector<int64_t> lastUsed;
     // Each tab's container (Firefox's contextualIdentities), 0 for none;
     // parallel to tabs, possibly shorter (older sessions).
@@ -357,6 +359,10 @@ struct TypedRedirect {
     bool operator==(const TypedRedirect&) const = default;
 };
 
+// Names an entry of Profile::recentlyCleaned for the archive's page: made of
+// its time and address, 16 hex digits.
+std::string ArchiveID(const PageRecord&);
+
 struct Profile {
     // Open windows, front to back as they were created. Older builds only
     // read "tabs" and "selected", which hold the first window.
@@ -404,6 +410,10 @@ struct Profile {
     // Its file was last written by a version that doesn't keep the spaces'
     // themes: what it lacks of them was not removed here. Until the next sync.
     bool spaceThemesLost = false;
+    // The same for the synced settings of January 2027 and later (kLaterSettings
+    // in Profile.cpp): those that the file lacked. They come from the other
+    // devices at the next sync, and aren't sent to them.
+    std::set<std::string> lostSettings;
     SpaceContainers spaceContainers;
     // The spaces with a lock (#1377, SpaceLock.h), and when it falls shut.
     // This device's: not synced.
@@ -574,11 +584,20 @@ struct Profile {
         bool switcherCards = true;
         bool operator==(const TabPreferences&) const = default;
     } tabPreferences;
-    // Recently Cleaned (#633): tabs "Close tabs not used for" closed, oldest
-    // first, at most kMaxRecentlyCleaned; each one's visited is when.
+    // Recently Cleaned (#633), the archive (#1355): tabs "Close tabs not used
+    // for" closed, oldest first, at most kMaxRecentlyCleaned and a MiB. Each
+    // one's visited is when, and its closedPlace has the space it was in and
+    // nothing else. spacelock::MayShow says which may be listed. In the file
+    // the latest 100 are as older versions know them, and all in archivedTabs.
     std::vector<PageRecord> recentlyCleaned;
-    static constexpr size_t kMaxRecentlyCleaned = 100;
-    void RecordCleanedTabs(std::vector<PageRecord> tabs, int64_t now);
+    static constexpr size_t kMaxRecentlyCleaned = 2000;
+    // Every way that closes tabs for the person (unused, a cleared space, small
+    // windows) brings them here. Only those with TabRecord::Allowed are taken.
+    void RecordCleanedTabs(std::vector<CleanedTab> tabs, int64_t now);
+    // One by its ArchiveID, taken out (to open or remove it).
+    std::optional<PageRecord> TakeCleanedTab(std::string_view id);
+    // "Clear": all but those of locked spaces. How many went.
+    size_t ClearCleanedTabs();
     // Push messages (#148) arrive only while Summit runs: closing the last
     // window leaves it running without windows while a site may notify.
     // File › Quit still quits.
@@ -610,6 +629,15 @@ struct Profile {
     // Where typed addresses led (#722, AddressField.h), newest first. Part of
     // the history: forgotten with it, never synced, not in private windows.
     std::vector<TypedRedirect> typedRedirects;
+    // Sites that the address field never offers or completes (#1365): hosts
+    // without "www.", each with its subdomains, synced. Give it to MatchAddress
+    // and AddTypedRedirects. NeverSuggest takes an address or a host; false
+    // when nothing changed.
+    std::set<std::string> neverSuggest;
+    bool NeverSuggest(std::string_view address);
+    // Shift+Delete on a row of the history: the page goes from the history and
+    // from what was typed for it. Bookmarks and open tabs stay.
+    bool RemoveSuggestion(const std::string& url);
     // What a TypedRedirectWatch returned; false when nothing changed. now:
     // seconds since the epoch.
     bool RememberTypedRedirect(TypedRedirect, int64_t now);

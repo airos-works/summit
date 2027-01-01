@@ -188,6 +188,7 @@ std::vector<HygieneTab> BrowserWindow::HygieneTabs() const
     std::vector<HygieneTab> tabs;
     for (const auto& tab : fTabs) {
         HygieneTab entry;
+        entry.record = MayRecord(tab);
         entry.id = tab.id;
         entry.url = tab.url;
         entry.title = TabListTitle(tab);
@@ -366,8 +367,9 @@ void BrowserWindow::BulkCloseSettled(int64 id)
     if (done.closed.empty()) return;
     // Recently Cleaned (History menu) keeps what the clean-up closed.
     if (done.cleaned && !fPrivate) {
-        std::vector<PageRecord> pages;
-        for (const auto& closed : done.closed) pages.push_back({ closed.url, closed.title });
+        std::vector<CleanedTab> pages;
+        // NoteTabClosing has left the others out.
+        for (const auto& closed : done.closed) pages.emplace_back(closed.url, closed.title, closed.space, TabRecord::Allowed);
         fShared->Change([&](Profile& profile) {
             profile.RecordCleanedTabs(std::move(pages), TabUseNow());
             return SharedProfile::kClosedSessionsChanged;
@@ -423,13 +425,14 @@ void BrowserWindow::ScheduleTabCleanUp()
         std::vector<HygieneTab> tabs;
         for (const auto& tab : fTabs) {
             HygieneTab entry;
+            entry.record = MayRecord(tab);
             entry.lastUsed = tab.lastUsed;
             entry.pinned = tab.pinned;
             entry.grouped = tab.group != 0;
             entry.tiled = TilingOf(tab.id) != nullptr;
             entry.audible = tab.playingAudio;
             entry.capturing = tab.capturingCamera || tab.capturingMicrophone || tab.capturingScreen;
-            entry.shown = TabOnScreen(tab.id) || tab.hidden || Unanswered(tab);
+            entry.shown = TabOnScreen(tab.id) || tab.hidden;
             tabs.push_back(entry);
         }
         due = NextCleanUpTime(tabs, int64(hours) * 3600);
@@ -451,9 +454,7 @@ void BrowserWindow::CleanUpUnusedTabs()
     fCleanUpDue = 0;
     const int hours = CloseUnusedHours(fTabPrefs.closeUnusedHours);
     if (hours && !fPrivate && fBulkClose.pending.empty()) {
-        auto tabs = HygieneTabs();
-        for (size_t i = 0; i < tabs.size(); ++i) if (Unanswered(fTabs[i])) tabs[i].shown = true;
-        const auto ids = TabsToCleanUp(tabs, TabUseNow(), int64(hours) * 3600);
+        const auto ids = TabsToCleanUp(HygieneTabs(), TabUseNow(), int64(hours) * 3600);
         CloseTabsWithUndo(ids, " not used for " + UnusedLabel(hours), true);
     }
     ScheduleTabCleanUp();

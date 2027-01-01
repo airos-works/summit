@@ -198,12 +198,14 @@ std::optional<TypedRedirect> TypedRedirectWatch::Titled(int64_t tab, std::string
     return TypedRedirect{entry->second.typed, entry->second.target, std::string(title), 0, 0};
 }
 
-void AddTypedRedirects(AddressMatches& matches, const std::vector<TypedRedirect>& redirects, std::string_view typed, size_t limit, bool complete)
+void AddTypedRedirects(AddressMatches& matches, const std::vector<TypedRedirect>& redirects, std::string_view typed, size_t limit, bool complete,
+    const std::set<std::string>& never)
 {
     const auto text = Typing(typed);
     if (text.size() < 2 || text.find_first_of(" \t") != std::string::npos) return;
     std::vector<const TypedRedirect*> found;
     for (const auto& redirect : redirects) {
+        if (NeverSuggested(never, AddressHost(redirect.url)) || NeverSuggested(never, AddressHost(redirect.target))) continue;
         const auto shown = Page(redirect.url);
         if (shown.starts_with(text) || shown == text + "/") found.push_back(&redirect);
     }

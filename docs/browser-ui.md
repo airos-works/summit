@@ -83,6 +83,13 @@ working like Firefox's address bar:
 - **Undo and Redo** in the field on air/OS (#770) take back a run of typing, a paste or
   a cut, without the completions (`AddressUndo` in `src/core/AddressField.h`). The
   oldest step is the page's address, and Undo after Escape returns what was typed.
+- **Out of the list** (#1365). Shift+Delete on a row removes the page from the
+  history and from the typed addresses (`Profile::RemoveSuggestion`); bookmarks
+  and open tabs stay. "Never suggest this site" (`neverSuggest`, synced) leaves
+  out a site's pages, with its subdomains and bookmarks, and doesn't complete
+  its address. Its open tabs still show. Forgetting the site takes it off this
+  list, except in a version of Summit that doesn't have it. Clearing the history
+  doesn't.
 - **The list under the field** shows what Enter will do (visit the completed
   site or the address typed, or search with the chosen engine), then matching
   pages from history and bookmarks — every typed word must appear in the page's
@@ -339,11 +346,27 @@ below (#1358). The rules are shared in `src/core/TabHygiene.*` and `src/core/Lin
   extension hid, and private windows' tabs. One timer per window is set to
   when the next tab falls due (at most an hour ahead, as the clock may jump
   while the computer sleeps), with no polling. The tabs it closes go to
-  **History › Recently Cleaned** (the latest 100, with **Reopen All**), and
+  **History › Recently Cleaned** (the latest 2000, with their space), and
   the notice bar offers **Undo** for 20 seconds. Clearing all history
   clears the list. On Linux the list is in GNOME's History and KDE's Go
   menu, and Undo is a toast (GNOME) or the notice line (KDE). On Windows it is
   in the main menu's History, which can also clear it.
+- A space can have a time of its own (#1361, `Space::hours`): as in Settings,
+  never, or one of the same choices. It is synced with the space.
+- **The archive's page** (#1355), `summit:archive`, lists them by day with the
+  address, the time and the space, and has a search field. Opening one puts it
+  back in its space if that is still there. Tabs of locked spaces are not shown.
+  Private and Tor windows and off-the-record tabs put nothing there. A tab whose
+  off-the-record question is still open, or whose https site has not answered
+  yet (its answer can ask for no record), is not due for clean-up and stays open
+  (`TabRecord` in `src/core/TabHygiene.h`). Clearing history, forgetting a site
+  and clearing on quit remove them as before.
+  - An older version of Summit opens the profile, shows the latest 100 and
+    carries the rest along. What it clears or forgets goes here too, as far as
+    its list or the history shows it. Two things can't be seen: a site forgotten
+    there, if its tabs are not among the latest 100 and were not in the history
+    any more, and a time range cleared that ends before the latest 100. If it
+    reopened all of its 100, the older ones go too.
 - A tab's menu: **Copy Address** (**Copy Addresses**, one per line, when
   several tabs are selected), **Unload Other Tabs**, **Close Tabs to the
   Left**, **Close Tabs to the Right**, **Close Duplicate Tabs** and **Sort

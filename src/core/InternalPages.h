@@ -118,6 +118,22 @@ struct ReadingListPageLink {
     std::string id;
 };
 std::optional<ReadingListPageLink> ParseReadingListPageLink(std::string_view url);
+// The archive (#1355): the tabs of Profile::recentlyCleaned by day, with their
+// space and a search field. Select it while the profile is locked, render it
+// afterwards. Changes are summit-archive: links with the token, as above:
+// open (Profile::TakeCleanedTab, then a tab in its space when HasSpace, else in
+// the one on show), remove (TakeCleanedTab) and clear (ClearCleanedTabs).
+constexpr const char* kArchivePage = "summit:archive";
+constexpr const char* kArchivePageScheme = "summit-archive";
+struct ArchivePage {
+    std::vector<PageRecord> tabs; // the latest first, without those of locked spaces
+    std::vector<SpaceEntry> spaces;
+    bool locked = false;          // some were left out
+};
+ArchivePage SelectArchivePage(const Profile&);
+std::string RenderArchivePage(const ArchivePage&, int64_t now, const IconSource&, const std::string& token);
+using ArchivePageLink = ReadingListPageLink; // open, remove or clear; id: ArchiveID
+std::optional<ArchivePageLink> ParseArchivePageLink(std::string_view url);
 // What a private window's new tabs show: what private browsing keeps and
 // forgets, and a search field for the chosen engine (SearchEngines()).
 std::string RenderPrivateStartPage(const std::string& searchEngineName, const std::string& searchTemplate);

@@ -17,6 +17,7 @@
 #include "SyncRecords.h"
 #include "Favicon.h"
 #include "Shortcuts.h"
+#include "SpaceLock.h"
 #include "TabHygiene.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -33,6 +34,8 @@
 #include <optional>
 #include <set>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
 #include <fcntl.h>
 #include <sys/stat.h>
 #ifdef _WIN32
@@ -203,7 +206,11 @@ static json EncodePage(const PageRecord& page)
 static json EncodeTab(const PageRecord& tab)
 {
     auto item = EncodePage(tab);
-    if (tab.url.find('@') != std::string::npos) item["url"] = WithoutUserInfo(item["url"].get_ref<const std::string&>());
+    if (tab.url.find('@') != std::string::npos) {
+        // A page without a title has its address as one.
+        for (const char* name : { "url", "title" })
+            if (auto text = item.find(name); text != item.end() && *text == tab.url) *text = WithoutUserInfo(tab.url);
+    }
     return item;
 }
 static json Encode(const std::vector<PageRecord>& pages, json (*encode)(const PageRecord&) = EncodePage)
@@ -442,6 +449,84 @@ template<typename Part> static void Odd(Part part)
 {
     try { part(); } catch (const std::exception&) { ++leftOutNow; }
 }
+// The archive (#1355). An older version reads recentlyCleaned, which may have
+// kOlderCleaned entries, and carries archivedTabs along as it was. So what it
+// removed shows in the first list only, and in the history: an entry whose
+// page was there has that visit's time ("seen").
+static constexpr size_t kOlderCleaned = 100;
+static constexpr size_t kMaxHistoryPages = 2000;
+static std::string SpaceOf(const PageRecord& page) { return page.closedPlace ? page.closedPlace->space : std::string(); }
+static std::shared_ptr<const ClosedPlace> PlaceIn(const std::string& space)
+{
+    if (space.empty() || space.size() > kMaxSpaceID) return {};
+    auto place = std::make_shared<ClosedPlace>();
+    place->space = space;
+    return place;
+}
+static json EncodeArchive(const std::vector<PageRecord>& pages, const std::vector<PageRecord>& history)
+{
+    std::unordered_map<std::string_view, int64_t> seen;
+    for (const auto& page : pages) seen.emplace(page.url, 0);
+    if (!seen.empty())
+        for (const auto& page : history)
+            if (auto found = seen.find(page.url); found != seen.end()) found->second = page.visited;
+    json list = json::array();
+    for (const auto& page : pages) {
+        auto item = EncodeTab(page);
+        if (const auto space = SpaceOf(page); !space.empty()) item["space"] = space;
+        if (const auto visited = seen[page.url]) item["seen"] = visited;
+        list.push_back(std::move(item));
+    }
+    return list;
+}
+static std::vector<PageRecord> DecodeArchive(const json& value, std::vector<PageRecord> recent, const std::vector<PageRecord>& history)
+{
+    struct Entry { PageRecord page; int64_t seen = 0; bool there = false; };
+    std::vector<Entry> all;
+    for (const auto& item : value) {
+        if (all.size() >= Profile::kMaxRecentlyCleaned) break;
+        try {
+            Entry entry { DecodePage(item) };
+            if (auto space = item.find("space"); space != item.end() && space->is_string()) entry.page.closedPlace = PlaceIn(*space);
+            if (auto seen = item.find("seen"); seen != item.end() && seen->is_number_integer()) entry.seen = *seen;
+            all.push_back(std::move(entry));
+        } catch (const std::exception&) {
+            ++leftOutNow;
+        }
+    }
+    if (all.empty()) return recent;
+    // The older version's list: some of the latest, in their order, then its own.
+    const size_t first = all.size() - std::min(all.size(), kOlderCleaned), latest = all.size() - first;
+    size_t next = first, kept = 0;
+    std::vector<PageRecord> added;
+    for (auto& page : recent) {
+        size_t at = next;
+        while (at < all.size() && (all[at].page.url != page.url || all[at].page.visited != page.visited)) ++at;
+        if (at == all.size()) {
+            added.push_back(std::move(page));
+            continue;
+        }
+        all[at].there = true;
+        next = at + 1;
+        ++kept;
+    }
+    // Its own may have pushed the first of them out.
+    const size_t pushed = latest + added.size() > kOlderCleaned ? latest + added.size() - kOlderCleaned : 0;
+    std::unordered_set<std::string_view> visited;
+    for (const auto& page : history) visited.insert(page.url);
+    // Neither are pages gone that a full history had no room for any more.
+    const int64_t oldest = history.size() >= kMaxHistoryPages ? history.back().visited : 0;
+    const auto forgotten = [&](const Entry& entry) { return entry.seen && entry.seen > oldest && !visited.contains(entry.page.url); };
+    // None left: cleared, unless the history shows that it was not.
+    if (!kept && (pushed < latest || std::none_of(all.begin(), all.end(), [&](const Entry& entry) { return entry.seen && visited.contains(entry.page.url); })))
+        return added;
+    std::vector<PageRecord> pages;
+    for (size_t i = 0; i < all.size(); ++i)
+        if (all[i].there || ((i < first + pushed) && !forgotten(all[i]))) pages.push_back(std::move(all[i].page));
+    pages.insert(pages.end(), std::make_move_iterator(added.begin()), std::make_move_iterator(added.end()));
+    if (pages.size() > Profile::kMaxRecentlyCleaned) pages.erase(pages.begin(), pages.end() - Profile::kMaxRecentlyCleaned);
+    return pages;
+}
 // Whether a list is full; what comes after is left out.
 static bool Full(size_t size, size_t limit) { return size >= limit && ++leftOutNow; }
 // Folders have "children", bookmarks "url", separators "separator": true.
@@ -589,6 +674,8 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
     } catch (const std::exception& e) { error = e.what(); return {}; }
 }
 
+// Synced settings that a version from before 25 December 2026 drops from the file.
+static constexpr const char* kLaterSettings[] = { "spaceHours", "neverSuggest", "sidebarSide", "smallWindowHours" };
 static std::string NewerSettings(const json& document);
 // Pinned tabs (#1030): what is empty is left out, so that a pin has one form.
 static json EncodePins(const PinMap& pins)
@@ -648,6 +735,9 @@ Profile Profile::FromJSON(const json& j, std::string& error)
         }
         profile.saves = Value(j, "saves", uint64_t { 0 });
         profile.newerSettings = NewerSettings(j);
+        const auto lost = j.find("lostSettings");
+        for (const char* name : kLaterSettings)
+            if (!j.contains(name) || (lost != j.end() && lost->is_array() && std::find(lost->begin(), lost->end(), name) != lost->end())) profile.lostSettings.insert(name);
         profile.lastClosedSessionID = Value(j, "lastClosedSessionID", uint64_t { 0 });
         if (auto closed = j.find("closedSessions"); closed != j.end() && closed->is_array()) {
             size_t before = Full(closed->size(), 26) ? closed->size() - 25 : 0; // the newest are last
@@ -935,6 +1025,9 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             if (auto themes = j.find("spaceThemes"); themes != j.end() && themes->is_object())
                 for (const auto& [id, item] : themes->items())
                     if (auto space = profile.spaces.find(id); space != profile.spaces.end()) space->second.theme = ThemeFromJSON(item);
+            if (auto hours = j.find("spaceHours"); hours != j.end() && hours->is_object())
+                for (const auto& [id, item] : hours->items())
+                    if (item.is_number_integer()) SetSpaceHours(profile.spaces, id, item.get<int>());
             NormalizeSpaces(profile.spaces);
         }
         profile.spaceThemesLost = !j.contains("spaceThemes") || Value(j, "spaceThemesLost", false);
@@ -1087,8 +1180,12 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 for (const auto& host : *off)
                     if (host.is_string() && host.get_ref<const std::string&>().size() < 256) prefs.unreadBadgesOff.insert(host.get<std::string>());
         }
-        if (auto cleaned = j.find("recentlyCleaned"); cleaned != j.end() && cleaned->is_array() && cleaned->size() <= kMaxRecentlyCleaned)
-            profile.recentlyCleaned = Decode(*cleaned, kMaxRecentlyCleaned);
+        if (auto never = j.find("neverSuggest"); never != j.end() && never->is_array() && never->size() <= 10000)
+            for (const auto& host : *never) if (host.is_string()) profile.NeverSuggest(host.get<std::string>());
+        if (auto cleaned = j.find("recentlyCleaned"); cleaned != j.end() && cleaned->is_array())
+            profile.recentlyCleaned = Decode(*cleaned, kOlderCleaned);
+        if (auto archive = j.find("archivedTabs"); archive != j.end() && archive->is_array())
+            profile.recentlyCleaned = DecodeArchive(*archive, std::move(profile.recentlyCleaned), profile.history);
         if (auto save = j.find("savePasswords"); save != j.end() && save->is_boolean()) profile.savePasswords = *save;
         if (auto suggest = j.find("suggestPasswords"); suggest != j.end() && suggest->is_boolean()) profile.suggestPasswords = *suggest;
         if (auto never = j.find("passwordNever"); never != j.end() && never->is_array() && never->size() <= 10000)
@@ -2448,7 +2545,7 @@ ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t no
 // versions wrote and FromJSON() still reads.
 static bool WrittenApart(std::string_view name)
 {
-    static constexpr std::string_view kNames[] = { "history", "saves", "syncReceipt", "pins", "pinsJoined", "spaceThemesLost" };
+    static constexpr std::string_view kNames[] = { "history", "saves", "syncReceipt", "pins", "pinsJoined", "spaceThemesLost", "lostSettings" };
     return std::find(std::begin(kNames), std::end(kNames), name) != std::end(kNames);
 }
 static std::string NewerSettings(const json& document)
@@ -2485,7 +2582,7 @@ std::string Profile::Serialize(uint64_t count) const
                 for (size_t i = 0; i < std::min(window.pinned, window.pinIDs.size()); ++i) item["pinIDs"].push_back(window.pinIDs[i]);
             if (std::any_of(window.pinTitles.begin(), window.pinTitles.end(), [](const std::string& title) { return !title.empty(); }))
                 for (size_t i = 0; i < std::min(window.pinned, window.pinTitles.size()); ++i) item["pinTitles"].push_back(window.pinTitles[i]);
-            if (std::any_of(window.lastUsed.begin(), window.lastUsed.end(), [](int64_t time) { return time != 0; }))
+            if (!window.lastUsed.empty())
                 item["lastUsed"] = window.lastUsed;
             if (std::any_of(window.containers.begin(), window.containers.end(), [](uint32_t container) { return container != 0; }))
                 item["containers"] = window.containers;
@@ -2595,6 +2692,11 @@ std::string Profile::Serialize(uint64_t count) const
                 for (const auto& [id, space] : spaces) if (space.theme) list[id] = ThemeToJSON(*space.theme);
                 return list;
             }()},
+            {"spaceHours", [&] {
+                json list = json::object();
+                for (const auto& [id, space] : spaces) if (space.hours >= 0) list[id] = space.hours;
+                return list;
+            }()},
             {"spaceContainers", [&] {
                 json list = json::object();
                 for (const auto& [id, container] : spaceContainers) if (container && spaces.contains(id)) list[id] = container;
@@ -2633,7 +2735,9 @@ std::string Profile::Serialize(uint64_t count) const
             {"blockNotificationRequests", blockNotificationRequests}, {"mutedSites", mutedSites},
             {"linkRouting", routing::ToJson(linkRouting)}, {"liveFolders", live::ToJson(liveFolders)},
             {"sentTabs", {{"waiting", sentTabs}, {"done", doneSentTabs}}}, {"mouse", mouse::ToJson(mouse)}, {"memorySaver", memorySaver},
-            {"recentlyCleaned", Encode(recentlyCleaned, EncodeTab)},
+            {"recentlyCleaned", Encode({ recentlyCleaned.end() - std::min(recentlyCleaned.size(), kOlderCleaned), recentlyCleaned.end() }, EncodeTab)},
+            {"archivedTabs", EncodeArchive(recentlyCleaned, history)},
+            {"neverSuggest", neverSuggest},
             {"backgroundNotifications", backgroundNotifications},
             {"savePasswords", savePasswords}, {"suggestPasswords", suggestPasswords}, {"passwordNever", passwordNever}, {"spellChecking", spellChecking},
             {"preventCrossSiteTracking", preventCrossSiteTracking}, {"crossSiteCookieSites", crossSiteCookieSites},
@@ -2771,6 +2875,7 @@ std::string Profile::Serialize(uint64_t count) const
             saved["pinsJoined"] = pinsJoined;
         }
         if (spaceThemesLost) saved["spaceThemesLost"] = true;
+        if (!lostSettings.empty()) saved["lostSettings"] = lostSettings;
         if (!newerSettings.empty())
             if (auto newer = json::parse(newerSettings, nullptr, false); newer.is_object())
                 for (const auto& [name, value] : newer.items())
@@ -3015,16 +3120,43 @@ bool Profile::ForgetExtensionSearchEngine(const std::string& identifier)
     return searchEngine == "extension:" + identifier && ChooseSearchEngine(searchEngineFallback);
 }
 
-void Profile::RecordCleanedTabs(std::vector<PageRecord> tabs, int64_t now)
+void Profile::RecordCleanedTabs(std::vector<CleanedTab> tabs, int64_t now)
 {
     for (auto& page : tabs) {
-        if (page.url.empty() || page.url == "about:blank" || page.url.size() > 65536 || page.title.size() > 65536
+        if (page.record != TabRecord::Allowed || page.url.empty() || page.url == "about:blank" || page.url.size() > 65536 || page.title.size() > 65536
             || page.url.find('\0') != std::string::npos || SyncAuthorizationURL(page.url)) continue;
-        // Only the address and title: a cleaned tab comes back as a new page.
+        // Only the address, the title and the space: a cleaned tab comes back as a new page.
         recentlyCleaned.push_back({page.url, page.title, now});
+        recentlyCleaned.back().closedPlace = PlaceIn(page.space);
     }
-    if (recentlyCleaned.size() > kMaxRecentlyCleaned)
-        recentlyCleaned.erase(recentlyCleaned.begin(), recentlyCleaned.end() - kMaxRecentlyCleaned);
+    // So much that an older version has room for it beside the other settings it doesn't know.
+    size_t kept = 0, bytes = 0;
+    for (auto page = recentlyCleaned.rbegin(); page != recentlyCleaned.rend() && kept < kMaxRecentlyCleaned; ++page, ++kept)
+        if ((bytes += page->url.size() + page->title.size() + 100) > (1 << 20)) break;
+    recentlyCleaned.erase(recentlyCleaned.begin(), recentlyCleaned.end() - static_cast<std::ptrdiff_t>(kept));
+}
+
+std::optional<PageRecord> Profile::TakeCleanedTab(std::string_view id)
+{
+    const auto found = std::find_if(recentlyCleaned.begin(), recentlyCleaned.end(), [&](const auto& page) { return ArchiveID(page) == id; });
+    if (found == recentlyCleaned.end() || !spacelock::MayShow(*this, *found)) return std::nullopt;
+    auto page = std::move(*found);
+    recentlyCleaned.erase(found);
+    return page;
+}
+
+size_t Profile::ClearCleanedTabs()
+{
+    return std::erase_if(recentlyCleaned, [&](const auto& page) { return spacelock::MayShow(*this, page); });
+}
+
+std::string ArchiveID(const PageRecord& page)
+{
+    uint64_t hash = 1469598103934665603u;
+    for (const unsigned char c : std::to_string(page.visited) + " " + page.url) hash = (hash ^ c) * 1099511628211u;
+    char text[17];
+    std::snprintf(text, sizeof text, "%016llx", static_cast<unsigned long long>(hash));
+    return text;
 }
 
 WindowSession ReopenedWindow(std::vector<PageRecord> tabs)
@@ -3297,6 +3429,7 @@ bool Profile::ForgetSite(const std::string& site)
     changed |= std::erase_if(siteZoom, [&](const auto& entry) { return ofSite(entry.first); }) > 0;
     changed |= std::erase_if(pageTweaks, [&](const auto& entry) { return ofSite(entry.first); }) > 0;
     changed |= std::erase_if(passwordNever, ofSite) > 0;
+    changed |= std::erase_if(neverSuggest, ofSite) > 0;
     changed |= std::erase_if(translation.neverSites, ofSite) > 0;
     // Energy Saver's keep-awake list (#626).
     changed |= std::erase_if(keepAwakeSites, ofSite) > 0;
@@ -3341,6 +3474,22 @@ void Profile::ClearHistory()
     // (#915). An open window saves its tabs' lists again, emptied.
     for (auto& window : windows)
         for (auto& tab : window.tabs) std::string().swap(tab.sessionState);
+}
+
+bool Profile::NeverSuggest(std::string_view address)
+{
+    auto host = address.find("://") == std::string_view::npos ? std::string(address) : AddressHost(address);
+    if (host.starts_with("www.")) host.erase(0, 4);
+    if (host.empty() || host.size() > 255 || neverSuggest.size() >= 10000
+        || host.find_first_of("/?#@ \t\n") != std::string::npos || host.find('\0') != std::string::npos) return false;
+    return neverSuggest.insert(std::move(host)).second;
+}
+
+bool Profile::RemoveSuggestion(const std::string& url)
+{
+    size_t removed = std::erase_if(history, [&](const auto& page) { return page.url == url; });
+    removed += std::erase_if(typedRedirects, [&](const auto& redirect) { return redirect.Opens() == url || redirect.target == url || redirect.url == url; });
+    return removed > 0;
 }
 
 bool Profile::OpenedOverHttps(std::string_view url) const

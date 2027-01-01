@@ -214,7 +214,7 @@ int CloseUnusedHours(int stored)
 
 bool CleanUpCandidate(const HygieneTab& tab)
 {
-    return !tab.pinned && !tab.grouped && !tab.tiled && !tab.audible && !tab.capturing && !tab.shown;
+    return tab.record != TabRecord::Undecided && !tab.pinned && !tab.grouped && !tab.tiled && !tab.audible && !tab.capturing && !tab.shown;
 }
 
 std::vector<int64_t> TabsToCleanUp(const std::vector<HygieneTab>& tabs, int64_t now, int64_t maxAge)
@@ -227,11 +227,39 @@ int64_t NextCleanUpTime(const std::vector<HygieneTab>& tabs, int64_t maxAge)
     return NextDueTime(tabs, maxAge, CleanUpCandidate);
 }
 
+// The tabs by the hours that count for them.
+static std::map<int, std::vector<HygieneTab>> ByHours(const std::vector<HygieneTab>& tabs, int hours, const SpaceMap& spaces)
+{
+    std::map<int, std::vector<HygieneTab>> lists;
+    const auto ordered = OrderedSpaces(spaces, {});
+    for (const auto& tab : tabs) {
+        const int own = ResolveSpace(ordered, tab.space).space.hours;
+        if (const int counts = own < 0 ? hours : own; counts > 0) lists[counts].push_back(tab);
+    }
+    return lists;
+}
+
+std::vector<int64_t> TabsToCleanUp(const std::vector<HygieneTab>& tabs, int64_t now, int hours, const SpaceMap& spaces)
+{
+    std::vector<int64_t> ids;
+    for (const auto& [counts, list] : ByHours(tabs, hours, spaces))
+        for (const auto id : TabsToCleanUp(list, now, int64_t(counts) * 3600)) ids.push_back(id);
+    return ids;
+}
+
+int64_t NextCleanUpTime(const std::vector<HygieneTab>& tabs, int hours, const SpaceMap& spaces)
+{
+    int64_t next = 0;
+    for (const auto& [counts, list] : ByHours(tabs, hours, spaces))
+        if (const auto due = NextCleanUpTime(list, int64_t(counts) * 3600); due && (!next || due < next)) next = due;
+    return next;
+}
+
 std::vector<int64_t> TabsToClear(const std::vector<HygieneTab>& tabs, const std::string& space)
 {
     std::vector<int64_t> ids;
     for (const auto& tab : tabs)
-        if (tab.space == space && !tab.pinned && !tab.audible && !tab.capturing && !tab.shown) ids.push_back(tab.id);
+        if (tab.record != TabRecord::Undecided && tab.space == space && !tab.pinned && !tab.audible && !tab.capturing && !tab.shown) ids.push_back(tab.id);
     return ids;
 }
 
@@ -242,7 +270,7 @@ int SmallWindowHours(int stored)
 
 static bool SmallWindowIdle(const HygieneTab& window)
 {
-    return !window.audible && !window.capturing && !window.shown;
+    return window.record != TabRecord::Undecided && !window.audible && !window.capturing && !window.shown;
 }
 
 std::vector<int64_t> SmallWindowsToClose(const std::vector<HygieneTab>& windows, int64_t now, int hours)

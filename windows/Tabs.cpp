@@ -531,6 +531,7 @@ std::vector<HygieneTab> Window::hygieneTabs() const
     for (const auto& item : tabs) {
         const auto* entry = strip.Find(item->id);
         HygieneTab one;
+        one.record = item->mayRecord();
         one.id = item->id;
         // Nor groups named after it, nor counted as another tab's copy.
         if (privateMode || !item->unrecorded()) {
@@ -590,9 +591,9 @@ void Window::cleanUp()
     if (!privateMode && !closing && hours) {
         const auto now = TabUseNow();
         const auto ids = TabsToCleanUp(hygieneTabs(), now, int64_t(hours) * 3600);
-        std::vector<PageRecord> pages;
+        std::vector<summit::CleanedTab> pages;
         for (auto id : ids)
-            if (auto* old = findTab(id); old && !old->unrecorded() && !old->record.url.empty()) pages.push_back({ old->record.url, old->record.title });
+            if (auto* old = findTab(id)) pages.emplace_back(old->record.url, old->record.title, old->space, old->mayRecord());
         if (!ids.empty()) {
             app.profile.RecordCleanedTabs(std::move(pages), now);
             closeTogether(ids, L"Closed " + (ids.size() == 1 ? std::wstring(L"1 tab") : std::to_wstring(ids.size()) + L" tabs")

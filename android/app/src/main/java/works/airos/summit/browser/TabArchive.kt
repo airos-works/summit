@@ -24,10 +24,9 @@ class TabArchive(private val browser: Browser, private val handler: Handler) {
   /** Archives what is due, and waits for the next: at the start, on coming back, and when the setting changes. */
   fun run() {
     handler.removeCallbacks(check)
-    // One that still waits for its site stays too: Undo could not bring it back.
-    val tabs = browser.tabs.filter { !it.private && !it.isolated && browser.answered(it) }
+    val tabs = browser.tabs.filter { !it.private && !it.isolated }
     val result = JSONObject(TabRules.archiveDue(JSONArray(tabs.map {
-      JSONObject().put("id", it.id).put("lastUsed", it.lastUsed).put("pinned", it.pinned).put("grouped", it.group != null)
+      JSONObject().put("id", it.id).put("record", browser.tabRecord(it)).put("lastUsed", it.lastUsed).put("pinned", it.pinned).put("grouped", it.group != null)
         .put("audible", it.playingAudio)
         .put("shown", it === browser.selected || it.activeInWindow || it.extensionWindow != 0L || !it.autoDiscardable)
     }).toString()))
@@ -49,7 +48,7 @@ class TabArchive(private val browser: Browser, private val handler: Handler) {
   fun clear(space: String) {
     val tabs = browser.tabs.filter { it.recorded && it.app == null && it.extensionWindow == 0L && !it.extensionPage }
     val ids = TabRules.toClear(JSONArray(tabs.map {
-      JSONObject().put("id", it.id).put("pinned", it.pinned).put("audible", it.playingAudio).put("space", it.space)
+      JSONObject().put("id", it.id).put("pinned", it.pinned).put("audible", it.playingAudio).put("space", it.space).put("record", browser.tabRecord(it))
         .put("capturing", browser.inUse(it) || it.capture != 0 || !browser.answered(it))
         .put("shown", it === browser.selected || it.activeInWindow)
     }).toString(), space).toSet()
@@ -60,9 +59,11 @@ class TabArchive(private val browser: Browser, private val handler: Handler) {
 
   /** Closes tabs with one Undo and lists their pages; not those of a container, which would come back outside it. */
   private fun close(due: List<Tab>, done: String?) {
-    val pages = due.filter { !it.isolated && it.url.isNotEmpty() && it.url != "about:blank" }
-    TabRules.recordArchived(JSONArray(pages.map { JSONObject().put("url", it.url).put("title", it.displayTitle) }).toString())
-    val urls = pages.map { it.url }
+    val pages = due.filter { !it.isolated && address(it).isNotEmpty() && address(it) != "about:blank" }
+    TabRules.recordArchived(JSONArray(pages.map {
+      JSONObject().put("url", address(it)).put("title", if (it.awaitingResponse) "" else it.displayTitle).put("space", it.space).put("record", browser.tabRecord(it))
+    }).toString())
+    val urls = pages.map(::address)
     browser.closeTabs(due, undoable = true, done = done, undone = {
       val back = urls.toMutableList()
       for (page in pages()) if (back.remove(page.url)) TabRules.removeArchived(page.url, page.time)
@@ -70,6 +71,9 @@ class TabArchive(private val browser: Browser, private val handler: Handler) {
     })
     version++
   }
+
+  /** The last one that answered: a tab can wait for its next page. */
+  private fun address(tab: Tab) = if (tab.awaitingResponse) tab.lastCommittedUrl.ifEmpty { tab.url } else tab.url
 
   fun pause() = handler.removeCallbacks(check)
 

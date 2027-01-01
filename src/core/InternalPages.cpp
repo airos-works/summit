@@ -1,4 +1,5 @@
 #include "InternalPages.h"
+#include "SpaceLock.h"
 #include "TimeCompat.h"
 #include "BookmarkQueries.h"
 #include "Address.h"
@@ -1064,9 +1065,11 @@ std::string RenderReadingListPage(const std::vector<ReadingListItem>& list, int6
     return WithPagePolicy(std::move(page), {kFilterScript});
 }
 
-std::optional<ReadingListPageLink> ParseReadingListPageLink(std::string_view url)
+// all: the one action without an id.
+static std::optional<ReadingListPageLink> ParsePageLink(std::string_view url, const char* scheme, std::initializer_list<const char*> actions,
+    std::string_view all, bool (*validID)(const std::string&))
 {
-    const std::string prefix = std::string(kReadingListPageScheme) + ":";
+    const std::string prefix = std::string(scheme) + ":";
     if (url.size() > 4096 || url.size() < prefix.size()) return std::nullopt;
     for (size_t i = 0; i < prefix.size(); ++i)
         if (std::tolower(static_cast<unsigned char>(url[i])) != prefix[i]) return std::nullopt;
@@ -1074,8 +1077,7 @@ std::optional<ReadingListPageLink> ParseReadingListPageLink(std::string_view url
     ReadingListPageLink link;
     const size_t query = url.find('?');
     link.action = std::string(url.substr(0, query));
-    static const char* actions[] = { "open", "offline", "read", "unread", "remove", "clear-read" };
-    if (std::none_of(std::begin(actions), std::end(actions), [&](const char* known) { return link.action == known; }))
+    if (std::none_of(actions.begin(), actions.end(), [&](const char* known) { return link.action == known; }))
         return std::nullopt;
     std::string_view rest = query == std::string_view::npos ? std::string_view() : url.substr(query + 1);
     while (!rest.empty()) {
@@ -1089,9 +1091,77 @@ std::optional<ReadingListPageLink> ParseReadingListPageLink(std::string_view url
         else if (name == "id") link.id = std::string(value);
     }
     if (link.token.empty() || link.token != BookmarkPageToken(link.token)) return std::nullopt;
-    if ((link.action == "clear-read") != link.id.empty() || (!link.id.empty() && !IsReadingListID(link.id)))
+    if ((link.action == all) != link.id.empty() || (!link.id.empty() && !validID(link.id)))
         return std::nullopt;
     return link;
+}
+
+std::optional<ReadingListPageLink> ParseReadingListPageLink(std::string_view url)
+{
+    return ParsePageLink(url, kReadingListPageScheme, { "open", "offline", "read", "unread", "remove", "clear-read" }, "clear-read",
+        [](const std::string& id) { return IsReadingListID(id); });
+}
+
+ArchivePage SelectArchivePage(const Profile& profile)
+{
+    ArchivePage page { {}, OrderedSpaces(profile.spaces, {}) };
+    for (auto tab = profile.recentlyCleaned.rbegin(); tab != profile.recentlyCleaned.rend(); ++tab) {
+        if (spacelock::MayShow(profile, *tab)) page.tabs.push_back(*tab);
+        else page.locked = true;
+    }
+    return page;
+}
+
+std::string RenderArchivePage(const ArchivePage& archive, int64_t now, const IconSource& icons, const std::string& pageToken)
+{
+    const auto token = BookmarkPageToken(pageToken);
+    PageWriter writer(icons);
+    const auto link = [&](const char* action, const std::string& id) {
+        return EscapeHTML(std::string(kArchivePageScheme) + ":" + action + "?token=" + token + (id.empty() ? "" : "&id=" + id));
+    };
+    for (const auto& day : GroupHistoryByDay(archive.tabs, now)) {
+        writer.Raw("<section><h2>" + EscapeHTML(day.label) + "</h2><div class=\"list\">\n");
+        for (const auto& visit : day.visits) {
+            const auto& tab = *visit.page;
+            const auto id = ArchiveID(tab);
+            auto shown = tab.url;
+            if (auto scheme = shown.find("://"); scheme != std::string::npos) shown.erase(0, scheme + 3);
+            const std::string space = tab.closedPlace ? tab.closedPlace->space : "";
+            writer.Raw("<div class=\"row\" title=\"" + EscapeHTML(tab.url) + "\"><a class=\"link\" href=\"" + link("open", id) + "\">" + writer.Icon(tab.url)
+                + "<span class=\"text\"><span class=\"title\">" + EscapeHTML(tab.title.empty() ? tab.url : tab.title) + "</span><span class=\"url\">" + EscapeHTML(shown)
+                + "</span></span>"
+                + (archive.spaces.size() > 1 && HasSpace(archive.spaces, space) ? "<span class=\"badge\">" + EscapeHTML(ResolveSpace(archive.spaces, space).space.name) + "</span>" : "")
+                + "<span class=\"time\">" + EscapeHTML(VisitTime(visit.time)) + "</span></a><span class=\"tools\"><a class=\"tool\" href=\"" + link("remove", id)
+                + "\">Remove</a></span></div>\n");
+        }
+        writer.Raw("</div></section>\n");
+    }
+    const bool empty = archive.tabs.empty();
+    std::string page = "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<title>Recently Cleaned</title>\n";
+    page += kStyle;
+    page += kReadingListStyle;
+    if (!writer.IconStyles().empty()) page += "<style>\n" + writer.IconStyles() + "</style>\n";
+    page += "<main>\n<header><h1>Recently Cleaned</h1>";
+    if (!empty) page += "<input id=\"filter\" type=\"search\" placeholder=\"Search closed tabs\" autofocus>";
+    page += "</header>\n";
+    const std::string locked = archive.locked ? "<p class=\"empty\">Tabs of locked spaces are not shown.</p>\n" : "";
+    if (empty) {
+        page += locked.empty() ? "<p class=\"empty\">Tabs that Summit closes because they were not used for a while are listed here.</p>\n" : locked;
+    } else {
+        page += "<nav class=\"actions\"><span>" + std::to_string(archive.tabs.size()) + (archive.tabs.size() == 1 ? " tab" : " tabs")
+            + "</span><a class=\"button\" href=\"" + link("clear", "") + "\">Clear</a></nav>\n" + writer.Body()
+            + "<p class=\"empty\" id=\"none\" hidden>Nothing matches your search.</p>\n" + locked;
+    }
+    page += "</main>\n";
+    if (!empty) page += kFilterScript;
+    page += "</html>\n";
+    return WithPagePolicy(std::move(page), {kFilterScript});
+}
+
+std::optional<ArchivePageLink> ParseArchivePageLink(std::string_view url)
+{
+    return ParsePageLink(url, kArchivePageScheme, { "open", "remove", "clear" }, "clear",
+        [](const std::string& id) { return id.size() == 16 && id.find_first_not_of("0123456789abcdef") == std::string::npos; });
 }
 
 std::string RenderPrivateStartPage(const std::string& searchEngineName, const std::string& searchTemplate)
