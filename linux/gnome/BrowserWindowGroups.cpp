@@ -855,7 +855,10 @@ void BrowserWindow::endGroups()
     endPins();
     if (const guint source = std::exchange(fSidebarRowsSoon, 0))
         g_source_remove(source);
-    // The filters ask this object, which is gone before the lists are.
+    // The filters ask this object, which is gone before the lists are: an open
+    // menu keeps the window's widgets for a while, and they tell of changes.
+    if (fTabSelection)
+        g_signal_handlers_disconnect_by_data(fTabSelection, this);
     fTabSelection = nullptr;
     gtk_list_view_set_model(GTK_LIST_VIEW(fTabList), nullptr);
     gtk_flow_box_bind_model(GTK_FLOW_BOX(fPinnedGrid), nullptr, nullptr, nullptr, nullptr);
