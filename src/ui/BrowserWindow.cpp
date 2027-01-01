@@ -9754,6 +9754,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
         case kPinCommand: PinCommand(*message); break;
+        case kTabCommand: TabCommand(message->GetString("action", "")); break;
         case kPinTab: SetTabPinned(message->GetInt64("id", fSelected), message->GetBool("pinned", true)); break;
         case kMoveTab: {
 #if SUMMIT_MODERN_WEBKIT

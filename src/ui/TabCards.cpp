@@ -2,6 +2,7 @@
 #include "TabCards.h"
 #include "Chrome.h"
 #include "FontSize.h"
+#include "MediaPanel.h"
 #include "FeatureMessages.h"
 #include "Messages.h"
 #include <Button.h>
@@ -15,7 +16,7 @@
 
 namespace summit {
 namespace {
-constexpr uint32 kPinPressed = 'cdpn', kMutePressed = 'cdmt';
+constexpr uint32 kPinPressed = 'cdpn', kMutePressed = 'cdmt', kPlayPressed = 'cdpl';
 constexpr uint32 kPopupFlags = B_NOT_MOVABLE | B_NOT_CLOSABLE | B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_NOT_RESIZABLE
     | B_WILL_ACCEPT_FIRST_CLICK | B_ASYNCHRONOUS_CONTROLS;
 
@@ -77,6 +78,12 @@ TabCardWindow::TabCardWindow(BWindow* owner)
     }
     fPin = new BButton("tab-card-pin", "Unpin tab", new BMessage(kPinPressed));
     fMute = new BButton("tab-card-mute", "Unmute tab", new BMessage(kMutePressed));
+    fPlay = new BButton("tab-card-play", "Pause", new BMessage(kPlayPressed));
+    fTime = new BStringView("tab-card-time", "");
+    fDuration = new BStringView("tab-card-duration", "");
+    fSeek = new MediaSlider("seek", 10000);
+    fSeek->SetToolTip("Seek");
+    fSeek->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
     BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_SMALL_SPACING)
         .SetInsets(B_USE_SMALL_INSETS)
         .Add(fPicture)
@@ -84,6 +91,12 @@ TabCardWindow::TabCardWindow(BWindow* owner)
         .Add(fAddress)
         .Add(fState)
         .AddGroup(B_HORIZONTAL, B_USE_SMALL_SPACING)
+            .Add(fTime)
+            .Add(fSeek, 1)
+            .Add(fDuration)
+        .End()
+        .AddGroup(B_HORIZONTAL, B_USE_SMALL_SPACING)
+            .Add(fPlay)
             .Add(fPin)
             .Add(fMute)
             .AddGlue()
@@ -108,7 +121,24 @@ void TabCardWindow::ShowTab(const TabCardInfo& info, BRect tab, bool beside, boo
     fPin->SetLabel(info.pinned ? "Unpin tab" : "Pin tab");
     fPin->SetEnabled(info.canPin);
     fMute->SetLabel(info.muted ? "Unmute tab" : "Mute tab");
-    if (same && !focus) return;
+    BMessage row;
+    row.AddInt64("tab", info.id);
+    row.AddUInt64("generation", info.generation);
+    fPlay->SetLabel(info.playing ? "Pause" : "Play");
+    const bool seek = info.seekable && info.duration > 0;
+    fSeek->Refresh(seek ? std::lround(10000 * std::clamp(info.time / info.duration, 0., 1.)) : 0, row);
+    fTime->SetText(seek ? MediaTime(info.time).c_str() : "");
+    fDuration->SetText(seek ? MediaTime(info.duration).c_str() : "");
+    bool grown = false;
+    const auto visible = [&](BView* view, bool show) {
+        if (show != view->IsHidden(view)) return;
+        grown = true;
+        if (show) view->Show();
+        else view->Hide();
+    };
+    visible(fPlay, info.media);
+    for (BView* view : { static_cast<BView*>(fTime), static_cast<BView*>(fSeek), static_cast<BView*>(fDuration) }) visible(view, seek);
+    if (same && !focus && !grown) return;
     InvalidateLayout(true);
     Layout(true);
     const BSize size = GetLayout()->PreferredSize();
@@ -125,6 +155,7 @@ void TabCardWindow::ShowTab(const TabCardInfo& info, BRect tab, bool beside, boo
         at.x = std::max(screen.left + 4, std::min(at.x, screen.right - 4 - size.width));
     }
     MoveTo(at);
+    if (same && !focus) return;
     fFocused = focus;
     SetFlags(focus ? Flags() & ~B_AVOID_FOCUS : Flags() | B_AVOID_FOCUS);
     if (IsHidden()) Show();
@@ -143,6 +174,15 @@ void TabCardWindow::HideCard()
 
 void TabCardWindow::MessageReceived(BMessage* message)
 {
+    if (message->what == kMediaCardCommand || message->what == kPlayPressed) {
+        BMessage command(kMediaCardCommand);
+        command.AddInt64("tab", message->GetInt64("tab", fInfo.id));
+        command.AddUInt64("generation", message->GetUInt64("generation", fInfo.generation));
+        command.AddString("command", message->GetString("command", "toggle"));
+        command.AddInt32("value", message->GetInt32("be:value", 0));
+        fOwner.SendMessage(&command);
+        return;
+    }
     if (message->what != kPinPressed && message->what != kMutePressed) {
         BWindow::MessageReceived(message);
         return;

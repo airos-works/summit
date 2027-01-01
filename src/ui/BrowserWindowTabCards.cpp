@@ -133,6 +133,12 @@ void BrowserWindow::ShowTabCard(int64 id, bool focus)
     info.pinned = tab->pinned;
     info.muted = tab->audioMuted;
     info.canPin = !tab->offTheRecord && !tab->hidden && !fPopup && fWebApp.empty();
+    info.media = tab->view && tab->deferredURL.empty() && !tab->processExited && (tab->mediaVolume >= 0 || tab->playingAudio);
+    info.playing = !tab->mediaPaused;
+    info.seekable = tab->mediaSeekable;
+    info.generation = tab->loadGeneration;
+    info.time = tab->mediaPosition;
+    info.duration = tab->mediaDuration;
     std::vector<std::string> state;
     if (!tab->deferredURL.empty()) state.push_back("Unloaded");
     if (tab->capturingCamera || tab->capturingMicrophone || tab->capturingScreen)
@@ -155,15 +161,17 @@ void BrowserWindow::ShowTabCard(int64 id, bool focus)
     if (!fTabCard->Lock()) return;
     fTabCard->ShowTab(info, frame, beside, focus && fCardTab != id);
     fTabCard->Unlock();
+    // Its position (MediaCardResult), then each second.
+    if (fCardTab != id && info.media) ReadMedia(*FindTabByID(id));
     fCardTab = id;
     fCardFocused = focus;
     fCardAnchor = frame;
-    if (!focus && !fCardRunner) {
+    if ((!focus || info.media) && !fCardRunner) {
         BMessage look(kTabCardTimer);
         look.AddInt32("serial", ++fCardSerial);
         fCardRunner = std::make_unique<BMessageRunner>(BMessenger(this), &look, kHoverPoll);
     }
-    if (focus) fCardRunner.reset();
+    if (focus && !info.media) fCardRunner.reset();
 }
 
 void BrowserWindow::CloseTabCard()
@@ -198,7 +206,14 @@ void BrowserWindow::TabHovered(int64 id)
 // The rest over a tab is over, or a look at where the pointer is.
 void BrowserWindow::TabCardTimer(const BMessage& message)
 {
-    if (message.GetInt32("serial", 0) != fCardSerial || fCardFocused) return;
+    if (message.GetInt32("serial", 0) != fCardSerial) return;
+    const auto refresh = [this] {
+        if (system_time() - fCardDrawn <= 1000000) return;
+        fCardDrawn = system_time();
+        if (auto* tab = FindTabByID(fCardTab); tab && tab->view && tab->deferredURL.empty() && (tab->playingAudio || tab->mediaVolume >= 0)) ReadMedia(*tab);
+        ShowTabCard(fCardTab, fCardFocused);
+    };
+    if (fCardFocused) { refresh(); return; }
     BPoint where;
     uint32 buttons = 0;
     if (get_mouse(&where, &buttons) != B_OK) return;
@@ -220,10 +235,7 @@ void BrowserWindow::TabCardTimer(const BMessage& message)
     const bool overTab = fHoverTab == fCardTab && strip.Contains(where);
     if (!FindListedTab(fCardTab) || (!overTab && !card.InsetByCopy(-8, -8).Contains(where)) || (buttons && strip.Contains(where))) CloseTabCard();
     // Its memory, sound and picture as they are now.
-    else if (system_time() - fCardDrawn > 1000000) {
-        fCardDrawn = system_time();
-        ShowTabCard(fCardTab, false);
-    }
+    else refresh();
 }
 
 // ---- Cards while Ctrl+Tab is held (#714) ----------------------------------------

@@ -548,6 +548,7 @@ void BrowserWindow::ToggleTabMute(int64 id)
     auto* tab = FindTabByID(id);
     if (!tab) return;
     tab->audioMuted = !tab->audioMuted;
+    tab->mutedByAll.reset();
     tab->view->SetAudioMuted(tab->audioMuted);
     RefreshChrome();
 }

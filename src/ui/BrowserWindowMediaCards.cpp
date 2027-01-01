@@ -292,6 +292,7 @@ void BrowserWindow::MediaCardResult(const BMessage& message)
     if (const auto art = data.value("art", std::string()); !art.empty())
         if (auto bitmap = DecodeArtwork(art)) tab->mediaArtwork = std::move(bitmap);
     UpdateMediaCards();
+    if (fCardTab == tab->id) ShowTabCard(fCardTab, fCardFocused);
 }
 
 void BrowserWindow::MediaCardCommand(const BMessage& message)

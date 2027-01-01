@@ -11,6 +11,7 @@ class BButton;
 class BStringView;
 
 namespace summit {
+class MediaSlider;
 // The card of the tab under the pointer (#713) and the cards shown while
 // Ctrl+Tab is held (#714); docs/browser-ui.md. Both belong to one browser
 // window, which decides what they show and when they go away
@@ -44,6 +45,11 @@ struct TabCardInfo {
     std::string title, address, state;
     std::shared_ptr<const BBitmap> picture;
     bool pinned = false, muted = false, canPin = true;
+    // What it plays, or has paused: its page's generation, the position in
+    // seconds (no duration: a live stream).
+    bool media = false, playing = false, seekable = false;
+    uint64 generation = 0;
+    double time = -1, duration = -1;
 };
 
 class TabCardWindow final : public BWindow {
@@ -67,6 +73,10 @@ private:
     BStringView* fState;
     BButton* fPin;
     BButton* fMute;
+    BButton* fPlay;
+    BStringView* fTime;
+    MediaSlider* fSeek;
+    BStringView* fDuration;
     bool fFocused = false;
 };
 

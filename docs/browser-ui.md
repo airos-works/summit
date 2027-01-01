@@ -448,9 +448,12 @@ air/OS and Haiku, `src/ui/BrowserWindowTabCards.cpp` and `TabCards.h`.
 
 - Resting on a tab for 0.45 s shows a card below it (beside it with vertical tabs, never over the strip): title, address, a
   picture of the page unless the page is on the screen, whether the tab is unloaded, plays or captures, the memory of its
-  web process (and how many other tabs of the window share that process), Pin Tab and Mute Tab. It goes to the next tab at
+  web process (and how many other tabs of the window share that process), Pin Tab and Mute Tab. A tab that plays has Play
+  or Pause, and its position, which can be moved when the page allows it (#1367). It goes to the next tab at
   once and closes when the pointer is over neither the tab nor the card. **Show Tab Details** in the tab and Window menus
   opens it with the focus, for the keyboard; Escape closes it.
+- **Pause all media** and **Mute all tabs** are commands for the address field and for keys (#1367). They mean all windows.
+  Mute All Tabs again unmutes the tabs that it muted, not those that were muted before (`BrowserWindowTabCommands.cpp`).
 - Ctrl+Tab held for 0.18 s shows the window's tabs as cards; releasing Ctrl selects, Escape cancels, a click picks. A quick
   press shows no cards. The order is the strip's, or the most recently used first with Preferences › General › **Cycle
   through recently used tabs with Ctrl+Tab**.

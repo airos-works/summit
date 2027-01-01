@@ -71,6 +71,7 @@ constexpr Binding kBindings[] = {
     {"device-tabs", kShowDeviceTabs, false}, {"undo-tabs", kUndoTabChange},
     {"import-browser", kImportFromBrowser}, {"media-controls", kMediaMenu}, {"add-search-engine", kAddSearchEngine},
     {"redo-tabs", kRedoTabChange},
+    {"mute-all-tabs", kTabCommand, false, "mute-all-tabs"}, {"pause-all-media", kTabCommand, false, "pause-all-media"},
     {"lock-private-windows", kLockPrivateWindows}, {"preferences", kShowPreferences},
 };
 
@@ -398,6 +399,7 @@ std::vector<Suggestion> BrowserWindow::CommandRows(const std::string& typed)
         if ((id == "next-pane" || id == "previous-pane") && !ShownTiling()) return false;
         if ((id == "next-space" || id == "previous-space") && (!SpacesOn() || fSpaceList.size() < 2)) return false;
         const auto* binding = FindBinding(id);
+        if (binding && binding->what == kTabCommand) return TabCommandFits(std::string(id));
         return binding && (!binding->menu || CommandMenuItem(id));
     };
     auto shortcut = [this](std::string_view id) { return CommandShortcut(id); };

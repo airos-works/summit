@@ -25,32 +25,6 @@ BMessage* MediaAction(const char* name)
     return message;
 }
 
-std::string Time(double seconds)
-{
-    int total = int(std::clamp(seconds, 0., 359999999.));
-    char buffer[32];
-    if (total >= 3600) std::snprintf(buffer, sizeof(buffer), "%d:%02d:%02d", total / 3600, total / 60 % 60, total % 60);
-    else std::snprintf(buffer, sizeof(buffer), "%d:%02d", total / 60, total % 60);
-    return buffer;
-}
-
-class MediaSlider final : public BSlider {
-public:
-    MediaSlider(const char* name, int32 maximum)
-        : BSlider(name, nullptr, MediaAction(name), 0, maximum, B_HORIZONTAL, B_TRIANGLE_THUMB)
-    {
-        SetKeyIncrementValue(maximum / 100);
-    }
-    void Refresh(int32 value, const BMessage& row)
-    {
-        if (IsTracking()) return;
-        SetValue(value);
-        // A tab can close or navigate before the thumb is released.
-        Message()->SetInt64("tab", row.GetInt64("tab", 0));
-        Message()->SetUInt64("generation", row.GetUInt64("generation", 0));
-    }
-};
-
 // Keep one transport under a scrollable list. A long playlist or a large
 // number of tabs must not push the controls off the screen.
 class MediaPanel final : public BWindow {
@@ -172,8 +146,8 @@ private:
         const bool seekable = row->GetBool("seekable", false) && duration > 0;
         fSeek->SetEnabled(seekable);
         fSeek->Refresh(seekable ? std::lround(10000 * std::clamp(time / duration, 0., 1.)) : 0, *row);
-        fTime->SetText(time >= 0 ? Time(time).c_str() : "–:––");
-        fDuration->SetText(duration > 0 ? Time(duration).c_str() : time >= 0 ? "Live" : "–:––");
+        fTime->SetText(time >= 0 ? MediaTime(time).c_str() : "–:––");
+        fDuration->SetText(duration > 0 ? MediaTime(duration).c_str() : time >= 0 ? "Live" : "–:––");
         fBackward->SetEnabled(seekable);
         fForward->SetEnabled(seekable);
         fPlay->SetLabel(row->GetBool("playing", false) ? "Pause" : "Play");
@@ -219,6 +193,30 @@ private:
     BButton* fCamera = new BButton("Turn off camera", MediaAction("camera"));
 };
 } // namespace
+
+std::string MediaTime(double seconds)
+{
+    int total = int(std::clamp(seconds, 0., 359999999.));
+    char buffer[32];
+    if (total >= 3600) std::snprintf(buffer, sizeof(buffer), "%d:%02d:%02d", total / 3600, total / 60 % 60, total % 60);
+    else std::snprintf(buffer, sizeof(buffer), "%d:%02d", total / 60, total % 60);
+    return buffer;
+}
+
+MediaSlider::MediaSlider(const char* name, int32 maximum)
+    : BSlider(name, nullptr, MediaAction(name), 0, maximum, B_HORIZONTAL, B_TRIANGLE_THUMB)
+{
+    SetKeyIncrementValue(maximum / 100);
+}
+
+void MediaSlider::Refresh(int32 value, const BMessage& row)
+{
+    if (IsTracking()) return;
+    SetValue(value);
+    // A tab can close or navigate before the thumb is released.
+    Message()->SetInt64("tab", row.GetInt64("tab", 0));
+    Message()->SetUInt64("generation", row.GetUInt64("generation", 0));
+}
 
 BMessenger OpenMediaPanel(BWindow* owner, BRect anchor)
 {

@@ -318,6 +318,8 @@ private:
         double mediaPosition = -1, mediaDuration = -1;
         bool mediaPaused = false, mediaSession = false, mediaVideo = false;
         int32 mediaVolume = -1;
+        // Mute All Tabs muted it (BrowserWindowTabCommands.cpp).
+        std::shared_ptr<int> mutedByAll;
         bool mediaSeekable = false;
         void ResetMedia();
         // Page Tweaks (#637): the host whose text size was put on the tab
@@ -1998,6 +2000,9 @@ private:
     uint32 fUndoKeyAsked = 0;
     void ShowRenameTab(int64 id, bool icon);
     void TabNamed(const BMessage& message);
+    void TabCommand(const std::string& id);
+    bool TabCommandFits(const std::string& id) const;
+    bool NamePin(int64 id, const std::string& name);
     void TidyTabs();
     // Tidy Tabs, Undo and Redo of the last change, for a menu; without all
     // (a tab's long menu) no Redo, and Undo only when there is something.

@@ -49,6 +49,8 @@ constexpr uint32 kPinTab = 'tpin';
 // The profile's pins (#1030): "action" with the tab or folder "id", and where
 // it goes ("folder", "space") or its new "title" (BrowserWindowPinCommands.cpp).
 constexpr uint32 kPinCommand = 'pinc';
+// A command of BrowserWindowTabCommands.cpp: "action" (its id in core/Commands.cpp).
+constexpr uint32 kTabCommand = 'tbcm';
 constexpr uint32 kMoveTab = 'tmov';
 constexpr uint32 kTabDragOut = 'tdro';
 // A tab dragged out of the strip (#336): "id", "where" (a screen point) while
