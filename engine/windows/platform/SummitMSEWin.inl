@@ -1,8 +1,8 @@
 /* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 // Included inside WebCore after Summit's platform-independent sample queue.
 // Keep compressed sample ownership, seeks, buffered ranges and back-pressure
-// in that queue. Hardware frames stay on the worker. Software pictures are
-// only read by the UI under the frame lock.
+// in that queue. The UI can read the presented frame under
+// the frame lock, including a reference to a D3D11 decoder surface.
 
 static AVCodecID summitCodec(const SummitMP4::TrackInfo& info)
 {
@@ -358,10 +358,12 @@ public:
         m_converting.reset();
         std::vector<uint8_t>().swap(m_scratch);
         // Preserve the last picture on pause, drain and seek without
-        // keeping a software decoder's buffer pool alive.
+        // keeping the decoder's buffer pool alive after conversion.
         Locker lock { m_lock };
-        if (m_original && fullImage())
+        if ((m_original || m_deviceFrame) && fullImage()) {
             m_original.reset();
+            m_deviceFrame.reset();
+        }
         m_surface.trim();
     }
 
@@ -409,17 +411,8 @@ public:
         if (!m_converting)
             m_converting = std::make_unique<SummitMedia::VideoPicture>();
         sk_sp<SkImage> picture, paintImage;
-        if (wantsPixels) {
-            if (composited) {
-                // Reading the decoder's YUV planes here and the compositor's
-                // BGRA texture on demand gives different chroma interpolation.
-                // Read the pending texture, or retry on demand after publish.
-                auto& pixels = m_pixels[m_nextPixelBuffer];
-                m_nextPixelBuffer ^= 1;
-                picture = readSurface(SummitMedia::VideoSurface::Picture::Pending, { frame.width, frame.height }, pixels);
-            } else if (!prepareImages(frame, picture, paintImage))
-                return false;
-        }
+        if (wantsPixels && !prepareImages(frame, picture, paintImage))
+            return false;
         while (current(generation) && m_ready) {
             double rate = m_clock.rate();
             if (!m_clock.isRunning() || rate <= 0) {
@@ -455,7 +448,21 @@ public:
             if (m_ready && m_lastRequested != m_presented.count)
                 ++m_coalesced;
             m_info.size = IntSize(frame.width, frame.height);
-            if (picture || composited)
+            // Hold at most one decoder surface until its replacement arrives.
+            // The compositor still presents its own texture. Canvas always
+            // uses the source planes, including across a software-to-GPU switch.
+            if (!wantsPixels) {
+                if (m_deviceFrame)
+                    av_frame_unref(m_deviceFrame.get());
+                else
+                    m_deviceFrame.reset(av_frame_alloc());
+                if (!m_deviceFrame || av_frame_ref(m_deviceFrame.get(), &frame) < 0) {
+                    m_deviceFrame.reset();
+                    return false;
+                }
+            } else
+                m_deviceFrame.reset();
+            if (picture || !wantsPixels)
                 m_original.reset();
             else
                 m_original.swap(m_converting);
@@ -537,15 +544,6 @@ private:
         return SkImages::RasterFromData(format, pixels, format.minRowBytes());
     }
 
-    sk_sp<SkImage> readSurface(SummitMedia::VideoSurface::Picture picture, IntSize size, sk_sp<SkData>& pixels)
-    {
-        auto format = imageInfo(size);
-        auto dst = buffer(pixels, format.computeMinByteSize());
-        if (dst.empty() || !m_surface.read(picture, dst, size.width(), size.height()))
-            return nullptr;
-        return SkImages::RasterFromData(format, pixels, format.minRowBytes());
-    }
-
     // A resize, snapshot or canvas read can need the original dimensions.
     // Convert once and share the result for all reads of this frame.
     sk_sp<SkImage> fullImage() WTF_REQUIRES_LOCK(m_lock)
@@ -554,9 +552,13 @@ private:
             sk_sp<SkData> pixels;
             m_image = convert(*m_original, m_presented.size, pixels);
         }
-        if (!m_image && m_composited) {
+        if (!m_image && m_deviceFrame) {
             sk_sp<SkData> pixels;
-            m_image = readSurface(SummitMedia::VideoSurface::Picture::Shown, m_presented.size, pixels);
+            auto format = imageInfo(m_presented.size);
+            auto dst = buffer(pixels, format.computeMinByteSize());
+            SummitMedia::VideoPicture source;
+            if (!dst.empty() && source.readBGRA(*m_deviceFrame, dst))
+                m_image = SkImages::RasterFromData(format, pixels, format.minRowBytes());
         }
         return m_image;
     }
@@ -622,6 +624,10 @@ private:
     sk_sp<SkImage> m_image WTF_GUARDED_BY_LOCK(m_lock);
     sk_sp<SkImage> m_paintImage WTF_GUARDED_BY_LOCK(m_lock);
     IntSize m_paintSize WTF_GUARDED_BY_LOCK(m_lock);
+    struct FreeFrame {
+        void operator()(AVFrame* frame) const { av_frame_free(&frame); }
+    };
+    std::unique_ptr<AVFrame, FreeFrame> m_deviceFrame WTF_GUARDED_BY_LOCK(m_lock);
     std::unique_ptr<SummitMedia::VideoPicture> m_original WTF_GUARDED_BY_LOCK(m_lock);
     std::unique_ptr<SummitMedia::VideoPicture> m_converting;
     SummitMedia::VideoSurface m_surface;

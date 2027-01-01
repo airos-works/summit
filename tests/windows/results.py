@@ -44,7 +44,7 @@ def validate(data, clips, seek, bench, drop_limit, gap_limit=None, fullscreen=Fa
     if rtc:
         check('rtc', lambda v: v.get('host', 0) >= 2 and v.get('exposed') == 0 and v.get('message') == 'ping')
     if capture:
-        check('capture', lambda v: v.get('count') == 49 and v.get('pixels') == 49 * 1728 * 972 and not v.get('failure'))
+        check('capture', lambda v: v.get('count') == 50 and v.get('pixels') == 50 * 1728 * 972 and not v.get('failure'))
     if splice:
         check('splice-switch', lambda v: 2.9 < v['time'] < 3.1 and v['frames'] >= 48
               and v['sizes'] == [320, 384])

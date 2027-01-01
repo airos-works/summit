@@ -201,6 +201,9 @@ bool VideoDevice::attach(AVCodecContext& context, AVHWDeviceType type)
         // time serializes decoding and readback for streams without B frames.
         // D3D11VA uses a bounded driver-managed surface pool.
         context.thread_count = type == AV_HWDEVICE_TYPE_CUDA ? 4 : 1;
+        // The renderer can keep the last presented frame for canvas reads.
+        if (type == AV_HWDEVICE_TYPE_D3D11VA)
+            context.extra_hw_frames = 1;
         return true;
     }
     return false;

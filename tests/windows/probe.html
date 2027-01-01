@@ -360,6 +360,9 @@ async function captureFrames() {
         video.src = 'grid.mp4';
         video.loop = true;
         await video.play();
+        // Include startup, when software can present the first frame
+        // while the hardware decoder is still being initialized.
+        await compare();
         await wait(450);
         await compare();
         for (const width of [864,512,863,432,768,288,576]) {
