@@ -224,9 +224,18 @@ void LiveFolders::schedule()
     });
 }
 
+// Those of a feed ask nobody: what it has is here (#1368).
+void LiveFolders::readFeeds(bool again)
+{
+    if (!app.feeds) return;
+    for (const auto& folder : folders())
+        if (folder.service == live::Service::Feed && (again || !states.contains(folder.id))) live::ReadFeed(folder, states[folder.id], app.feeds->store());
+}
+
 void LiveFolders::attach(Window& window)
 {
     if (window.liveList || foldersFor(window).empty()) return;
+    readFeeds(false);
     window.liveList = std::make_unique<LiveList>(window);
     window.liveList->restyle();
     window.liveList->refresh();
@@ -234,10 +243,7 @@ void LiveFolders::attach(Window& window)
 
 void LiveFolders::tell()
 {
-    // Those of a feed ask nobody: what it has is here (#1368).
-    if (app.feeds)
-        for (const auto& folder : folders())
-            if (folder.service == live::Service::Feed) live::ReadFeed(folder, states[folder.id], app.feeds->store());
+    readFeeds(true);
     for (const auto& window : app.windows) {
         if (window->closing) continue;
         attach(*window);
