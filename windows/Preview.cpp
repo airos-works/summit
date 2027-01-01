@@ -109,6 +109,7 @@ bool Window::previewLink(Tab& source, const std::string& link)
     preview.tab = std::make_unique<Tab>(*this, PageRecord {});
     preview.tab->opener = source.id;
     preview.tab->joinVisit(source, url);
+    preview.tab->container = source.container;
     layoutPreview();
     preview.tab->navigate(url);
     ShowWindow(preview.shade, SW_SHOWNA);

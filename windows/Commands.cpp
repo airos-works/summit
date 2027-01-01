@@ -226,6 +226,7 @@ bool Window::available(std::string_view id) const
     if (id == "translate-page") return !tor && !tab()->readerActive;
     if (id == "next-pane" || id == "previous-pane") return shownTiling();
     if (id == "extensions") return !privateMode && app.extensions;
+    if (!app.containers && (id == "settings:containers" || id.find("container-") != id.npos)) return false;
     if (commands::IsSettings(*command)) return !preferencePageFor(commands::Section(*command)).empty();
     if (commands::IsSetting(*command)) {
         const auto* setting = settings::Find(commands::SettingID(*command));

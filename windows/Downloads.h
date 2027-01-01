@@ -26,6 +26,12 @@ Owned<WKDownloadRef> startDownload(WKWebsiteDataStoreRef, const std::string& url
 namespace summit::win {
 struct Tab;
 
+// One that waits for the question about its site, with its page and container.
+struct HeldDownload {
+    std::string url, page;
+    uint32_t container = 0;
+};
+
 // The downloads of all windows, as the downloads panel (DownloadPanel.h)
 // lists them: the engine's as they go, and the finished ones of earlier runs
 // (core/DownloadHistory.h, downloads.json). Private windows' downloads are
@@ -87,13 +93,13 @@ public:
     // began it; a second one without a click or key in between waits for the
     // question about multiple files (#436).
     void track(WKDownloadRef, bool isPrivate, bool isTor, std::shared_ptr<SecureFile> = nullptr, Tab* from = nullptr,
-        std::shared_ptr<OffTheRecordVisit> = nullptr, const std::string& page = {}); // from's, without them
-    uint64_t fromExtension(WKDownloadRef, WKStringRef filename, bool saveAs);
+        std::shared_ptr<OffTheRecordVisit> = nullptr, const std::string& page = {}, uint32_t container = 0); // from's, without them
+    uint64_t fromExtension(WKDownloadRef, WKStringRef filename, bool saveAs, uint32_t container);
     // A file nobody has asked for yet, not of a Tor window (startSecure). page:
     // the address of the page that links to it.
-    bool start(const std::string& url, const std::string& page, bool isPrivate, const std::shared_ptr<OffTheRecordVisit>& = nullptr);
+    bool start(const std::string& url, const std::string& page, bool isPrivate, const std::shared_ptr<OffTheRecordVisit>& = nullptr, uint32_t container = 0);
     // One that comes over https first (#343), a Tor window's always.
-    bool startSecure(std::shared_ptr<SecureFile>, const std::string& page, const std::shared_ptr<OffTheRecordVisit>& = nullptr);
+    bool startSecure(std::shared_ptr<SecureFile>, const std::string& page, const std::shared_ptr<OffTheRecordVisit>& = nullptr, uint32_t container = 0);
     // Newest first.
     const std::vector<std::unique_ptr<Item>>& items() const { return fItems; }
     Item* find(uint64_t id) const;
@@ -177,12 +183,12 @@ private:
         int64_t tab = 0;
         std::string page;
         std::optional<std::weak_ptr<OffTheRecordVisit>> visit;
+        uint32_t container = 0; // whose cookies it goes with (#1032)
     };
     bool mayFollow(WKDownloadRef); // asks
     // Until Summit ends; private and Tor windows' sites apart. A visit has its own.
     PerBrowsingKind<std::map<std::string, bool>> fSites;
-    // While the question shows: the files' addresses, each with its page's.
-    PerBrowsingKind<std::map<std::string, std::vector<std::pair<std::string, std::string>>>> fHeld;
+    PerBrowsingKind<std::map<std::string, std::vector<HeldDownload>>> fHeld; // while the question shows
     std::map<WKDownloadRef, Asking> fAsking;
     uint64_t fNext = 1;
     std::unique_ptr<Check> fCheck;

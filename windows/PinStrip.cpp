@@ -209,6 +209,8 @@ void Window::paintPin(const Painter& paint, const Colors& usual, const StripItem
     } else if (row.tab && row.tab->loading && row.tab->page) paint.text(place, icons, color.accent, L"\uE72C");
     else if (auto bitmap = listedIcon(listed(row.key), size)) paint.icon(bitmap, size, x, middle, asleep ? 110 : 255);
     else paint.text(place, icons, asleep && !highContrast ? mix(color.soft, behind, 40) : color.soft, L"\uE80F");
+    if (const auto container = !row.tab ? row.container : row.tab->offTheRecord ? 0 : row.tab->container; container && !row.folder)
+        paintContainerDot(paint, container, x + size - px(6), middle + size - px(6), behind);
     if (row.tab && std::ranges::find(remoteTabs, row.tab->id) != remoteTabs.end())
         paint.fill({ x - px(4), middle - px(4), x + px(5), middle + px(5) }, RGB(240, 130, 20), px(4));
     if (!line) {

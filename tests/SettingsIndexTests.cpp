@@ -242,7 +242,7 @@ int main(int argc, char** argv)
     {
         const std::set<std::string> parts{"check-now", "mcp-status", "proxy-script", "proxy-server", "run-setup", "spaces", "sync-settings", "translation-never", "translation-never-sites"};
         Expect(Lists("press again", si::kWindows, "shortcuts-policy"), "Windows finds page shortcut preferences");
-        const auto rowsSource = Sources(root / "windows", {"PreferencePages"});
+        const auto rowsSource = Sources(root / "windows", {"PreferencePages", "ContainerPreferences"});
         std::set<std::string> made;
         const std::regex row(R"re(\b(?:toggle|choice|text|action|list|names|rules|quits|minutes|option)\((?:app, )?"([a-z0-9-]+)", L"([^"]+)")re");
         for (std::sregex_iterator it(rowsSource.begin(), rowsSource.end(), row), end; it != end; ++it) {

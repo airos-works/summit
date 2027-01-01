@@ -14,6 +14,7 @@
 #include "Preferences.h"
 #include "core/PrivacyStats.h"
 #include "core/Bangs.h"
+#include "Containers.h"
 #include "Extensions.h"
 #include "Menu.h"
 #include "Sync.h"
@@ -332,10 +333,19 @@ Application::Application()
     startSiteWarnings();
     loadOffTheRecordSites();
     // Before WinSync: its content controller carries Since Last Visit's script.
-    if (writable) sinceLastVisit = std::make_unique<WinSinceLastVisit>(*this);
+    if (writable) {
+        // Read before the engine opens it: what a deleted container left goes.
+        auto list = sincelastvisit::ReadContainerList(path.parent_path() / L"Containers" / L"containers.json");
+        if (list && profile.ForgetContainers([&](uint32_t id) { return list->Gone(id); })) schedule();
+        sinceLastVisit = std::make_unique<WinSinceLastVisit>(*this, std::move(list));
+    }
     tools = std::make_unique<PageTools>(*this);
     if (writable) sync = std::make_unique<WinSync>(*this);
     if (writable) extensions = std::make_unique<WinExtensions>(*this);
+    if ((containers = Containers::start(*this))) {
+        containers->prepareTemporary();
+        containers->resolveRules();
+    }
     if (startup.entry) startup.services = startup.now();
 }
 
@@ -373,6 +383,7 @@ Application::~Application()
     pip.reset();
     translation.reset();
     extensions.reset();
+    containers.reset();
     sync.reset();
     sinceLastVisit.reset();
     if (auto error = writer.Flush(); !error.empty())
@@ -381,8 +392,25 @@ Application::~Application()
     application = shared = nullptr;
 }
 
-WKWebsiteDataStoreRef Application::dataStore(bool privateMode, bool torMode)
+std::vector<WKWebsiteDataStoreRef> Application::ordinaryStores() const
 {
+    auto all = containers ? containers->stores() : std::vector<WKWebsiteDataStoreRef>();
+    if (store) all.insert(all.begin(), store.get());
+    return all;
+}
+
+std::vector<WKWebsiteDataStoreRef> Application::storesForClearing()
+{
+    if (containers) containers->storesWithData();
+    dataStore(false);
+    return ordinaryStores();
+}
+
+WKWebsiteDataStoreRef Application::dataStore(bool privateMode, bool torMode, uint32_t container)
+{
+    // A tab and a download ask before whether it can be had.
+    if (container && containers && !privateMode && !torMode)
+        if (auto* own = containers->store(container)) return own;
     if (torMode) {
         // Tor windows' data stays in memory, in a session of their own whose
         // network process reaches the web only through tor (#609).
@@ -426,11 +454,11 @@ WKWebsiteDataStoreRef Application::dataStore(bool privateMode, bool torMode)
     return privateMode ? privateStore.get() : store.get();
 }
 
-Owned<WKPageConfigurationRef> Application::configuration(bool privateMode, bool torMode, WKWebsiteDataStoreRef visit)
+Owned<WKPageConfigurationRef> Application::configuration(bool privateMode, bool torMode, WKWebsiteDataStoreRef visit, uint32_t container)
 {
     privateMode |= !!visit;
     auto config = adopt(WKPageConfigurationCreate());
-    WKPageConfigurationSetWebsiteDataStore(config.get(), visit ? visit : dataStore(privateMode, torMode));
+    WKPageConfigurationSetWebsiteDataStore(config.get(), visit ? visit : dataStore(privateMode, torMode, container));
     WKPageConfigurationSetContext(config.get(), context.get());
     if (torMode && !torPreferences) {
         // No DNS prefetching: the network process would ask the system's
@@ -496,7 +524,8 @@ Window* Application::open(bool privateMode, const WindowSession* session, bool t
         // it waits for the web process to initialize and request a connection.
         // The first navigation still owns DNS and the actual request.
         if (url.starts_with("https://") || url.starts_with("http://")) {
-            WKWebsiteDataStoreGetNetworkProcessIdentifier(dataStore(false));
+            const auto place = session->selected < session->containers.size() ? session->containers[session->selected] : 0;
+            WKWebsiteDataStoreGetNetworkProcessIdentifier(dataStore(false, false, place));
             if (startup.entry) startup.networkProcess = startup.now();
         }
     }
@@ -849,10 +878,11 @@ int Application::run(const LaunchRequest& request)
     }
     if (!url.empty()) {
         auto& tabs = last->tabs;
+        const auto place = [last](size_t i) { return i < last->containers.size() ? last->containers[i] : 0; };
         std::vector<LoadedTab> open;
-        for (size_t i = 0; i < tabs.size(); ++i) open.push_back({ int64_t(i) + 1, tabs[i].url, 0, true, 0 });
+        for (size_t i = 0; i < tabs.size(); ++i) open.push_back({ int64_t(i) + 1, tabs[i].url, place(i), true, 0 });
         if (const auto shown = FindOpenTab(open, url, 0, ParseSwitchToOpen(profile.tabPreferences.switchToOpen))) last->selected = size_t(shown - 1);
-        else if (last->selected < tabs.size() && (tabs[last->selected].url.empty() || tabs[last->selected].url == "summit:home"))
+        else if (last->selected < tabs.size() && !place(last->selected) && (tabs[last->selected].url.empty() || tabs[last->selected].url == "summit:home"))
             tabs[last->selected].url = std::move(url);
         else {
             last->selected = tabs.size();

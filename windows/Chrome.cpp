@@ -327,7 +327,7 @@ void Window::layoutAddress()
     auto dc = GetDC(hwnd);
     const Painter painter { dc };
     int left = addressRect.left + px((remoteTip.empty() ? 2 : 34) + (tab() && tab()->offTheRecord ? 32 : 0)), right = addressEnd - (addressEnd < addressRect.right - px(12) ? px(4) : 0);
-    left = placeConnection(painter, left, right);
+    left = placeContainer(painter, placeConnection(painter, left, right), right);
     siteRect = hintRect = {};
     if (palette->site.Active()) {
         const int wide = std::min<int>(painter.width(smallFont, summit::win::wide(palette->site.Label())) + px(18), (right - left) / 2);
@@ -844,6 +844,10 @@ void Window::paint(HDC target, RECT dirty)
                 paintConnection(painter, color, b);
                 continue;
             }
+            if (b.id == ContainerChip) {
+                paintContainer(painter, color, b);
+                continue;
+            }
             if (b.id == TorMenu) {
                 const auto& state = app.tor ? app.tor->state() : TorState();
                 auto color = state.ready() ? RGB(38, 120, 78) : state.phase == "failed" ? RGB(168, 48, 48)
@@ -1042,6 +1046,7 @@ void Window::menu(unsigned kind)
             separator(root);
         }
         add(root, NewTab, L"New &tab\tCtrl+T");
+        containerMenu(root);
         add(root, NewWindow, L"New &window\tCtrl+N");
         add(root, PrivateWindow, L"New &private window\tCtrl+Shift+N");
         add(root, TorWindow, L"New private window with T&or\tAlt+Shift+N");

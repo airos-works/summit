@@ -4,6 +4,7 @@
 #include "core/SinceLastVisit.h"
 #include <WebKit/WKScriptMessageRef.h>
 #include <WebKit/WKUserContentControllerRef.h>
+#include <future>
 
 namespace summit::win {
 
@@ -14,7 +15,7 @@ namespace summit::win {
 // except where noted.
 class WinSinceLastVisit {
 public:
-    explicit WinSinceLastVisit(Application&);
+    explicit WinSinceLastVisit(Application&, std::optional<sincelastvisit::ContainerList> containers);
     // The script and its handler, into the controller the regular windows'
     // pages share: again each time WinSync empties it.
     using Install = void (*)(WKUserContentControllerRef, WKStringRef, WKStringRef, WKScriptMessageHandlerCallback, const void*);
@@ -24,6 +25,7 @@ public:
     void forgetAll();
     void forgetSince(int64_t since); // seconds since 1970; 0 for all
     void forgetSite(const std::string& site);
+    void forgetContainer(uint32_t container); // deleted, or new
     void prune(int days);
     // The ⋯ menu's Track Changes (or Stop Tracking Changes) for the tab's
     // page, the settings submenu's items, and their commands (Window.cpp).
@@ -42,6 +44,7 @@ private:
     void untrack(Tab&);
     Application& app;
     std::shared_ptr<sincelastvisit::Store> store;
+    std::shared_future<void> loaded; // the store has been read
     // The settings submenu's tracked pages (store keys), as it was built.
     std::vector<std::string> pages;
 };

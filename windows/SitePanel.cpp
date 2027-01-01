@@ -8,6 +8,7 @@
 #include "Browser.h"
 #include "Certificates.h"
 #include "Clearing.h"
+#include "Containers.h"
 #include "DialogLook.h"
 #include "Downloads.h"
 #include "MainThread.h"
@@ -544,12 +545,17 @@ void Application::forgetSite(const std::string& site)
 void Application::forgetSiteData(const std::string& site, std::function<void()> done)
 {
     using Then = std::function<void()>;
+    // In its containers as well, also those without a tab since Summit started.
     static constexpr auto ask = [](const std::string& site, Then then) {
-        WKSummitForgetSite(shared->dataStore(false), wkString(wide(site)).get(), new Then(std::move(then)), [](void* context) {
-            const std::unique_ptr<Then> then(static_cast<Then*>(context));
-            // Not from inside the engine's answer.
-            onMain([then = std::move(*then)] { if (shared) then(); });
-        });
+        const auto stores = shared->storesForClearing();
+        auto left = std::make_shared<size_t>(stores.size());
+        const auto one = [left, then = std::move(then)] { if (!--*left) then(); };
+        for (auto* store : stores)
+            WKSummitForgetSite(store, wkString(wide(site)).get(), new Then(one), [](void* context) {
+                const std::unique_ptr<Then> then(static_cast<Then*>(context));
+                // Not from inside the engine's answer.
+                onMain([then = std::move(*then)] { if (shared) then(); });
+            });
     };
     // Twice: what a page had sent before it stopped can arrive behind the
     // first request, and is there by the time of the second.

@@ -17,7 +17,7 @@ diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDownloadsHaiku
  }
  
 +#if USE(SUMMIT) && PLATFORM(WIN)
-+using ExtensionDownloadClient = uint64_t (*)(WKDownloadRef, WKStringRef, bool);
++using ExtensionDownloadClient = uint64_t (*)(WKDownloadRef, WKWebsiteDataStoreRef, WKStringRef, bool);
 +static ExtensionDownloadClient extensionDownloadClient;
 +extern "C" WK_EXPORT void WKSummitSetExtensionDownloadClient(ExtensionDownloadClient client)
 +{
@@ -50,7 +50,7 @@ diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDownloadsHaiku
 +    // client as page downloads. The app handles filenames, prompts and
 +    // Attachment Services, and reports progress via pageDownload.
 +    auto name = adoptWK(toCopiedAPI(filename));
-+    auto identifier = extensionDownloadClient(toAPI(download.ptr()), name.get(), destination == static_cast<uint8_t>(DownloadRegistryHaiku::Destination::Ask));
++    auto identifier = extensionDownloadClient(toAPI(download.ptr()), toAPI(dataStore ? dataStore : &page.websiteDataStore()), name.get(), destination == static_cast<uint8_t>(DownloadRegistryHaiku::Destination::Ask));
 +    if (!identifier) {
 +        download->cancel([] (auto&&) { });
 +        return makeUnexpected("Could not start the download"_s);

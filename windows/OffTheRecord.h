@@ -1,5 +1,6 @@
 #pragma once
 #include "Browser.h"
+#include "Downloads.h"
 #include <WebKit/WKWebsiteDataStoreRef.h>
 #include <map>
 #include <set>
@@ -14,7 +15,7 @@ struct OffTheRecordVisit {
     // Sites that may download several files, and the addresses that wait for
     // that answer (Downloads.cpp): not those of another visit or a private window.
     std::map<std::string, bool> downloadSites;
-    std::map<std::string, std::vector<std::pair<std::string, std::string>>> heldDownloads; // DownloadList::fHeld
+    std::map<std::string, std::vector<HeldDownload>> heldDownloads; // DownloadList::fHeld
     std::map<std::string, std::set<std::string>> certificates; // accepted in it (#938)
     OffTheRecordVisit() = default;
     OffTheRecordVisit(const OffTheRecordVisit&) = delete;

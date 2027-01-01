@@ -81,6 +81,7 @@ void Application::checkMemory()
     std::map<DWORD, unsigned> sharing;
     auto network = [&](bool privateMode) { processes.insert(DWORD(WKWebsiteDataStoreGetNetworkProcessIdentifier(dataStore(privateMode)))); };
     network(false);
+    for (auto* data : ordinaryStores()) processes.insert(DWORD(WKWebsiteDataStoreGetNetworkProcessIdentifier(data)));
     for (const auto& window : windows) {
         if (window->privateMode && !window->tor) network(true);
         for (const auto& tab : window->tabs) {

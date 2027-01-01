@@ -2,6 +2,7 @@
 #include "OwnPages.h"
 #include "DialogLook.h"
 #include "Clearing.h"
+#include "Containers.h"
 #include "Downloads.h"
 #include "MainThread.h"
 #include "Menu.h"
@@ -62,16 +63,31 @@ void finished(void* context)
         if (Application::shared) Application::shared->clearEnds();
     });
 }
+
+}
+
+// Calls done when it was called count times itself: once for each store.
+std::function<void()> afterAll(size_t count, std::function<void()> done)
+{
+    return [left = std::make_shared<size_t>(count), done = std::move(done)] {
+        if (!--*left) done();
+    };
+}
+
+bool removeSiteData(const std::vector<WKWebsiteDataStoreRef>& stores, bool siteData, bool caches, const std::set<std::string>& kept, std::function<void()> done)
+{
+    const auto remove = ofEngine<Remove>("WKSummitRemoveWebsiteData");
+    if (!remove || stores.empty()) return false;
+    auto sites = adopt(WKMutableArrayCreate());
+    for (const auto& site : kept) WKArrayAppendItem(sites.get(), adopt(WKStringCreateWithUTF8CString(site.c_str())).get());
+    const auto each = afterAll(stores.size(), std::move(done));
+    for (auto* store : stores) remove(store, siteData, caches, sites.get(), thenDone(each), finished);
+    return true;
 }
 
 bool removeSiteData(bool siteData, bool caches, const std::set<std::string>& kept, std::function<void()> done)
 {
-    const auto remove = ofEngine<Remove>("WKSummitRemoveWebsiteData");
-    if (!remove) return false;
-    auto sites = adopt(WKMutableArrayCreate());
-    for (const auto& site : kept) WKArrayAppendItem(sites.get(), adopt(WKStringCreateWithUTF8CString(site.c_str())).get());
-    remove(Application::shared->dataStore(false), siteData, caches, sites.get(), thenDone(std::move(done)), finished);
-    return true;
+    return removeSiteData(Application::shared->storesForClearing(), siteData, caches, kept, std::move(done));
 }
 
 std::wstring formsSyncedText()
@@ -183,17 +199,22 @@ void Application::askToClearSiteData(HWND owner, bool everything)
 
 void clearCachesSince(int64_t since, std::function<void()> done)
 {
-    ofEngine<RemoveCaches>("WKSummitRemoveCachesSince")(Application::shared->dataStore(false), double(since), thenDone(std::move(done)), finished);
+    const auto stores = Application::shared->storesForClearing();
+    const auto each = afterAll(stores.size(), std::move(done));
+    for (auto* store : stores) ofEngine<RemoveCaches>("WKSummitRemoveCachesSince")(store, double(since), thenDone(each), finished);
 }
 
 // The cookies and data of a time range go by site (#1007, SiteForgetting.h).
 // uses: what the history says; when the cookies were set is added here, and the
-// sites that keep something else.
+// sites that keep something else. One decision for the profile and every
+// container.
 void Application::clearSitesSince(int64_t since, int64_t until, bool usedBefore, forgetting::SiteUses uses, std::function<void()> done)
 {
     using Then = std::function<void(std::vector<std::string>)>;
     clearBegins();
-    ofEngine<FetchSites>("WKSummitFetchSites")(dataStore(false), new Then([=, this, uses = std::move(uses)](const std::vector<std::string>& hosts) mutable {
+    const auto stores = storesForClearing();
+    const auto left = std::make_shared<size_t>(stores.size());
+    const auto gathered = std::make_shared<Then>([=, this, uses = std::move(uses)](const std::vector<std::string>& hosts) mutable {
         for (const auto& host : hosts) {
             const auto tab = host.find('\t');
             const auto name = host.substr(0, tab);
@@ -202,6 +223,7 @@ void Application::clearSitesSince(int64_t since, int64_t until, bool usedBefore,
             if (tab == std::string::npos) uses.try_emplace(site);
             else uses[site].At(std::strtoll(host.c_str() + tab + 1, nullptr, 10) / 1000);
         }
+        if (--*left) return;
         // First used after the range.
         std::erase_if(uses, [&](const auto& entry) { return !entry.second.unknown && entry.second.first > until; });
         std::set<std::string> kept;
@@ -220,14 +242,19 @@ void Application::clearSitesSince(int64_t since, int64_t until, bool usedBefore,
         if (!sites.empty()) {
             auto names = adopt(WKMutableArrayCreate());
             for (const auto& site : sites) WKArrayAppendItem(names.get(), adopt(WKStringCreateWithUTF8CString(site.c_str())).get());
-            ofEngine<RemoveSites>("WKSummitRemoveDataOfSites")(dataStore(false), names.get(), thenDone(done), finished);
+            // Those of now: a container may have been deleted meanwhile.
+            const auto now = storesForClearing();
+            const auto each = afterAll(now.size(), done);
+            for (auto* store : now) ofEngine<RemoveSites>("WKSummitRemoveDataOfSites")(store, names.get(), thenDone(each), finished);
         }
         clearEnds();
         if (sites.empty()) done();
-    }), [](void* context, WKArrayRef found) {
+    });
+    for (auto* store : stores) ofEngine<FetchSites>("WKSummitFetchSites")(store, new std::shared_ptr<Then>(gathered), [](void* context, WKArrayRef found) {
+        const std::unique_ptr<std::shared_ptr<Then>> then(static_cast<std::shared_ptr<Then>*>(context));
         std::vector<std::string> hosts;
         for (size_t at = 0; at < WKArrayGetSize(found); ++at) hosts.push_back(utf8(string(static_cast<WKStringRef>(WKArrayGetItemAtIndex(found, at)))));
-        onMain([then = std::shared_ptr<Then>(static_cast<Then*>(context)), hosts = std::move(hosts)] {
+        onMain([then = *then, hosts = std::move(hosts)] {
             if (Application::shared) (*then)(hosts);
         });
     });

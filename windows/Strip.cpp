@@ -367,6 +367,7 @@ void Window::paintTab(const Painter& paint, const Colors& usual, const StripItem
     if (shown.loading && shown.page) paint.text({ x, middle, x + size, middle + size }, icons, color.accent, L"\uE72C");
     else if (auto bitmap = icon(shown, size)) paint.icon(bitmap, size, x, middle, faded ? 110 : 255);
     else paint.text({ x - px(2), middle, x + size + px(2), middle + size }, icons, faded && !highContrast ? mix(color.soft, behind, 40) : color.soft, L"\uE80F");
+    if (shown.container && !shown.offTheRecord) paintContainerDot(paint, shown.container, x + size - px(6), middle + size - px(6), here ? color.bar : hoverItem == item.key ? color.over : color.strip);
     // A debugging client acts in it (docs/mcp.md).
     if (std::ranges::find(remoteTabs, shown.id) != remoteTabs.end()) {
         const RECT dot { x - px(4), middle - px(4), x + px(5), middle + px(5) };

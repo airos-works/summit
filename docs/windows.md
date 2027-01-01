@@ -559,8 +559,9 @@ line there, and its keys follow the registry and the profile (`src/core/Shortcut
 * **Sites to replace** change an address before it loads, but not in redirects, Back, Forward, Reload and forms. WebKit's
   C API does not tell a redirect, so one is taken for it when it comes while a page is on its way and nothing was pressed
   since.
-* Windows does not say which application a link comes from, and Summit has no profiles or containers here and does not go
-  by a rule's space yet. Rules from another device that name one are kept, shown with the name, and leave the link where
+* A rule can open its links **In container** (see [Containers](#containers-1032)), by the container's name.
+* Windows does not say which application a link comes from, and Summit has no profiles here. Rules from another device
+  that name one, or a container or space this computer lacks, are kept, shown with the name, and leave the link where
   it would open anyway. One for a private window opens it there whatever else it names.
 
 A small window (#716) has one page and its address, without tabs: **New small window** (Ctrl+Alt+N) in the Summit menu under More tools
@@ -573,6 +574,42 @@ it is. Small windows do not come back at the next start. The code is `Window::co
 off) does it for new ones. A small window and Settings opened from such a window are topmost too, or they would open
 behind it; menus, dialogs and extensions' pop-ups belong to the window and are above it anyway. In a very narrow window
 the pin is only in the menu.
+
+## Containers (#1032)
+
+A container's tabs keep cookies, site storage, the HTTP cache and connections of their own, as on the other desktops
+([linux.md](linux.md)); a new profile has Personal, Work, Banking and Shopping. They need an engine with
+`WKSummitCreateContainerStore`, `WKSummitExtensionsSetContainers` and `WKSummitExtensionsAttachContainer`
+(`engine/windows/platform/ExtensionsWin.h`), which `Summit.exe` looks up when it starts. With an older one, and with
+`SUMMIT_CONTAINERS=0`, nothing in Summit shows containers.
+
+* **Opening tabs in one**: **New container tab** in the Summit menu and in the menu of the strip, a right click on the
+  **+** button (or the menu key on it), and **Open Link in** in a page's menu. Links, pop-ups, duplicates, split views
+  and downloads stay in the page's container, and a session comes back in its containers.
+* **How a container tab looks**: a dot of the container's colour at the tab's icon, a ring for a temporary container, and
+  its name before the address. That name is a button with the tab's container menu. Screen readers hear the container
+  with the tab's name.
+* **Temporary containers** have a random name and colour. They go with their data a few seconds after their last tab; a
+  closed tab keeps its for two minutes, for **Reopen closed tab** and Undo, and a running download keeps it too. At the next start
+  those of the last run are deleted, and the tabs of a restored session get new, empty ones.
+* **Reopen in container** in a tab's menu loads the page's address again with the other container's cookies. The list
+  behind Back does not go along.
+* **Always open this site in** keeps a site and its subdomains in one container, with the rules of
+  `src/core/ContainerRules.h`. A page of the site that would load elsewhere opens in a tab of its container, once: that
+  tab's redirects stay there until the person goes on in it. Back, Forward and Reload are not moved. A form is not sent
+  again; a message offers the address in the container.
+* **Settings › Containers** has the container for new tabs (New tab, Ctrl+T and the + button only), the list with
+  **New Container**, **Edit**, **Clear Data** and **Delete**, and the sites. A synced rule for a container that is
+  missing here waits, and is shown so.
+* Private and Tor windows have none. Clearing cookies and site data, also when Summit quits, clears every container.
+  Tracking prevention, the sites with cross-site cookies and the proxy hold for all. Passwords, history,
+  bookmarks and extensions are the profile's.
+
+`windows/Containers.cpp` keeps the list, the stores, the rules and how long temporary ones last; `ContainerMenus.cpp`
+has the menus and what the window paints, `ContainerPreferences.cpp` the page in Settings. The engine keeps
+`Containers\containers.json` in the profile, since extensions change it as well (`contextualIdentities`), and one folder
+for each container beside it. A store is made when its first tab loads, with a network process of its own. A tab
+whose container cannot be opened stays empty.
 
 ## The list of pages behind Back and Forward
 
@@ -878,8 +915,6 @@ The Windows app uses the shared provider list in `src/core/NetworkSettings.cpp`.
 the endpoint and bootstrap addresses to each ordinary and private store and disables speculative
 lookups while secure DNS is active. The same route is supplied to Summit's own transfers and sync.
 
-Containers, multiple profiles and spaces are separate Windows work.
-
 ### Fingerprinting protection (#949)
 
 **Privacy → Protect against fingerprinting** is the protection of [fingerprinting.md](fingerprinting.md): the same noise,
@@ -1052,7 +1087,7 @@ orange dot, and in such a tab the field has a **Stop** button, which ends the
 client's session and closes the tabs it opened for itself.
 
 The tools have Linux's names and arguments: `summit_info`, `tabs`, `open_tab`
-(without `container` and `lean`), `open_window`, `navigate`, `tab_control`,
+(without `lean`), `containers`, `open_window`, `navigate`, `tab_control`,
 `evaluate` (in the page's own world), `dom`, `snapshot`, `select_option`,
 `click`, `type_text`, `press_key`, `scroll`, `screenshot`, `content_blocker`,
 `extensions`, `processes`, `threads`, `cpu` and `memory`. The tools that need

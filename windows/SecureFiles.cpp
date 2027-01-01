@@ -1,5 +1,6 @@
 #include "Downloads.h"
 #include "OffTheRecord.h"
+#include "Containers.h"
 #include "MainThread.h"
 #include "Menu.h"
 #include <WebKit/WKURL.h>
@@ -46,13 +47,14 @@ void DownloadList::dropEnded()
     if (fApp.tor && fApp.tor->running() && !windowOpen(true) && !runsInTor()) fApp.tor->stop();
 }
 
-bool DownloadList::startSecure(std::shared_ptr<SecureFile> file, const std::string& page, const std::shared_ptr<OffTheRecordVisit>& visit)
+bool DownloadList::startSecure(std::shared_ptr<SecureFile> file, const std::string& page, const std::shared_ptr<OffTheRecordVisit>& visit, uint32_t container)
 {
     const bool isTor = file->From() == BrowsingKind::Tor, isPrivate = file->From() != BrowsingKind::Ordinary;
     if (isTor && !torOpen()) return false;
-    auto download = startDownload(visit ? visit->store.get() : fApp.dataStore(isPrivate, isTor), file->Start(fApp.httpsOnly), page);
+    if (!visit && container && !(fApp.containers && fApp.containers->store(container))) return false;
+    auto download = startDownload(visit ? visit->store.get() : fApp.dataStore(isPrivate, isTor, container), file->Start(fApp.httpsOnly), page);
     if (!download) return false;
-    track(download.get(), isPrivate, isTor, std::move(file), nullptr, visit, page);
+    track(download.get(), isPrivate, isTor, std::move(file), nullptr, visit, page, container);
     WKRetain(download.get());
     fAsking[download.get()].handle.reset(download.get());
     return true;

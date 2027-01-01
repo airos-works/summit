@@ -83,6 +83,9 @@ struct Tab;
 // What the strip, the lists of tabs and the window's title call a tab: the
 // name it was given, a pin's own name, or its page's title.
 std::wstring label(const Tab&);
+// "container Work", or empty (ContainerMenus.cpp).
+std::wstring containerWords(const Tab&);
+std::wstring containerWords(uint32_t container);
 bool update(HWND, bool automatic);
 // The page-world scripts every window's pages get.
 enum class PageKind;
@@ -151,6 +154,7 @@ enum Command : unsigned {
     SpaceItem = 1520, // and the numbers after it: the menu Spaces (SpaceMenus.cpp)
     SpaceButton = 1660, MoreSpaces = 1692, AddSpaceButton = 1693, // the marks at the sidebar's foot (SpaceFoot.cpp)
     MediaCard = 1650, MediaCardPrevious, MediaCardPlay, MediaCardNext, MediaCardMute, MediaCardPicture, MediaCardClose, // SideMedia.cpp
+    ContainerChip = 393, ContainerTab = 1950, ContainerTabLimit = 50, // ContainerMenus.cpp
     CleanedTab = 1600, CleanedTabLimit = 40, CleanedAll = 1640, CleanedClear = 1641, // RecentlyCleaned.cpp
     ChooseTab = 2000,
     ChoosePage = 10000
@@ -163,6 +167,7 @@ class Feeds;
 class WinSync;
 class WinSinceLastVisit;
 class WinExtensions;
+class Containers;
 class McpService;
 class Palette;
 class PopupMenu;
@@ -206,6 +211,13 @@ struct Tab {
     std::string space, pin;
     // An ordinary tab whose pin was removed: that pin's again when it is back.
     std::string lostPin;
+    // Its container (Containers.h, #1032), 0 for none. placed: a rule or the
+    // person put it there, so its first page, placedURL, stays. movedAt: when a
+    // page of it last went to another.
+    uint32_t container = 0;
+    bool placed = false;
+    std::string placedURL;
+    int64_t movedAt = 0;
     bool audible = false, muted = false;
     // Mute Site (#730): the site last looked at, and whether it muted the tab.
     std::string muteSite;
@@ -357,6 +369,8 @@ struct Tab {
     bool routed(WKNavigationActionRef);
     bool rewritten(WKNavigationActionRef);
     bool leavesPin(WKNavigationActionRef);
+    bool toContainer(WKNavigationActionRef);
+    bool withoutContainer();
     // HttpsOnly.cpp. HTTPS-Only: httpsSent is the https address that loads in
     // place of an http one, and since when. httpOffer: the http address that
     // the failure page lets a person go on to. typedHttp: that of a name typed
@@ -507,6 +521,7 @@ struct StripState {
         std::string space, pin;
         bool closing = false; // by the change itself
         std::string answeredURL;
+        uint32_t container = 0;
     };
     TabStrip strip;
     std::vector<TabTiling> tilings;
@@ -845,6 +860,19 @@ struct Window {
     Connection connectionNow() const;
     void connectionChanged();
     int placeConnection(const Painter&, int left, int right);
+    // Containers (ContainerMenus.cpp, #1032): the name before the address, the
+    // dot on a tab, and the menus.
+    std::string containerShown;
+    std::wstring containerName, containerHelp;
+    std::vector<uint32_t> containersShown;
+    uint32_t containerNow() const;
+    std::string containerLook() const;
+    int placeContainer(const Painter&, int left, int right);
+    void paintContainer(const Painter&, const Colors&, const Button&) const;
+    void paintContainerDot(const Painter&, uint32_t container, int x, int y, COLORREF back) const;
+    void containerMenu(HMENU root);
+    bool containerCommand(unsigned);
+    bool containerButtonMenu(unsigned button);
     void paintConnection(const Painter&, const Colors&, const Button&) const;
     void showSiteInfo();
     void paint(HDC, RECT);
@@ -905,7 +933,8 @@ struct Window {
     void toggleFullscreen();
     bool pageFullscreen(Tab&, bool enter);
     void hideFullscreenHint();
-    Tab* open(PageRecord = {}, bool select = true, WKPageConfigurationRef = nullptr, Tab* opener = nullptr);
+    // container: otherwise that of a closed tab that comes back, or the opener's.
+    Tab* open(PageRecord = {}, bool select = true, WKPageConfigurationRef = nullptr, Tab* opener = nullptr, std::optional<uint32_t> container = std::nullopt);
     void insertTab(std::unique_ptr<Tab>, Tab* opener);
     void select(size_t);
     void close(Tab*);
@@ -1011,6 +1040,7 @@ struct Window {
         Tab* tab = nullptr;                  // null until it is used here
         std::wstring title;
         std::string icon, color, url;
+        uint32_t container = 0;              // of its pin
     };
     // The tiles that every space shows (a folder is one), and the rows of the
     // space on show with their folders open and closed as in this window.
@@ -1149,7 +1179,7 @@ struct Window {
     std::vector<PageRecord> cleanedShown;
     void cleanedMenu(HMENU history);
     bool cleanedCommand(unsigned);
-    void cleanedReturned(const std::string& url);
+    void cleanedReturned(const std::string& url, uint32_t container);
     void showToast(const std::wstring& text, const std::wstring& button = {}, std::function<void()> action = {});
     void hideToast();
     void tabMenu(Tab&, POINT screen);
@@ -1318,6 +1348,7 @@ struct Application {
     std::unique_ptr<WinSinceLastVisit> sinceLastVisit;
     std::unique_ptr<WinSync> sync;
     std::unique_ptr<WinExtensions> extensions;
+    std::unique_ptr<Containers> containers; // null: the engine has none
     std::unique_ptr<McpService> mcp;
     UINT_PTR saveTimer = 0, updateTimer = 0, syncTimer = 0;
     UINT syncInterval = 0;
@@ -1330,9 +1361,14 @@ struct Application {
     TypedRedirectWatch typedWatch;
     Application();
     ~Application();
-    WKWebsiteDataStoreRef dataStore(bool privateMode, bool torMode = false);
+    WKWebsiteDataStoreRef dataStore(bool privateMode, bool torMode = false, uint32_t container = 0);
+    // Every store that settings for ordinary windows go to: the main one and
+    // those of the containers in use.
+    std::vector<WKWebsiteDataStoreRef> ordinaryStores() const;
+    // With those of containers that no tab was opened in since Summit started.
+    std::vector<WKWebsiteDataStoreRef> storesForClearing();
     // store: that of an off-the-record visit, whose pages are as private ones.
-    Owned<WKPageConfigurationRef> configuration(bool privateMode, bool torMode = false, WKWebsiteDataStoreRef store = nullptr);
+    Owned<WKPageConfigurationRef> configuration(bool privateMode, bool torMode = false, WKWebsiteDataStoreRef store = nullptr, uint32_t container = 0);
     // OffTheRecord.cpp (#902). Hosts: the list's, and those visited normally
     // until Summit ends.
     std::set<std::string> offTheRecordHosts, offTheRecordNormally;
@@ -1368,6 +1404,9 @@ struct Application {
     std::vector<PlacedPin> placedShown;
     Window* windowForImport(int64_t asked); // SidebarFile.cpp
     void loadPins();
+    // A lasting container's name, which pins keep, and its number here.
+    std::string containerName(uint32_t id) const;
+    uint32_t containerNumber(const std::string& name) const;
     void lightPins();
     void fitPins();
     // Startup.cpp (#728).
@@ -1397,7 +1436,7 @@ struct Application {
     std::optional<std::string> rewrittenAddress(const std::string& url) const;
     Window* outsideWindow();
     // from: whose link it is.
-    Window* openSmall(bool privateMode, const std::string& url = {}, Window* over = nullptr, Tab* from = nullptr);
+    Window* openSmall(bool privateMode, const std::string& url = {}, Window* over = nullptr, Tab* from = nullptr, uint32_t container = 0);
     void moveToSmall(Tab&);
     void setSiteMuted(const std::string& url, bool);
     std::unique_ptr<PagePictures> pictures; // TabCards.cpp
@@ -1489,8 +1528,9 @@ struct Application {
     bool fingerprintingScriptsGiven = false;
     void applyHardened();
     Profile::Hardening hardeningFor(const Tab&) const;
-    std::map<std::string, int> hardenedChoices, hardenedGiven; // what the engine was told, by site; the second with the ordinary session's familiar hosts
-    std::map<std::string, int> fingerprintingGiven; // what the ordinary session was told, by site
+    std::map<std::string, int> hardenedChoices; // what the engine was told, by site
+    std::map<uint32_t, std::map<std::string, int>> hardenedGiven; // with the familiar hosts; by container, 0 for the main store
+    std::map<uint32_t, std::map<std::string, int>> fingerprintingGiven; // what each ordinary store was told, by site; as hardenedGiven
     void redrawWindows();
     // Asks from when on, then clears what sites keep and the cache, or the cache alone.
     void askToClearSiteData(HWND owner, bool everything);

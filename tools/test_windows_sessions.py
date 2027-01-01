@@ -51,7 +51,7 @@ for path in sorted((ROOT / 'windows').rglob('*')):
             else:
                 failures.append(f'{path.relative_to(ROOT)}:{number}: {line.strip()}')
         if OWN in line and 'extern' not in line:
-            own.append(line.split(OWN, 1)[1].split('.', 1)[0])
+            own.append(re.split('[.)]', line.split(OWN, 1)[1], maxsplit=1)[0])
         for kind, pattern in enumerate((MAKES, SETS, PAGES)):
             if pattern.search(line) and not line.startswith('extern "C"'):
                 if function:
@@ -66,7 +66,8 @@ for name, count in REFUSALS.items():
         failures.append(f'{name}...): refuses {refused[name]} navigations, expected {count} (use Tab::refuse)')
 # Count each one by name. A missing private process can silently reroute
 # ordinary pages through the private proxy even after the window closes.
-expected = ['privateStore', 'store', 'torStore']  # private windows, translator, Tor
+# Containers.cpp names a container's "store" too; the translator's is the other.
+expected = ['privateStore', 'store', 'store', 'torStore']
 if sorted(own) != expected:
     failures.append(f'stores with their own network process: {sorted(own)}, expected {expected}')
 print('\n'.join(failures) or f'{sum(map(sum, found.values()))} calls, all in the known places')

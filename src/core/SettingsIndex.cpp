@@ -266,10 +266,10 @@ const std::vector<Setting> kSettings {
     {"secure-dns-custom", "DNS over HTTPS address", "network", "custom dns, doh server", All4, "Address", "DNS over HTTPS address (https://…)"},
 
     // Containers.
-    {"container-new-tabs", "Container for new tabs", "containers", "temporary container, new tabs open in", D, "New tabs open in", "New tabs open in", "New tabs open in"},
-    {"container-create", "Containers", "containers", "new container, multi-account, separate cookies, contextual identities", D,
+    {"container-new-tabs", "Container for new tabs", "containers", "temporary container, new tabs open in", All4, "New tabs open in", "New tabs open in", "New tabs open in", "New tabs open in"},
+    {"container-create", "Containers", "containers", "new container, multi-account, separate cookies, contextual identities", All4,
         "New container", "New Container", "New Container"},
-    {"container-sites", "Sites that always open in a container", "containers", "assign site, always opens here", D, "Always opens here",
+    {"container-sites", "Sites that always open in a container", "containers", "assign site, always opens here", All4, "Always opens here",
         "Add a site that always opens here", "Add Site"},
     {"container-history", "Own history of a container", "containers", "separate history, suggestions, form values, keep apart", D, "Own history", "New Container", "New Container"},
 

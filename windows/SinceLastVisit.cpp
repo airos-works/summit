@@ -6,20 +6,27 @@
 #include <WebKit/WKScriptMessageRef.h>
 #include <WebKit/WKString.h>
 #include <WebKit/WKURL.h>
+#include <future>
 #include <limits>
 #include <thread>
 
 namespace summit::win {
 
-WinSinceLastVisit::WinSinceLastVisit(Application& application)
+WinSinceLastVisit::WinSinceLastVisit(Application& application, std::optional<sincelastvisit::ContainerList> containers)
     : app(application)
     , store(std::make_shared<sincelastvisit::Store>(app.path.parent_path() / L"since-last-visit"))
 {
     // The tracked pages are read at once (the menus ask whether a page is
     // tracked); those not visited for longer than the setting go a while
     // after start.
-    std::thread([store = store, enabled = app.profile.sinceLastVisit.enabled, days = app.profile.sinceLastVisit.keepDays] {
+    // Those of containers that are gone go at once.
+    std::promise<void> done;
+    loaded = done.get_future().share();
+    std::thread([store = store, done = std::move(done), containers = std::move(containers), enabled = app.profile.sinceLastVisit.enabled,
+                    days = app.profile.sinceLastVisit.keepDays]() mutable {
         store->Load();
+        if (containers) store->ForgetGoneContainers(*containers);
+        done.set_value();
         std::this_thread::sleep_for(std::chrono::seconds(20));
         if (enabled) store->Prune(sincelastvisit::Now(), days);
         else store->ForgetAll();
@@ -49,14 +56,18 @@ void WinSinceLastVisit::message(WKScriptMessageRef message, WKCompletionListener
     // Only regular windows' pages get the script; a page that is not in one
     // (any more) is answered as unrecorded.
     bool recorded = false;
+    std::string partition;
     for (const auto& window : self.app.windows)
         for (const auto& tab : window->tabs)
-            if (tab->page == page && !tab->unrecorded()) recorded = true;
+            if (tab->page == page && !tab->unrecorded()) {
+                recorded = true;
+                partition = sincelastvisit::ContainerPartition(tab->container);
+            }
     const auto url = urlString(adopt(WKPageCopyCommittedURL(page)).get());
     // A file of a few kilobytes, read and written here: the completion
     // listener is the UI thread's.
     auto outcome = sincelastvisit::Handle(*self.store, self.app.profile.sinceLastVisit, url,
-        utf8(string(static_cast<WKStringRef>(body))), sincelastvisit::Now(), !recorded);
+        utf8(string(static_cast<WKStringRef>(body))), sincelastvisit::Now(), !recorded, partition);
     respond(outcome.reply);
 }
 
@@ -80,7 +91,7 @@ std::optional<bool> WinSinceLastVisit::tracks(const Tab& tab) const
 {
     if (!tab.page || !sincelastvisit::CanTrack(app.profile.sinceLastVisit, tab.record.url, !Recorded(app, tab.page))) return std::nullopt;
     // A stat of nothing: the store has the tracked pages in memory.
-    return sincelastvisit::IsTracked(*store, tab.record.url);
+    return sincelastvisit::IsTracked(*store, tab.record.url, sincelastvisit::ContainerPartition(tab.container));
 }
 
 void WinSinceLastVisit::pageItem(HMENU menu, Tab& tab)
@@ -103,7 +114,7 @@ void WinSinceLastVisit::track(Tab& tab)
             Tell(tab, L"Summit could not read this page to track its changes.");
             return;
         }
-        const bool tracked = sincelastvisit::TrackPage(*store, app.profile.sinceLastVisit, url, *text, sincelastvisit::Now(), false);
+        const bool tracked = sincelastvisit::TrackPage(*store, app.profile.sinceLastVisit, url, *text, sincelastvisit::Now(), false, sincelastvisit::ContainerPartition(tab.container));
         Tell(tab, tracked ? L"Tracking changes on this page: the next visit shows what changed."
                           : L"Summit could not track this page’s changes.");
     });
@@ -111,7 +122,7 @@ void WinSinceLastVisit::track(Tab& tab)
 
 void WinSinceLastVisit::untrack(Tab& tab)
 {
-    sincelastvisit::UntrackPage(*store, tab.record.url);
+    sincelastvisit::UntrackPage(*store, tab.record.url, sincelastvisit::ContainerPartition(tab.container));
     Tell(tab, L"Stopped tracking changes on this page.");
 }
 
@@ -134,6 +145,14 @@ void WinSinceLastVisit::forgetSite(const std::string& site)
 void WinSinceLastVisit::prune(int days)
 {
     std::thread([store = store, days] { store->Prune(sincelastvisit::Now(), days); }).detach();
+}
+
+void WinSinceLastVisit::forgetContainer(uint32_t container)
+{
+    std::thread([store = store, loaded = loaded, container] {
+        loaded.wait();
+        store->ForgetContainer(container);
+    }).detach();
 }
 
 void WinSinceLastVisit::menu(HMENU settings, bool enabled)

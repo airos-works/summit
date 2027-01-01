@@ -1342,6 +1342,7 @@ PreferencePage compatibility(Application& app)
 std::vector<PreferencePage> preferencePages(Application& app)
 {
     std::vector<PreferencePage> pages { general(app), searchPage(app), tabs(app), browsing(app), privacy(app), network(app), sites(app), languagesPage(app), passwords(app) };
+    if (app.containers) pages.push_back(containersPage(app));
     if (app.sinceLastVisit) pages.push_back(lastVisit(app));
     pages.push_back(shortcutsPage(app));
     pages.push_back(data(app));
@@ -1355,7 +1356,7 @@ std::string_view preferencePageFor(std::string_view section)
     if (section == "sync") return "autofill";
     if (section == "links") return "sites";
     if (section == "security") return "privacy";
-    for (std::string_view page : { "general", "browsing", "autofill", "since-last-visit", "shortcuts", "compatibility", "developer", "privacy", "network", "data", "sites", "languages" })
+    for (std::string_view page : { "general", "browsing", "autofill", "containers", "since-last-visit", "shortcuts", "compatibility", "developer", "privacy", "network", "data", "sites", "languages" })
         if (page == section) return page;
     return {};
 }
@@ -1588,9 +1589,9 @@ void Application::applyTracking()
         hosts.push_back(wkString(wide(site)));
         values.push_back(hosts.back().get());
     }
-    if (store) {
-        WKWebsiteDataStoreSetResourceLoadStatisticsEnabled(store.get(), PreventCrossSiteTrackingInForce(profile, false));
-        WKSummitWebsiteDataStoreSetCrossSiteCookieSites(store.get(), adopt(WKArrayCreate(values.data(), values.size())).get());
+    for (auto* data : ordinaryStores()) {
+        WKWebsiteDataStoreSetResourceLoadStatisticsEnabled(data, PreventCrossSiteTrackingInForce(profile, false));
+        WKSummitWebsiteDataStoreSetCrossSiteCookieSites(data, adopt(WKArrayCreate(values.data(), values.size())).get());
     }
     // Private and Tor windows: always on, without the normal windows' exceptions.
     for (auto* data : { privateStore.get(), torStore.get() })
@@ -1610,7 +1611,8 @@ void Application::applyProxy()
             if (auto* shown = window->tab()) window->translationChanged(*shown);
         refreshPreferences();
     }
-    std::vector<WKWebsiteDataStoreRef> stores { store.get(), privateStore.get() };
+    auto stores = ordinaryStores();
+    stores.push_back(privateStore.get());
     const auto visits = openVisits();
     for (const auto& visit : visits) stores.push_back(visit->store.get());
     for (auto* data : stores) {

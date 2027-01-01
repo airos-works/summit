@@ -243,6 +243,10 @@ void TabCard::backToPage()
 std::wstring TabCard::state(const Tab& tab) const
 {
     std::vector<std::wstring> parts;
+    if (auto words = containerWords(tab); !words.empty()) {
+        words[0] = towupper(words[0]);
+        parts.push_back(words);
+    }
     if (tab.unloaded()) parts.push_back(L"Unloaded");
     if (const auto kinds = tab.captureKinds()) parts.push_back(kinds & 2 ? L"Uses the camera" : kinds & 1 ? L"Uses the microphone" : L"Shares the screen");
     if (tab.audible) parts.push_back(tab.muted ? L"Playing, muted" : L"Playing sound");

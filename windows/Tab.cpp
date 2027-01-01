@@ -11,6 +11,7 @@
 #include "MainThread.h"
 #include "PageSource.h"
 #include "Downloads.h"
+#include "Containers.h"
 #include "Extensions.h"
 #include "ExtensionCommands.h"
 #include "Menu.h"
@@ -164,7 +165,7 @@ void Tab::create(WKPageConfigurationRef popup, const std::string& url)
     if (popup || extensionPage || apart()) dropPlaceholder();
     if (takePlaceholder()) resized(window.frameOf(*this));
     else {
-        auto config = popup ? Owned<WKPageConfigurationRef>() : window.app.configuration(window.privateMode, window.tor, offTheRecord ? offTheRecord->store.get() : nullptr);
+        auto config = popup ? Owned<WKPageConfigurationRef>() : window.app.configuration(window.privateMode, window.tor, offTheRecord ? offTheRecord->store.get() : nullptr, container);
         view = adopt(WKViewCreate(window.frameOf(*this), popup ? popup : config.get(),
             window.preview.tab.get() == this ? window.preview.frame : window.hwnd));
         child = WKViewGetWindow(view.get());
@@ -261,7 +262,7 @@ void Tab::connect()
             WKFramePolicyListenerIgnore(listener); // the same address comes without them
         } else if (from(info).holdsForm(action, listener)) {
             // The person is asked, or it is not sent.
-        } else if (from(info).noteMethod(action), from(info).toOpenTab(action)) {
+        } else if (from(info).noteMethod(action), from(info).toContainer(action) || from(info).toOpenTab(action)) {
             from(info).refuse(action, listener);
         } else if (!from(info).window.app.holdNavigation(sender, action, listener))
             from(info).window.app.letNavigationGo(sender, action, listener);
@@ -342,7 +343,7 @@ void Tab::connect()
     };
     nav.contextMenuDidCreateDownload = [](WKPageRef, WKDownloadRef download, const void* info) {
         const auto& tab = from(info);
-        tab.window.app.downloads->track(download, tab.apart(), tab.window.tor, nullptr, nullptr, tab.offTheRecord, tab.record.url);
+        tab.window.app.downloads->track(download, tab.apart(), tab.window.tor, nullptr, nullptr, tab.offTheRecord, tab.record.url, tab.container);
     };
     WKPageSetPageNavigationClient(page, &nav.base);
 
@@ -493,6 +494,7 @@ void Tab::navigate(std::string url, bool forPage)
         window.invalidate();
         return;
     }
+    if (withoutContainer()) return;
     if (auto other = window.app.rewrittenAddress(next.url)) next.url = std::move(*other);
     httpsRounds.Reset();
     httpsSent.clear();
@@ -734,6 +736,46 @@ bool Tab::rewritten(WKNavigationActionRef action)
         else tab->navigate(other, true);
     });
     return true;
+}
+
+// The container cannot be had: an empty tab, never the page with other cookies.
+bool Tab::withoutContainer()
+{
+    if (!container || page || (window.app.containers && !window.privateMode && window.app.containers->store(container))) return false;
+    container = 0;
+    release();
+    record = {};
+    loading = failed = false;
+    error.clear();
+    window.showToast(L"The container of this tab could not be opened, so its page was not loaded.");
+    window.invalidate();
+    return true;
+}
+
+// A site that always opens in another container (#1032, Containers.cpp).
+bool Tab::toContainer(WKNavigationActionRef action)
+{
+    if (!window.app.containers || window.privateMode) return false;
+    // A window that the engine makes stays the one it made, in the container
+    // of the page that opened it.
+    if (engineWindow(action)) return false;
+    const auto frame = adopt(WKNavigationActionCopyTargetFrameInfo(action));
+    if (frame && !WKFrameInfoGetIsMainFrame(frame.get())) return false;
+    const auto request = adopt(WKNavigationActionCopyRequest(action));
+    const auto url = urlString(adopt(WKURLRequestCopyURL(request.get())).get());
+    const auto type = WKNavigationActionGetNavigationType(action);
+    if (type == kWKFrameNavigationTypeBackForward || type == kWKFrameNavigationTypeReload || type == kWKFrameNavigationTypeFormResubmitted) {
+        // The page is where it was. What the person does next is a new step.
+        if (frame && placed && placedURL.empty()) placedURL = "-";
+        return false;
+    }
+    const auto method = adopt(WKURLRequestCopyHTTPMethod(request.get()));
+    const bool form = type == kWKFrameNavigationTypeFormSubmitted || (method && string(method.get()) != L"GET");
+    // Typed, a bookmark and the like: Summit asked for it.
+    const bool ours = frame && withoutScheme(url) == withoutScheme(urlString(adopt(WKPageCopyPendingAPIRequestURL(page)).get()));
+    const bool redirect = frame && !ours && provisional && window.lastInput < provisional;
+    return window.app.containers->route(*this, url, redirect, form, ours || (!redirect && WKNavigationActionHasUnconsumedUserGesture(action)), !frame,
+        window.backgroundClick(action));
 }
 
 // A plain click on a link to a page another tab shows (#731).

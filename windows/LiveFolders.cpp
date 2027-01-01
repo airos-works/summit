@@ -161,7 +161,7 @@ void LiveFolders::open(Window& window, const std::string& url, bool background)
         std::vector<LoadedTab> open;
         for (const auto& each : app.windows)
             if (!each->privateMode && !each->closing)
-                for (const auto& tab : each->tabs) open.push_back({ tab->id, tab->record.url, 0, each.get() == &window, tab->lastUsed });
+                for (const auto& tab : each->tabs) open.push_back({ tab->id, tab->record.url, tab->container, each.get() == &window, tab->lastUsed });
         const auto id = FindOpenTab(open, url, 0, SwitchToOpen::Everywhere);
         for (const auto& each : app.windows) {
             if (!id || !each->findTab(id)) continue;

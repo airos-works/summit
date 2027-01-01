@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "Containers.h"
 #include "Menu.h"
 
 namespace summit::win {
@@ -57,19 +58,28 @@ bool Window::cleanedCommand(unsigned id)
         cleaned.erase(found);
     }
     // Newest first; the first is shown, the others load when they are.
+    bool shown = false, lost = false;
     for (auto page = pages.rbegin(); page != pages.rend(); ++page) {
+        // In its container, or not at all.
+        const auto container = ContainerOf(*page);
+        if (container && !(app.containers && app.containers->find(container))) {
+            lost = true;
+            continue;
+        }
         page->visited = 0;
-        open(std::move(*page), page == pages.rbegin());
+        if (auto* opened = open(std::move(*page), !shown, nullptr, nullptr, container)) opened->placed = true;
+        shown = true;
     }
+    if (lost) showToast(L"Not opened: its container is no longer there.");
     app.schedule();
     return true;
 }
 
 // Undo brought a cleaned tab back: it is no longer in the list.
-void Window::cleanedReturned(const std::string& url)
+void Window::cleanedReturned(const std::string& url, uint32_t container)
 {
     auto& cleaned = app.profile.recentlyCleaned;
-    const auto found = std::ranges::find_if(cleaned.rbegin(), cleaned.rend(), [&](const auto& page) { return page.url == url; });
+    const auto found = std::ranges::find_if(cleaned.rbegin(), cleaned.rend(), [&](const auto& page) { return page.url == url && ContainerOf(page) == container; });
     if (found != cleaned.rend()) cleaned.erase(std::next(found).base());
 }
 }

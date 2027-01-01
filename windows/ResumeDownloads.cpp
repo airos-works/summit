@@ -1,3 +1,4 @@
+#include "Containers.h"
 #include "Downloads.h"
 #include "OffTheRecord.h"
 #include "MainThread.h"
@@ -178,6 +179,12 @@ void DownloadList::begin(uint64_t id)
     // A visit's has its session, or none.
     const auto visit = item.visit ? item.visit->lock() : nullptr;
     if (item.visit && !visit) return;
+    // With the cookies it began with, or not at all.
+    if (item.record.container && !(fApp.containers && fApp.containers->store(item.record.container))) {
+        item.record.state = State::Failed;
+        item.record.error = "Its container is no longer there";
+        return changed();
+    }
     auto offset = item.record.acceptsRanges ? sizeOf(item.partial) : 0;
     const auto whole = item.record.expected > 0 ? uint64_t(item.record.expected) : 0;
     if (whole && offset > whole) offset = 0;
@@ -186,14 +193,14 @@ void DownloadList::begin(uint64_t id)
         item.saving = true;
     } else {
         const auto url = item.secure ? item.secure->Start(fApp.httpsOnly) : item.record.requestURL;
-        const auto store = visit ? visit->store.get() : fApp.dataStore(item.isPrivate, item.isTor);
+        const auto store = visit ? visit->store.get() : fApp.dataStore(item.isPrivate, item.isTor, item.record.container);
         auto download = offset ? startDownload(store, url, item.page, offset, item.record.validator) : Owned<WKDownloadRef>();
         if (!download) {
             offset = 0;
             download = startDownload(store, url, item.page);
         }
         if (!download) return;
-        track(download.get(), item.isPrivate, item.isTor, item.secure, nullptr, visit, item.page);
+        track(download.get(), item.isPrivate, item.isTor, item.secure, nullptr, visit, item.page, item.record.container);
         fAsking.erase(download.get());
         item.handle = std::move(download);
     }

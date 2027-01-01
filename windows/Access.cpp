@@ -406,6 +406,7 @@ private:
             if (fKey == Window::morePins) return row->title + L", " + std::to_wstring(row->pages) + (row->pages == 1 ? L" tab" : L" tabs");
             auto text = row->folder ? wide(PinFolderSays(utf8(row->title), row->pages)) : row->title;
             text += row->space == kFavorites ? L", favorite" : row->folder ? L"" : L", pinned";
+            if (const auto words = row->tab ? containerWords(*row->tab) : containerWords(row->container); !words.empty()) text += L", in the " + words;
             if (const auto* folder = window.app.placeOfPin(row->parent)) text += L", in the folder " + wide(PinLabel(folder->pin));
             if (row->folder) return row->unread ? text + L", something unread" : text;
             if (const auto* tab = row->tab) {
@@ -437,6 +438,7 @@ private:
                 if (const auto unread = ParseUnreadTitle(tab->record.title).count; unread) text += L", " + wide(UnreadBadgeText(unread)) + L" unread";
         }
         if (entry->group) text += L", in " + (window.strip.FullTitle(entry->group).empty() ? std::wstring(L"a group") : L"group " + window.groupName(entry->group));
+        if (const auto words = containerWords(*tab); !words.empty()) text += L", in the " + words;
         if (tab->captureKinds()) text += L", capturing";
         else if (tab->muted) text += L", muted";
         else if (tab->audible) text += L", playing sound";

@@ -44,9 +44,10 @@ std::vector<OpenTab> openTabs(const Window& window)
         auto where = space.empty() ? "Tab " + std::to_string(position) : "Space " + space;
         if (auto* item = window.strip.Find(tab->id))
             if (auto* group = window.strip.FindGroup(item->group); group && !group->title.empty()) where += " · " + group->title;
+        if (const auto words = containerWords(*tab); !words.empty()) where += " · " + utf8(words);
         auto title = tab->record.title;
         if (auto name = utf8(label(*tab)); name != title) title = title.empty() ? name : name + " — " + title;
-        result.push_back({ tab->id, tab->record.url, title, where });
+        result.push_back({ tab->id, tab->record.url, title, where, {}, window.tab() && window.tab()->container != tab->container });
     }
     // Pins that have no tab here yet, after them (Pins.cpp).
     if (window.pinsOn())
@@ -562,7 +563,8 @@ void Palette::open(const std::string& url, Where where, bool typed, const std::s
         const auto id = window.tab()->id;
         window.navigate(url);
         if (auto* tab = window.findTab(id)) tab->typedHttp = http;
-        if (typed && !window.unrecorded()) window.app.typedWatch.Typed(id, url, int64_t(GetTickCount64()));
+        // Where an address leads in a container, ordinary tabs are not told.
+        if (typed && !window.unrecorded() && !window.tab()->container) window.app.typedWatch.Typed(id, url, int64_t(GetTickCount64()));
         return;
     }
     PageRecord record;
@@ -570,7 +572,7 @@ void Palette::open(const std::string& url, Where where, bool typed, const std::s
     record.title = title;
     window.editing = false;
     // A new tab of the person's own: not after its opener's tabs.
-    if (auto* tab = window.open(std::move(record), where == Where::NewTab)) tab->typedHttp = http;
+    if (auto* tab = window.open(std::move(record), where == Where::NewTab, nullptr, nullptr, window.tab()->container)) tab->typedHttp = http;
     window.leaveAddress();
 }
 

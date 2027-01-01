@@ -2,6 +2,7 @@
 // opens without the JIT, WebAssembly, WebGL and the rest. Tor windows have it
 // everywhere (Application::configuration()).
 #include "Browser.h"
+#include "Containers.h"
 #include "OffTheRecord.h"
 
 // engine/windows/hardened-sites.patch
@@ -30,9 +31,13 @@ void Application::applyHardened()
     if (privateStore) give(privateStore.get(), given, hardenedChoices, true);
     for (const auto& visit : openVisits()) give(visit->store.get(), given, hardenedChoices, true);
     hardenedChoices = std::move(given);
-    if (!store) return;
-    give(store.get(), known, hardenedGiven, false);
-    hardenedGiven = std::move(known);
+    const auto ordinary = [&](uint32_t container, WKWebsiteDataStoreRef data) {
+        auto& last = hardenedGiven[container];
+        give(data, known, last, false);
+        last = known;
+    };
+    if (store) ordinary(0, store.get());
+    if (containers) containers->each(ordinary);
 }
 
 Profile::Hardening Application::hardeningFor(const Tab& tab) const

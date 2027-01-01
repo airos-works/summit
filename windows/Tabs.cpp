@@ -3,6 +3,7 @@
 #include "Bookmarks.h"
 #include "SiteWarnings.h"
 #include "DeviceTabs.h"
+#include "Containers.h"
 #include "Extensions.h"
 #include "GroupPanel.h"
 #include "PageSource.h"
@@ -72,11 +73,12 @@ void Tab::load()
     const bool alone = saved.sessionState.empty() || pagesource::is(saved.url) || window.tor;
     if (alone || (window.app.extensions && !apart() && window.app.extensions->starting())) {
         navigate(saved.url);
-        // A warning has its own.
-        if (!failed) record.title = saved.title;
+        // A warning has its own, and a tab that stayed empty none.
+        if (!failed && !record.url.empty()) record.title = saved.title;
         if (!alone && waitingForExtensions) record.sessionState = saved.sessionState;
         return;
     }
+    if (withoutContainer()) return;
     if (const auto found = window.app.warningFor(*this, saved.url); !found.url.empty()) return warn(found);
     failed = false;
     error.clear();
@@ -212,7 +214,7 @@ StripState Window::snapshot(const std::vector<int64_t>& closing) const
         const bool goes = std::ranges::find(closing, item->id) != closing.end();
         // Only a tab about to close needs its back list.
         if (goes) item->keepSession();
-        StripState::Entry entry { item->record, item->pinTarget, item->pinTitle, item->lastUsed, item->muted, item->space, item->pin, goes, item->answeredURL };
+        StripState::Entry entry { item->record, item->pinTarget, item->pinTitle, item->lastUsed, item->muted, item->space, item->pin, goes, item->answeredURL, item->container };
         if (!goes) entry.record.sessionState.clear();
         // Undo would bring it back in the ordinary session.
         if (!privateMode && item->unrecorded()) {
@@ -279,7 +281,7 @@ void Window::apply(const StripState& state, bool redo)
         app.pinSpaces.reset();
     }
     // Tabs this strip lacks were closed by the change: they come back.
-    std::vector<int64_t> back, unused;
+    std::vector<int64_t> back, lost, unused;
     for (const auto& [id, entry] : state.tabs) {
         if (auto* present = findTab(id)) {
             present->record.tabName = entry.record.tabName;
@@ -293,6 +295,11 @@ void Window::apply(const StripState& state, bool redo)
             continue;
         }
         if (std::ranges::find(state.gone, id) != state.gone.end()) continue;
+        // Its container is gone, and its page belongs nowhere else.
+        if (entry.container && !(app.containers && app.containers->find(entry.container))) {
+            lost.push_back(id);
+            continue;
+        }
         // The tab of a pin that needed none any more, not closed by a person.
         if (pinsOn() && !entry.pin.empty() && (!entry.closing || tabOfPin(entry.pin))) {
             unused.push_back(id);
@@ -304,6 +311,8 @@ void Window::apply(const StripState& state, bool redo)
         added->pin = entry.pin;
         added->space = SpaceAfterChange(app.spaces(), entry.space);
         added->muted = entry.muted;
+        added->container = entry.container;
+        added->placed = true;
         added->lastUsed = TabUseNow();
         added->answeredURL = entry.answeredURL;
         back.push_back(id);
@@ -312,12 +321,12 @@ void Window::apply(const StripState& state, bool redo)
         auto& closed = app.profile.closedSessions;
         bool found = privateMode || listed.empty();
         for (auto it = closed.rbegin(); !found && it != closed.rend(); ++it)
-            if (!it->window && it->tabs.size() == 1 && it->tabs.front().url == listed) {
+            if (!it->window && it->tabs.size() == 1 && it->tabs.front().url == listed && ContainerOf(it->tabs.front()) == entry.container) {
                 closed.erase(std::next(it).base());
                 found = true;
                 break;
             }
-        if (!found) cleanedReturned(listed);
+        if (!found) cleanedReturned(listed, entry.container);
     }
     std::vector<int64_t> gone;
     for (auto id : state.gone) if (findTab(id)) gone.push_back(id);
@@ -328,6 +337,10 @@ void Window::apply(const StripState& state, bool redo)
     strip = std::move(merged);
     tilings = state.tilings;
     for (auto id : unused) dropTile(id);
+    for (auto id : lost) {
+        dropTile(id);
+        strip.Remove(id);
+    }
     tilingsChanged();
     if (state.pins) app.pinsChanged();
     refreshPins();
@@ -380,6 +393,7 @@ void Window::remove(const std::vector<int64_t>& ids, bool record)
         }
         openerReturn.Forget(id);
         if (app.sharedTabs.Contains(this->id) && !app.sharingTabs) app.sharedTabs.Close(this->id, id);
+        if (app.containers) app.containers->tabClosed(target->container);
         strip.Remove(id);
         const auto stays = tab() ? tab()->id : 0;
         // The page's own callbacks may ask the window for its tabs.
@@ -406,6 +420,7 @@ std::shared_ptr<const ClosedPlace> Window::closedPlace(const Tab& target) const
         place.pinTitle = target.pinTitle;
     }
     if (spacesOn()) place.space = target.space;
+    place.container = target.container;
     return std::make_shared<const ClosedPlace>(std::move(place));
 }
 
@@ -534,6 +549,7 @@ std::vector<HygieneTab> Window::hygieneTabs() const
         const auto* entry = strip.Find(item->id);
         HygieneTab one;
         one.record = item->mayRecord();
+        one.container = item->container;
         one.id = item->id;
         // Nor groups named after it, nor counted as another tab's copy.
         if (privateMode || !item->unrecorded()) {
@@ -597,7 +613,7 @@ void Window::cleanUp()
         for (auto id : ids)
             if (auto* old = findTab(id)) {
                 auto page = old->answeredPage();
-                pages.emplace_back(std::move(page.url), std::move(page.title), old->space, 0, old->mayRecord());
+                pages.emplace_back(std::move(page.url), std::move(page.title), old->space, old->container, old->mayRecord());
             }
         if (!ids.empty()) {
             app.profile.RecordCleanedTabs(std::move(pages), now);
@@ -748,7 +764,8 @@ void Window::separateFromPin(Tab& target)
     page.tabIcon.clear();
     const auto id = target.id;
     changing("Separate from pin");
-    open(std::move(page), true, nullptr, target.offTheRecord ? &target : nullptr);
+    open(std::move(page), true, nullptr, target.offTheRecord ? &target : nullptr, target.container);
+    tab()->placed = true;
     strip.Move(tab()->id, strip.PinnedCount());
     if (auto* pinned = findTab(id)) unloadPinned(*pinned, true);
     follow();
@@ -829,7 +846,7 @@ void Window::duplicate(Tab& target, bool show)
     target.keepSession();
     const auto id = target.id;
     auto copy = target.record;
-    open(std::move(copy), show, nullptr, findTab(id));
+    if (auto* made = open(std::move(copy), show, nullptr, findTab(id))) made->placed = true;
 }
 
 // Back, Forward or Reload with the middle button or Ctrl (#1370): the page in
@@ -1057,6 +1074,7 @@ void Window::tabMenu(Tab& target, POINT screen)
             follow();
         }), entry.group);
     }
+    if (app.containers) app.containers->tabMenu(menu, target);
     if (tilingOf(id)) {
         auto split = menu.sub(L"Split &view");
         splitMenu(split, target);
@@ -1174,6 +1192,10 @@ void Window::stripMenu(POINT screen)
     dismiss();
     PopupMenu menu;
     menu.add(keyed(L"New &tab", "new-tab"), [this] { command(NewTab); });
+    if (app.containers && !privateMode) {
+        auto inside = menu.sub(L"New container ta&b");
+        app.containers->newTabMenu(inside, *this);
+    }
     menu.add(keyed(L"&Reopen closed tab", "reopen-closed-tab"), [this] { command(UndoClose); }, !privateMode && !app.profile.closedSessions.empty());
     menu.add(changes.CanUndo() ? L"&Undo: " + wide(changes.UndoName()) + L"\tCtrl+Z" : std::wstring(L"&Undo tab change"), [this] { undoTabs(false); }, changes.CanUndo());
     menu.add(changes.CanRedo() ? L"R&edo: " + wide(changes.RedoName()) + L"\tCtrl+Shift+Z" : std::wstring(L"R&edo tab change"), [this] { undoTabs(true); }, changes.CanRedo());

@@ -87,7 +87,7 @@ void Window::savePage()
     const auto kind = string(adopt(WKFrameCopyMIMEType(WKPageGetMainFrame(current->page))).get());
     if (kind != L"text/html" && kind != L"application/xhtml+xml") {
         if (tor || !current->overHttps(current->record.url).empty()) current->startFile(current->record.url);
-        else app.downloads->start(current->record.url, current->record.url, current->apart(), current->offTheRecord);
+        else app.downloads->start(current->record.url, current->record.url, current->apart(), current->offTheRecord, current->container);
         return;
     }
 

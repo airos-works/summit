@@ -22,6 +22,7 @@
 #include "Palette.h"
 #include "core/OwnConnections.h"
 #include "core/Shortcuts.h"
+#include "Containers.h"
 #include "Extensions.h"
 #include "ExtensionSidebar.h"
 #include "ExtensionCommands.h"
@@ -206,6 +207,14 @@ bool Window::create(const WindowSession* session)
             // Without a last use and a title (session()): its site had not answered.
             if ((i < session->lastUsed.size() && session->lastUsed[i] > 0) || !added->record.title.empty() || added->record.closedPlace)
                 added->answeredURL = added->record.url;
+            if (!privateMode) {
+                const auto& place = added->record.closedPlace;
+                const auto id = place ? place->container : i < session->containers.size() ? session->containers[i] : 0;
+                // Kept where there are no containers: its page does not come with other cookies (withoutContainer).
+                added->container = app.containers ? app.containers->known(id) : id;
+                // A page that comes back is not moved by a site's rule.
+                added->placed = place || !added->record.sessionState.empty();
+            }
             ids.push_back(added->id);
         }
         strip.Load(*session, ids);
@@ -252,6 +261,7 @@ WindowSession Window::session() const
         if (waits) value.title.clear();
         result.tabs.push_back(std::move(value));
         result.lastUsed.push_back(waits ? 0 : item->lastUsed);
+        result.containers.push_back(item->container);
         if (result.pinTargets.size() < result.pinned) {
             result.pinTargets.push_back(item->unrecorded() && !privateMode ? std::string() : item->pinTarget);
             result.pinTitles.push_back(item->pinTitle);
@@ -315,11 +325,14 @@ void Window::insertTab(std::unique_ptr<Tab> created, Tab* opener)
     app.publish(*this);
 }
 
-Tab* Window::open(PageRecord data, bool activate, WKPageConfigurationRef config, Tab* opener)
+Tab* Window::open(PageRecord data, bool activate, WKPageConfigurationRef config, Tab* opener, std::optional<uint32_t> container)
 {
+    const bool back = !!data.closedPlace;
+    if (!container) container = back ? data.closedPlace->container : opener ? opener->container : 0;
+    if (privateMode) container = 0;
     if (compact && !tabs.empty()) {
         if (auto& home = tabHome(); &home != this) {
-            auto* opened = home.open(std::move(data), activate, config, opener);
+            auto* opened = home.open(std::move(data), activate, config, opener, container);
             if (activate) {
                 if (IsIconic(home.hwnd)) ShowWindow(home.hwnd, SW_RESTORE);
                 SetForegroundWindow(home.hwnd);
@@ -329,6 +342,8 @@ Tab* Window::open(PageRecord data, bool activate, WKPageConfigurationRef config,
     }
     auto created = std::make_unique<Tab>(*this, std::move(data));
     auto* added = created.get();
+    if (*container) added->container = app.containers ? app.containers->known(*container) : *container;
+    added->placed = back;
     // A closed tab, or a copy of another.
     if (added->record.closedPlace) added->answeredURL = added->record.url;
     else if (opener && !added->record.sessionState.empty()) added->answeredURL = opener->answeredURL;
@@ -740,7 +755,7 @@ void Window::command(unsigned id)
     case NewBookmarkFolder: makeBookmarkFolder(*this); break;
     case BookmarksBar: app.showBookmarksBar(!profile.showBookmarksBar); break;
     case BarMore: openBarEntry(id, false); break;
-    case NewTab: open(); break;
+    case NewTab: open({}, true, nullptr, nullptr, app.containers && !privateMode ? app.containers->forNewTab() : 0); break;
     case CloseTab: closeByUser(tab()); break;
     case UndoClose:
         // Just closed: back to its place, group and split view.
@@ -963,7 +978,7 @@ void Window::command(unsigned id)
             else if (app.busyTabs) app.busyTabs->command(chosen);
             break;
         }
-        if (cleanedCommand(id) || (app.sinceLastVisit && app.sinceLastVisit->command(id, tab()))) break;
+        if (cleanedCommand(id) || containerCommand(id) || (app.sinceLastVisit && app.sinceLastVisit->command(id, tab()))) break;
         if (id >= CloseUnused && id < CloseUnused + std::size(kCloseUnusedChoices)) {
             profile.tabPreferences.closeUnusedHours = kCloseUnusedChoices[id - CloseUnused];
             for (auto& window : app.windows) window->scheduleCleanUp();
@@ -1454,7 +1469,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             }
             return 0;
         }
-        if (focusKey && !focusInStrip && reinterpret_cast<HWND>(w) == hwnd && (barContextMenu({}, true) || spaceContextMenu({}, true))) return 0;
+        if (focusKey && !focusInStrip && reinterpret_cast<HWND>(w) == hwnd && (barContextMenu({}, true) || spaceContextMenu({}, true) || containerButtonMenu(unsigned(focusKey)))) return 0;
         if ((focusKey == Back || focusKey == Forward) && !focusInStrip && reinterpret_cast<HWND>(w) == hwnd) {
             stepsMenu(unsigned(focusKey));
             return 0;
@@ -1577,7 +1592,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (msg == WM_LBUTTONUP && splitMouse(msg, point)) return 0;
         if (barMouse(msg, point)) return 0;
         if (stripMouse(msg, point)) return 0;
-        if (msg == WM_RBUTTONUP && (barContextMenu(point, false) || spaceContextMenu(point, false))) return 0;
+        if (msg == WM_RBUTTONUP && (barContextMenu(point, false) || spaceContextMenu(point, false) || containerButtonMenu(hit(point)))) return 0;
         // A pane without a page has no window of its own.
         if (const auto* shown = shownTiling(); shown && PtInRect(&pageRect, point))
             for (auto id : shown->Tabs())
@@ -1699,6 +1714,8 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             std::erase_if(closed, [](const auto& page) { return page.url.empty() || page.url == "summit:home"; });
             const bool several = closed.size() > 1;
             app.profile.RecordClosedSession(std::move(closed), several, several ? 0 : 512);
+            if (app.containers)
+                for (const auto& tab : tabs) app.containers->tabClosed(tab->container);
         }
         app.sharedTabs.Leave(id);
         closing = true;
