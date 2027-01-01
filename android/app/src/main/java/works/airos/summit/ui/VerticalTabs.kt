@@ -295,7 +295,7 @@ private fun PinnedTile(browser: Browser, tab: Tab, current: Boolean, modifier: M
     ) {
       Box {
         TabGlyph(tab, tab.displayTitle.take(1).uppercase())
-        if (tab.leftPin) LeftPinDot()
+        if (tab.leftPin) LeftPinDot(Modifier.offset(5.dp, (-1).dp))
       }
       if (tab.capture != 0) CaptureMark(tab, Modifier.align(Alignment.TopEnd).padding(3.dp).size(12.dp))
       else if (tab.playingAudio) {

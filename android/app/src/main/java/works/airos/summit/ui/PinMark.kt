@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -28,7 +29,7 @@ internal const val NOT_ON_PIN = "not on its pinned page"
 @Composable
 internal fun BoxScope.LeftPinDot(modifier: Modifier = Modifier) {
   val colors = MaterialTheme.colorScheme
-  Box(modifier.align(Alignment.TopEnd).size(9.dp).background(colors.tertiary, CircleShape).border(1.dp, colors.surface, CircleShape))
+  Box(modifier.align(Alignment.TopEnd).offset(4.dp, (-3).dp).size(9.dp).background(colors.tertiary, CircleShape).border(1.dp, colors.surface, CircleShape))
 }
 
 /** The icon of a pinned tab: with the mark, a tap on it goes back to the pinned page. */
