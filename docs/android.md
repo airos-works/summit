@@ -596,7 +596,8 @@ profile format matches the compiler's.
 - **Archived tabs** (#741). *Archive tabs not used for* in Settings › Tabs
   and appearance (off, 8 hours to 30 days) closes tabs by the shared rules
   ([tab discarding](tab-discarding.md)); pinned, playing and private tabs and
-  tabs in containers stay. A space can have a time of its own (#1361): **Archive
+  tabs of a container with its own history stay. One of another container opens
+  in it again. A space can have a time of its own (#1361): **Archive
   unused tabs** in its **Space options**. It goes with the space to the
   other devices. The message offers Undo, and the last
   2000 are in **Archived tabs**, there and at the top of History (#1355): by
@@ -770,8 +771,8 @@ plays or records stays where it is.
 **Close unpinned tabs** in **Space options** closes the other tabs of the space
 (#1356). The one on show stays, and so does one that plays sound, uses the
 camera or microphone, sends a file or still waits for its site. Undo brings them
-back. Until then they are in **Archived tabs**, except those of a container,
-which are in **Recently closed** only. All three are commands of the address
+back. Until then they are in **Archived tabs**, except those of a container
+with its own history, which are in **Recently closed** only. All three are commands of the address
 field too.
 
 **Lock this space…** in **Space options** (#1377) hides its tabs and pins until the

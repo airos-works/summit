@@ -112,6 +112,7 @@ static std::vector<summit::HygieneTab> HygieneTabs(const std::string& list)
         entry.capturing = tab.value("capturing", false);
         entry.shown = tab.value("shown", false);
         entry.space = tab.value("space", "");
+        entry.container = tab.value("container", 0u);
         tabs.push_back(std::move(entry));
     }
     return tabs;
@@ -149,7 +150,7 @@ TABS_JNI(void, recordArchived)(JNIEnv* env, jclass, jstring list)
 {
     std::vector<summit::CleanedTab> pages;
     for (const auto& page : List(ToString(env, list)))
-        pages.emplace_back(page.value("url", ""), page.value("title", ""), page.value("space", ""), 0, Record(page));
+        pages.emplace_back(page.value("url", ""), page.value("title", ""), page.value("space", ""), page.value("container", 0u), Record(page));
     std::lock_guard lock(gLock);
     gProfile.RecordCleanedTabs(std::move(pages), summit::TabUseNow());
 }
@@ -166,6 +167,7 @@ TABS_JNI(jstring, archived)(JNIEnv* env, jclass)
     for (const auto& page : archive.tabs) {
         const auto space = page.closedPlace ? page.closedPlace->space : std::string();
         pages.push_back({ { "id", summit::ArchiveID(page) }, { "url", page.url }, { "title", page.title }, { "time", page.visited },
+            { "container", summit::ContainerOf(page) },
             { "space", summit::HasSpace(archive.spaces, space) ? summit::ResolveSpace(archive.spaces, space).id : "" },
             { "known", summit::HasSpace(archive.spaces, space) } });
     }

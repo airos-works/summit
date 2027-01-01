@@ -84,7 +84,7 @@ internal fun ArchivedTabsScreen(browser: Browser, onOpen: () -> Unit, onDone: ()
           }.padding(start = 16.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
               Text(page.title.ifBlank { page.url }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-              Text(listOfNotNull(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(page.time * 1000)), spaces[page.space]?.name,
+              Text(listOfNotNull(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(page.time * 1000)), spaces[page.space]?.name, page.container?.title,
                 SummitCore.shortAddress(page.url)).joinToString(" · "),
                 maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
