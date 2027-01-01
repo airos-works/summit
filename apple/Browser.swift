@@ -929,7 +929,7 @@ final class Browser: NSObject, ObservableObject {
               tab.dialog == nil, tab.fieldPrompt == nil, resend?.tab !== tab, view.cameraCaptureState == .none,
               view.microphoneCaptureState == .none else { return false }
         #if os(macOS)
-        guard !view.summitAudible, !view.summitPictureInPicture(),
+        guard view.summitInspector?.isConnected != true, !view.summitAudible, !view.summitPictureInPicture(),
               view.summitDisplayCapture() == 0, view.summitSystemAudioCapture() == 0 else { return false }
         #endif
         return !paused.contains { $0.view === view } && !pending.keys.contains { $0.webView === view }

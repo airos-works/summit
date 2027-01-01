@@ -52,6 +52,7 @@ if [[ $sdk == macosx ]]; then
         ditto "$item" "$frameworks/$(basename "$item")"
     done
     test -f "$frameworks/WebKit.framework/WebKit"
+    test -s "$frameworks/WebInspectorUI.framework/Resources/Main.html"
     # On a clean build Xcode can finish these frameworks before installing
     # jsc, libWebKitSwift and the XPC services. Verify the helpers and seal
     # only the staged development frameworks, leaving service entitlements
@@ -94,7 +95,7 @@ VERIFY
     grep -Fq '/System/Library/Frameworks/WebKit.framework/WebKit ' <<< "$dependencies"
     if [[ -e "$bundle/Summit.app/Frameworks/WebKit.framework" ]] ||
         grep -Eq 'PrivateFrameworks|@rpath/WebKit.framework' <<< "$dependencies" ||
-        strings "$executable" | grep -E 'summitApplyPreferences|summitExcludeRuleLists|summitEngineIdentity|^(_webView:getContextMenuFromProposedMenu:forElement:userInfo:completionHandler:|_setAllowsPictureInPictureMediaPlayback:|_mediaMutedState|_setPageMuted:|_webProcessIdentifier|_isPlayingAudio|_isPictureInPictureActive|_displayCaptureState|_systemAudioCaptureState)$'; then
+        strings "$executable" | grep -E 'summitApplyPreferences|summitExcludeRuleLists|summitEngineIdentity|^(_webView:getContextMenuFromProposedMenu:forElement:userInfo:completionHandler:|_inspector|_mainFrame|_setDeveloperExtrasEnabled:|showMainResourceForFrame:|_setAllowsPictureInPictureMediaPlayback:|_mediaMutedState|_setPageMuted:|_webProcessIdentifier|_isPlayingAudio|_isPictureInPictureActive|_displayCaptureState|_systemAudioCaptureState)$'; then
         echo "Unexpected private dependency in $sdk" >&2
         exit 1
     fi

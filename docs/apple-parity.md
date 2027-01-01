@@ -218,7 +218,7 @@ between windows still need separate checks.
 ## Address field commands
 
 Of the 80 browser commands in `src/core/Commands.cpp` referenced by
-`src/ui/BrowserWindowCommands.cpp`, 64 have an address field entry and
+`src/ui/BrowserWindowCommands.cpp`, 66 have an address field entry and
 handler on Mac. This count includes Settings, whose title comes from a
 macro. It excludes settings subpages, calculations and quick-create
 addresses. It measures source coverage. Availability depends on the
@@ -231,15 +231,26 @@ selection on a loaded document without overwriting the system clipboard.
 
 Clear History in the address field asks before clearing the profile's
 history and recently closed tabs. Test cancellation first. The remaining
-16 command IDs fall into these groups.
+14 command IDs fall into these groups.
 
 | Area | Missing from the address field |
 | --- | --- |
 | Windows and tabs | New Live Folder |
 | Privacy and routing | New Private Window with Tor, New Tor Connection for This Site, Lock Private Windows, Privacy Report |
 | Page actions | Translate Page, Read Aloud, Page Tweaks |
-| Development | View Page Source, Developer Tools, Responsive Design Mode, Task Manager |
+| Development | Responsive Design Mode, Task Manager |
 | Data and sites | Import from Another Browser, Add Search Engine, Show Feeds, Install as App |
+
+## Developer tools
+
+The Mac **Develop** menu uses the bundled Web Inspector in a regular
+tab. **View Page Source** opens the main frame's loaded resource in
+Sources. The air/OS source viewer has a separate window. Compare opening
+the inspector on a tiled page, docking on different sides, switching
+between windows, selecting an element, viewing the console and inspecting
+a page after it navigates. Private pages, Reader and Sync authorization
+pages are excluded from the Mac commands. Check developer extensions
+and responsive design separately.
 
 ## Page capture
 

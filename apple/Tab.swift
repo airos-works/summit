@@ -21,6 +21,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     }
     #if os(macOS)
     @Published var sound = TabSound()
+    private(set) var pageContainer: NSView?
     var soundRetry: Task<Void, Never>?
     #endif
     @Published var title = ""
@@ -143,6 +144,13 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         #endif
         #if os(macOS)
         web.allowsMagnification = true
+        // WebKit docks its inspector as a sibling of the inspected view.
+        // SwiftUI can replace a host on every tab switch or split change.
+        // Keep both views together when the tab moves to a new host.
+        let container = NSView(frame: web.frame)
+        web.autoresizingMask = [.width, .height]
+        container.addSubview(web)
+        pageContainer = container
         #endif
         #if DEBUG
         web.isInspectable = !hidden
@@ -259,6 +267,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         #endif
         #if os(macOS)
         browser?.cards.drop(document)
+        if existingView?.summitInspector?.isConnected == true { existingView?.summitInspector?.close() }
         if browser?.pageEditor?.tab === self { browser?.pageEditor?.close(returnFocus: false) }
         #endif
         pendingLoad?.cancel()
@@ -272,6 +281,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         existingView?.uiDelegate = nil
         existingView = nil
         #if os(macOS)
+        pageContainer = nil
         if soundRetry != nil { applyTabSound() }
         updateAudible()
         #endif
@@ -619,6 +629,10 @@ extension Tab: WKNavigationDelegate {
         use.navigated()
         #if os(macOS)
         browser?.focusSubmittedPage(self)
+        if let url = webView.url, SummitCore.isSyncAuthorization(url.absoluteString) {
+            webView.summitInspector?.close()
+            webView.configuration.preferences.summitDeveloperExtras(false)
+        }
         browser?.cards.drop(document)
         if browser?.pageEditor?.tab === self { browser?.pageEditor?.close(returnFocus: false) }
         findText = ""

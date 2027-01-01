@@ -409,6 +409,13 @@ closes. On HTTPS
 pages, Settings stores camera and microphone choices for the exact origin.
 Private tabs keep saved refusals and always ask before granting access.
 
+On Mac, choose **Develop → View Page Source** (⌘U) on a regular page.
+The bundled inspector opens the main frame's original resource. Compare
+it with the live DOM in Elements after a script edits the page. **Developer
+Tools** (⇧⌘I), **Show JavaScript Console** (⌥⌘J) and **Select Element**
+(⌥⌘I) act on the focused pane. These commands leave remote inspection
+unchanged. Close the inspector before unloading that tab.
+
 On Mac, right-click a tab and choose **Mute Tab** to silence its whole
 page. **Mute Site** applies to all windows and survives a restart. It
 matches the host, including its www variant. Try **Unmute Tab** on one

@@ -3,6 +3,23 @@
 
 #import <TargetConditionals.h>
 #if TARGET_OS_OSX
+// The inspector and frame handle belong to the bundled engine. Keep
+// these selectors out of the system WebKit build on iPhone and iPad.
+@protocol SummitInspector <NSObject>
+@property(nonatomic, readonly) BOOL isVisible;
+@property(nonatomic, readonly) BOOL isConnected;
+- (void)show;
+- (void)showConsole;
+- (void)showMainResourceForFrame:(NSObject * _Nonnull)frame NS_SWIFT_NAME(showSource(_:));
+- (void)toggleElementSelection;
+- (void)close;
+@end
+
+@interface WKWebView (SummitInspection)
+@property(nonatomic, readonly, nullable) id<SummitInspector> _inspector NS_SWIFT_NAME(summitInspector);
+@property(nonatomic, readonly, nullable) NSObject *_mainFrame NS_SWIFT_NAME(summitMainFrame);
+@end
+
 // Cocoa SPI from the bundled WebKit. The system iOS build has no
 // access to process IDs, so it uses the mobile budget and OS warnings.
 @interface WKWebView (SummitMemory)
@@ -31,6 +48,7 @@
 // Implemented by the matching Summit build of WebKit.
 @interface WKPreferences (Summit)
 - (void)summitApplyPreferences;
+- (void)_setDeveloperExtrasEnabled:(BOOL)enabled NS_SWIFT_NAME(summitDeveloperExtras(_:));
 - (void)_setAllowsPictureInPictureMediaPlayback:(BOOL)allowed NS_SWIFT_NAME(summitAllowPicture(_:));
 @end
 

@@ -802,6 +802,62 @@ extension Browser {
         print("Small windows verified focus, pin, session exclusion, new contexts, live move, history and private routing")
     }
 
+    private func checkInspector(port: UInt16) async throws {
+        let start = active!
+        let page = newTab()
+        let web = page.view
+        web.isInspectable = false // Exercise the Release configuration.
+        defer {
+            web.summitInspector?.close()
+            select(start)
+            close(page)
+            bringForward()
+        }
+        page.open("http://127.0.0.1:\(port)/tile/1")
+        for _ in 0..<240 {
+            if web.window != nil, web.title == "Page 1", page.canExport { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard page.canInspect, page.canExport, let inspector = web.summitInspector,
+              !inspector.isConnected, web.summitMainFrame != nil else { throw CocoaError(.fileReadUnknown) }
+        let document = page.document
+        page.inspect(.source)
+        for _ in 0..<300 {
+            if inspector.isVisible { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard inspector.isVisible, inspector.isConnected, !web.isInspectable, page.document == document else {
+            print("Local inspector failed to show the main resource", inspector.isVisible, inspector.isConnected)
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let parent = web.superview
+        guard let parent, parent.window != nil else { throw CocoaError(.fileReadUnknown) }
+        page.inspect(.console)
+        select(start)
+        for _ in 0..<100 {
+            if web.window == nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard !page.canInspect, !canUnload(page) else { throw CocoaError(.fileReadCorruptFile) }
+        select(page)
+        for _ in 0..<100 {
+            if web.window != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard web.window != nil, web.superview === parent, inspector.isConnected, inspector.isVisible else {
+            print("Inspector or inspected page lost its host across a tab switch")
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        inspector.close()
+        select(start)
+        for _ in 0..<100 {
+            if !inspector.isConnected && canUnload(page) { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard !inspector.isConnected, canUnload(page) else { throw CocoaError(.fileReadCorruptFile) }
+        print("Local Web Inspector opened without remote inspection, protected its tab and disconnected")
+    }
+
     private func checkWindowTransfers(port: UInt16) async throws {
         func waitFor(_ label: String, _ condition: () -> Bool) async throws {
             for _ in 0..<300 {
@@ -2121,6 +2177,7 @@ extension Browser {
             #if os(macOS)
             try await checkWindowTransfers(port: port)
             try await checkSmallWindows(port: port)
+            try await checkInspector(port: port)
             #endif
         }
         catch {

@@ -7,6 +7,7 @@ import WebKit
 private struct WebSurface: NSViewRepresentable {
     let web: WKWebView
     var pane: Tab?
+    var container: NSView?
     final class Coordinator {
         var monitor: Any?
         deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
@@ -27,7 +28,7 @@ private struct WebSurface: NSViewRepresentable {
         return coordinator
     }
     func makeNSView(context: Context) -> WebHost { WebHost() }
-    func updateNSView(_ host: WebHost, context: Context) { host.page = web }
+    func updateNSView(_ host: WebHost, context: Context) { host.page = container ?? web }
 }
 #else
 private struct WebSurface: UIViewRepresentable {
@@ -46,7 +47,7 @@ private typealias PlatformHost = NSView
 private typealias PlatformHost = UIView
 #endif
 private final class WebHost: PlatformHost {
-    var page: WKWebView? {
+    var page: PlatformHost? {
         didSet {
             if oldValue !== page, oldValue?.superview === self { oldValue?.removeFromSuperview() }
             attach()
@@ -478,6 +479,10 @@ private struct Chrome: View {
             if tab.existingView != nil && tab.failure == nil { available.append("picture-in-picture") }
             if !tab.loading && tab.failure == nil { available += ["find-selection", "jump-to-selection", "find-replace"] }
             if tab.canExport { available += ["save-page", "save-pdf"] }
+            if tab.canInspect {
+                available.append("developer-tools")
+                if tab.canExport { available.append("view-source") }
+            }
             if tab.canExport && browser.captureMode == nil { available += ["capture-visible", "capture-page", "capture-area"] }
             available += ["share", "email-page", "duplicate-tab"]
             available += ["print", "add-reading-list", "copy-address", "copy-clean-link", "copy-markdown"]
@@ -512,6 +517,8 @@ private struct Chrome: View {
             browser.requestWindow?(WindowRequest(hidden: command.identifier == "new-private-window"))
         case "mute-site": tab.toggleSiteMute()
         case "picture-in-picture": tab.togglePicture()
+        case "developer-tools": tab.inspect(.tools)
+        case "view-source": tab.inspect(.source)
         case "new-small-window": browser.openSmallWindow()
         case "small-window": browser.smallWindowCommand()
         case "preferences": browser.panel = .settings
@@ -740,8 +747,8 @@ private struct PageContent: View {
                 }
             }
         } else if !tab.address.isEmpty || tab.existingView != nil {
-            WebSurface(web: tab.view, pane: tiled ? tab : nil)
-                #if os(macOS)
+            #if os(macOS)
+            WebSurface(web: tab.view, pane: tiled ? tab : nil, container: tab.pageContainer)
                 // Each web view owns its meter, even in a split or with
                 // the toolbar hidden. Never reserve space in the stack.
                 .overlay(alignment: .top) {
@@ -760,9 +767,10 @@ private struct PageContent: View {
                             .accessibilityRepresentation { ProgressView("Loading page", value: tab.progress) }
                     }
                 }
-                #else
+            #else
+            WebSurface(web: tab.view, pane: tiled ? tab : nil)
                 .simultaneousGesture(TapGesture().onEnded { if tiled && browser.active !== tab { browser.select(tab) } })
-                #endif
+            #endif
         } else {
             StartPage(browser: browser, tab: tab)
         }
@@ -1534,6 +1542,9 @@ struct BrowserCommands: Commands {
         }
         CommandGroup(replacing: .printItem) {
             Button("Print…") { if let browser { printPage(browser.active.view) } }.keyboardShortcut("p")
+        }
+        CommandMenu("Develop") {
+            if let tab = browser?.active { DeveloperActions(tab: tab) }
         }
         #endif
         CommandMenu("Bookmarks") {
