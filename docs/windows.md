@@ -624,7 +624,9 @@ A container's tabs keep cookies, site storage, the HTTP cache and connections of
 
 * **Opening tabs in one**: **New container tab** in the Summit menu and in the menu of the strip, a right click on the
   **+** button (or the menu key on it), and **Open Link in** in a page's menu. Links, pop-ups, duplicates, split views
-  and downloads stay in the page's container, and a session comes back in its containers.
+  and downloads stay in the page's container, and a session comes back in its containers. A window that a page opens
+  for a site with a rule follows the rule. With an engine that has `WKSummitNeedsEngineWindow`
+  (`engine/windows/new-window.patch`), a window opened from a sandboxed frame stays in the page's container instead.
 * **How a container tab looks**: a dot of the container's colour at the tab's icon, a ring for a temporary container, and
   its name before the address. That name is a button with the tab's container menu. Screen readers hear the container
   with the tab's name.
@@ -684,7 +686,8 @@ Private and Tor windows take no part. The code is `windows/DeviceTabs.cpp`; its 
 folder of GitHub or GitLab pull requests or issues below the vertical tabs (#737). What it lists and when it asks is in
 [live-folders.md](live-folders.md).
 
-* Click a row to go to its tab or open one. Ctrl+click, the middle button and Ctrl+Enter open it in the background.
+* Click a row to go to its tab or open one; a tab that is off the record is left alone. Ctrl+click, the middle button
+  and Ctrl+Enter open it in the background.
 * From the tabs, Tab goes to the folders; the arrow keys, Enter, Left and Right work there, and Esc goes to the page.
 * The menu of a row or folder refreshes, edits and removes it.
 * **Hide drafts** leaves out pull requests that are drafts. A folder can also show the newest entries of a feed that
