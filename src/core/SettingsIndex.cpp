@@ -75,6 +75,7 @@ const std::vector<Setting> kSettings {
     {"pop-ups-tabs", "Open pop-up windows as tabs", "general", "popups, window.open, new window, sized window", All4, "", "", "", "", "tabs"},
     {"small-windows-above", "Keep small windows above other windows", "general", "always on top, stay on top, float, mini window, pin window", All4, "", "", "", "", "tabs"},
     {"small-window-hours", "Close small windows not used for", "general", "mini window, little window, auto close", 0, "", "", "", "", "tabs"},
+    {"reader-look", "Reader appearance", "general", "reader mode, article, sepia, font, text size, width, theme", 0, "", "", "", "", "appearance"},
     {"never-suggest", "Sites never suggested", "privacy", "address field, suggestions, hide site, autocomplete", 0},
     {"space-locks", "Lock spaces", "privacy", "locked space, password, hide space, screen lock, minutes without input", 0},
     {"links-outside", "Open links from other applications in", "general", "external links, new window, private window, small window, mini window", L | W, "", "", "", "", "tabs"},

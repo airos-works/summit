@@ -722,6 +722,30 @@ static void LaterSettings()
     a.run(drive);
     CHECK(pa.sidebarSide == "left" && pa.neverSuggest.empty());
 
+    // A site's tweaks (#1362) and Reader's look (#1366). An older version writes
+    // its part of the tweaks, and removes the site without the newer part.
+    summit::PageTweak tweak;
+    tweak.dark = true;
+    tweak.tint = "#ff0000";
+    pa.pageTweaks["a.test"] = tweak;
+    tweak.dark = false;
+    tweak.off = true;
+    pa.pageTweaks["b.test"] = tweak;
+    pa.readerLook.theme = "sepia";
+    a.run(drive);
+    b.run(drive);
+    CHECK(pb.pageTweaks == pa.pageTweaks && pb.pageTweaks.size() == 2 && pb.readerLook.theme == "sepia");
+    Client older;
+    older.groups = Preferences;
+    older.run(drive);
+    older.data.profile.pageTweaks.clear();
+    Rename(drive, older, "s/pageTweakLooks/", "s/pageTweakThings/");
+    older.run(drive);
+    Rename(drive, older, "s/pageTweakThings/", "s/pageTweakLooks/");
+    a.run(drive);
+    b.run(drive);
+    CHECK(pa.pageTweaks.size() == 1 && pa.pageTweaks.contains("b.test") && pb.pageTweaks == pa.pageTweaks);
+
     // The hours go with the space.
     summit::SpaceContainers none;
     CHECK(summit::RemoveSpace(pa.spaces, none, work));

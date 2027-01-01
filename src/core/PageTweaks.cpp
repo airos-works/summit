@@ -135,7 +135,7 @@ bool ValidTweakScript(std::string_view source)
 
 std::string TweakProgram(const PageTweak& tweak, const std::string& host, bool privateWindow, bool restricted)
 {
-    if (restricted || !tweak.runScript || (privateWindow && !tweak.runInPrivate)
+    if (restricted || tweak.off || !tweak.runScript || (privateWindow && !tweak.runInPrivate)
         || tweak.script.empty() || !ValidTweakScript(tweak.script) || host.empty()
         || PageTweakHost("https://" + host + "/") != host) return {};
     // Check again inside the document. A navigation can have committed
@@ -150,6 +150,14 @@ std::string TweakProgram(const PageTweak& tweak, const std::string& host, bool p
 
 PageTweak SanitizedTweak(PageTweak tweak)
 {
+    const auto percent = [](int value, int least) { return value >= least && value <= kMaximumTweakColor ? value : 100; };
+    tweak.contrast = percent(tweak.contrast, kMinimumTweakColor);
+    tweak.brightness = percent(tweak.brightness, kMinimumTweakColor);
+    tweak.saturation = percent(tweak.saturation, 0);
+    tweak.tint = Lower(tweak.tint);
+    if (tweak.tint.size() != 7 || tweak.tint[0] != '#' || tweak.tint.find_first_not_of("0123456789abcdef", 1) != std::string::npos) tweak.tint.clear();
+    tweak.tintStrength = tweak.tint.empty() ? 30 : std::clamp(tweak.tintStrength, kMinimumTweakTint, kMaximumTweakTint);
+    if (tweak.letterCase != "upper" && tweak.letterCase != "lower") tweak.letterCase.clear();
     tweak.font = TweakFontFamily(tweak.font);
     tweak.textSize = TweakTextSize(tweak.textSize);
     tweak.css = SanitizeTweakCSS(tweak.css);
@@ -172,8 +180,10 @@ std::string DarkPageRules(const std::string& root)
         + root + " video, " + root + " ::backdrop { -apple-color-filter: none !important; }\n";
 }
 
-std::string PageTweakStyleSheet(const PageTweak& tweak)
+std::string PageTweakStyleSheet(const PageTweak& wanted)
 {
+    if (wanted.off) return {};
+    const auto tweak = SanitizedTweak(wanted);
     std::string sheet;
     if (tweak.dark) {
         // Colours are inverted in lightness when painted (hues stay;
@@ -192,6 +202,19 @@ std::string PageTweakStyleSheet(const PageTweak& tweak)
             + "@media not (prefers-color-scheme: dark) {\n"
             + DarkPageRules(":root:not(:has(meta[name=\"color-scheme\" i][content*=\"dark\" i]:not([content*=\"light\" i])))") + "}\n";
     }
+    // On the root a filter leaves fixed boxes in their place.
+    std::string filter;
+    for (const auto& [name, value] : { std::pair { "brightness", tweak.brightness }, { "contrast", tweak.contrast }, { "saturate", tweak.saturation } })
+        if (value != 100) filter += std::string(" ") + name + "(" + std::to_string(value) + "%)";
+    if (!filter.empty()) sheet += "@media screen { :root { filter:" + filter + " !important; } }\n";
+    if (!tweak.tint.empty())
+        sheet += "@media screen { :root::after { content: \"\" !important; display: block !important; position: fixed !important; inset: 0 !important; width: auto !important;"
+                 " height: auto !important; margin: 0 !important; transform: none !important; visibility: visible !important; pointer-events: none !important;"
+                 " z-index: 2147483647 !important; -apple-color-filter: none !important; background: " + tweak.tint + " !important; opacity: "
+            + (tweak.tintStrength < 10 ? "0.0" : "0.") + std::to_string(tweak.tintStrength) + " !important; } }\n";
+    if (!tweak.letterCase.empty())
+        sheet += "body, body :not(pre, code, kbd, samp, tt, var, math, math *, input, textarea, [contenteditable], [contenteditable] *) { text-transform: "
+            + tweak.letterCase + "case !important; }\n";
     if (const auto family = TweakFontFamily(tweak.font); !family.empty()) {
         // Not code, maths or icon fonts (Font Awesome, Material Symbols...).
         sheet += "body, body :not(pre, code, kbd, samp, tt, var, math, math *, i, svg, svg *, [class*=\"icon\" i], "
@@ -208,6 +231,7 @@ std::string PageTweakStyleSheet(const PageTweak& tweak)
 PageTweakScriptParts PageTweakScripts(const PageTweak& tweak)
 {
     PageTweakScriptParts scripts;
+    if (tweak.off) return scripts;
     if (tweak.allowCopy) {
         // The page's listeners still hear of these events (its editors
         // keep working, as do the browser's own), but cannot cancel them:
@@ -307,6 +331,72 @@ std::optional<PageTweak> PageTweakFromJson(const nlohmann::json& item)
         && ValidTweakScript(script->get_ref<const std::string&>())) tweak.script = script->get<std::string>();
     if (auto css = item.find("css"); css != item.end() && css->is_string()) tweak.css = SanitizeTweakCSS(css->get<std::string>());
     return tweak;
+}
+
+nlohmann::json PageTweakLookJson(const PageTweak& tweak)
+{
+    if (tweak.NewEmpty()) return nullptr;
+    nlohmann::json item = nlohmann::json::object();
+    if (!tweak.OldEmpty()) item["base"] = true;
+    if (tweak.off) item["off"] = true;
+    if (!tweak.tint.empty()) {
+        item["tint"] = tweak.tint;
+        item["tintStrength"] = tweak.tintStrength;
+    }
+    if (tweak.contrast != 100) item["contrast"] = tweak.contrast;
+    if (tweak.brightness != 100) item["brightness"] = tweak.brightness;
+    if (tweak.saturation != 100) item["saturation"] = tweak.saturation;
+    if (!tweak.letterCase.empty()) item["letterCase"] = tweak.letterCase;
+    return item;
+}
+
+void ReadPageTweakLook(const nlohmann::json& item, PageTweak& tweak)
+{
+    if (!item.is_object()) return;
+    const auto number = [&](const char* key, int& field) {
+        if (auto value = item.find(key); value != item.end() && value->is_number_integer()) field = static_cast<int>(std::clamp<int64_t>(value->get<int64_t>(), -1, 1000));
+    };
+    const auto text = [&](const char* key, std::string& field) {
+        if (auto value = item.find(key); value != item.end() && value->is_string()) field = value->get<std::string>();
+    };
+    if (auto off = item.find("off"); off != item.end() && off->is_boolean()) tweak.off = off->get<bool>();
+    text("tint", tweak.tint);
+    text("letterCase", tweak.letterCase);
+    number("tintStrength", tweak.tintStrength);
+    number("contrast", tweak.contrast);
+    number("brightness", tweak.brightness);
+    number("saturation", tweak.saturation);
+    tweak = SanitizedTweak(std::move(tweak));
+}
+
+std::string WritePageTweakFile(const std::string& host, const PageTweak& tweak)
+{
+    auto item = PageTweakJson(tweak);
+    if (auto look = PageTweakLookJson(tweak); look.is_object()) {
+        look.erase("base");
+        look.erase("off");
+        item.update(look);
+    }
+    return nlohmann::json { { "summitPageTweaks", 1 }, { "host", host }, { "tweaks", std::move(item) } }.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) + "\n";
+}
+
+std::optional<PageTweakFile> ReadPageTweakFile(std::string_view text)
+{
+    if (text.size() > kMaximumPageTweakFile) return std::nullopt;
+    if (text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
+    // Nothing in such a file is nested deeper.
+    const auto file = nlohmann::json::parse(text, [](int depth, nlohmann::json::parse_event_t, nlohmann::json&) { return depth <= 4; }, false);
+    if (!file.is_object()) return std::nullopt;
+    const auto version = file.find("summitPageTweaks"), host = file.find("host"), tweaks = file.find("tweaks");
+    if (version == file.end() || !version->is_number_integer() || *version != 1 || host == file.end() || !host->is_string() || tweaks == file.end()) return std::nullopt;
+    PageTweakFile read { PageTweakHost("https://" + host->get<std::string>() + "/"), {} };
+    auto tweak = PageTweakFromJson(*tweaks);
+    if (read.host.empty() || read.host != host->get_ref<const std::string&>() || !tweak) return std::nullopt;
+    ReadPageTweakLook(*tweaks, *tweak);
+    tweak->off = tweak->runScript = tweak->runInPrivate = false;
+    if (tweak->Empty()) return std::nullopt;
+    read.tweak = std::move(*tweak);
+    return read;
 }
 
 std::vector<HiddenElementRule> HiddenElementRules(std::string_view filters, const std::string& host)

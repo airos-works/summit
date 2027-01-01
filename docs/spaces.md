@@ -186,6 +186,15 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
   space until the fingers lift or pause for 300 ms; a wheel's sideways notch
   counts by itself.
 
+### Links of a space (#1363)
+
+`src/core/PlaceLinks.h`: **Copy Links** gives the links of a space, a folder of
+pins or a tab group as a nested Markdown list, and **Export Spaces** writes the
+favorites and all spaces as an HTML file of bookmarks that browsers import.
+**Open All** on a folder asks before it opens more than ten pages. User names and
+passwords in addresses are left out, and so are locked spaces; the front end says
+that one was left out.
+
 ### Locked spaces (#1377)
 
 `src/core/SpaceLock.{h,cpp}` has the rules; each front end asks for the

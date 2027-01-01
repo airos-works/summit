@@ -11,9 +11,79 @@
 static int failures = 0;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); ++failures; } } while (0)
 
+// A switch, colours and letter case, and a file (#1362).
+static void Looks()
+{
+    using namespace summit;
+    PageTweak tweak;
+    tweak.dark = true;
+    tweak.textSize = 150;
+    tweak.allowCopy = true;
+    tweak.script = "x()";
+    tweak.runScript = true;
+    tweak.tint = "#FF8800";
+    tweak.tintStrength = 8;
+    tweak.contrast = 120;
+    tweak.saturation = 0;
+    tweak.letterCase = "upper";
+    tweak = SanitizedTweak(tweak);
+    const auto sheet = PageTweakStyleSheet(tweak);
+    CHECK(sheet.find("filter: contrast(120%) saturate(0%) !important") != sheet.npos && sheet.find("background: #ff8800 !important; opacity: 0.08 ") != sheet.npos
+        && sheet.find("text-transform: uppercase") != sheet.npos);
+    PageTweak odd;
+    odd.tint = "red;}";
+    odd.contrast = 900;
+    odd.letterCase = "x;}";
+    CHECK(PageTweakStyleSheet(odd).empty() && SanitizedTweak(odd).Empty());
+
+    // Off: nothing of it, and all kept.
+    auto off = tweak;
+    off.off = true;
+    CHECK(PageTweakStyleSheet(off).empty() && PageTweakScript(off).empty() && off.TextSize() == 100 && tweak.TextSize() == 150 && !off.Empty());
+    CHECK(TweakProgram(off, "a.test", false, false).empty() && !TweakProgram(tweak, "a.test", false, false).empty());
+    PageTweak only;
+    only.off = true;
+    CHECK(only.Empty());
+
+    // In the profile: also after an older version, which writes what it knows,
+    // and without what that removed.
+    Profile profile;
+    PageTweak look;
+    look.letterCase = "lower";
+    profile.pageTweaks = { { "a.test", off }, { "b.test", look } };
+    std::string error;
+    auto file = nlohmann::json::parse(profile.Serialize());
+    CHECK(Profile::FromJSON(file, error).pageTweaks == profile.pageTweaks && error.empty());
+    CHECK(!file["pageTweaks"].contains("b.test") && !file["pageTweaks"]["a.test"].contains("tint"));
+    file["pageTweaks"]["a.test"]["textSize"] = 80;
+    auto read = Profile::FromJSON(file, error);
+    CHECK(read.pageTweaks.at("a.test").textSize == 80 && read.pageTweaks.at("a.test").off && read.pageTweaks.at("a.test").tint == "#ff8800");
+    file["pageTweaks"].erase("a.test");
+    read = Profile::FromJSON(file, error);
+    CHECK(!read.pageTweaks.contains("a.test") && read.pageTweaks.contains("b.test"));
+
+    // The file.
+    const auto text = WritePageTweakFile("a.test", off);
+    const auto imported = ReadPageTweakFile("\xef\xbb\xbf" + text);
+    CHECK(imported && imported->host == "a.test" && !imported->tweak.runScript && !imported->tweak.runInPrivate && !imported->tweak.off && imported->tweak.script == "x()");
+    auto same = tweak;
+    same.runScript = false;
+    CHECK(imported && imported->tweak == same && text.find("runScript") == text.npos);
+    auto forged = nlohmann::json::parse(text);
+    forged["tweaks"]["runScript"] = forged["tweaks"]["runInPrivate"] = forged["runScript"] = true;
+    forged["tweaks"]["css"] = "a { background: url(https://t.test/) }";
+    const auto careful = ReadPageTweakFile(forged.dump());
+    CHECK(careful && !careful->tweak.runScript && !careful->tweak.runInPrivate && careful->tweak.css.find("t.test") == std::string::npos);
+    forged["host"] = "a.test/../b";
+    CHECK(!ReadPageTweakFile(forged.dump()) && !ReadPageTweakFile("") && !ReadPageTweakFile("[]") && !ReadPageTweakFile("{\"summitPageTweaks\":1}")
+        && !ReadPageTweakFile("{\"summitPageTweaks\":2,\"host\":\"a.test\",\"tweaks\":{\"dark\":true}}") && !ReadPageTweakFile(WritePageTweakFile("a.test", {}))
+        && !ReadPageTweakFile(std::string(kMaximumPageTweakFile + 1, ' ')) && !ReadPageTweakFile(std::string(100000, '[')));
+}
+
 int main()
 {
     using namespace summit;
+    Looks();
     // Hosts.
     CHECK(PageTweakHost("https://WWW.Example.com:8443/a?b#c") == "www.example.com");
     CHECK(PageTweakHost("http://user:pw@news.example.org/") == "news.example.org");

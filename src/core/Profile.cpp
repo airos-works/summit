@@ -675,7 +675,7 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
 }
 
 // Synced settings that a version from before 25 December 2026 drops from the file.
-static constexpr const char* kLaterSettings[] = { "spaceHours", "neverSuggest", "sidebarSide", "smallWindowHours" };
+static constexpr const char* kLaterSettings[] = { "spaceHours", "neverSuggest", "sidebarSide", "smallWindowHours", "pageTweakLooks", "readerLook" };
 static std::string NewerSettings(const json& document);
 // Pinned tabs (#1030): what is empty is left out, so that a pin has one form.
 static json EncodePins(const PinMap& pins)
@@ -1104,6 +1104,17 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 if (host.empty() || host != name) continue;
                 if (auto tweak = PageTweakFromJson(item); tweak && !tweak->Empty()) profile.pageTweaks[host] = std::move(*tweak);
             }
+        if (auto looks = j.find("pageTweakLooks"); looks != j.end() && looks->is_object())
+            for (const auto& [name, item] : looks->items()) {
+                const auto host = PageTweakHost("https://" + name + "/");
+                const auto known = profile.pageTweaks.find(host);
+                if (host.empty() || host != name || !item.is_object()
+                    || (known == profile.pageTweaks.end() && (profile.pageTweaks.size() >= kMaximumPageTweaks || Value(item, "base", false)))) continue;
+                auto tweak = known == profile.pageTweaks.end() ? PageTweak() : known->second;
+                ReadPageTweakLook(item, tweak);
+                if (!tweak.Empty()) profile.pageTweaks[host] = std::move(tweak);
+            }
+        if (auto look = j.find("readerLook"); look != j.end()) profile.readerLook = ReaderLookFromJson(*look);
         // Keep grants out of the portable pageTweaks records, including
         // when a malformed record tries to supply its own permission.
         if (auto grants = j.find("localPageScripts"); grants != j.end() && grants->is_object())
@@ -2710,9 +2721,14 @@ std::string Profile::Serialize(uint64_t count) const
             {"minimumFontSize", minimumFontSize}, {"unloadWhenMemoryIsLow", unloadWhenMemoryIsLow}, {"freezeHiddenTabs", freezeHiddenTabs}, {"recordDownloadOrigin", recordDownloadOrigin}, {"shiftContextMenu", shiftContextMenu}, {"overrideColors", overrideColors},
             {"useWebsiteColors", useWebsiteColors}, {"pageTweaks", [&] {
                 json hosts = json::object();
-                for (const auto& [host, tweak] : pageTweaks) if (!tweak.Empty()) hosts[host] = PageTweakJson(tweak);
+                for (const auto& [host, tweak] : pageTweaks) if (!tweak.OldEmpty()) hosts[host] = PageTweakJson(tweak);
                 return hosts;
-            }()}, {"localPageScripts", [&] {
+            }()}, {"pageTweakLooks", [&] {
+                json hosts = json::object();
+                for (const auto& [host, tweak] : pageTweaks)
+                    if (auto look = PageTweakLookJson(tweak); look.is_object() && !tweak.Empty()) hosts[host] = std::move(look);
+                return hosts;
+            }()}, {"readerLook", ReaderLookJson(readerLook)}, {"localPageScripts", [&] {
                 json grants = json::object();
                 for (const auto& [host, tweak] : pageTweaks)
                     if (tweak.runScript && !tweak.script.empty()) grants[host] = tweak.runInPrivate;

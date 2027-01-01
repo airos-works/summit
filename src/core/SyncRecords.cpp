@@ -91,6 +91,7 @@ void VisitPreferences(A& from, B& to, Visitor visit)
     FIELD(savePasswords);
     FIELD(passwordNever);
     FIELD(neverSuggest);
+    FIELD(readerLook);
     FIELD(autoFill);
     FIELD(formHistory);
     FIELD(spellChecking);
@@ -128,7 +129,8 @@ Setting SettingKind(std::string_view field)
 {
     // Spaces (#629): one record per space, by its id.
     if (field == "siteShields" || field == "siteZoom" || field == "spaces" || field == "pageTweaks"
-        || field == "customEngines" || field == "pins" || field == "spaceThemes" || field == "spaceHours") return Setting::Values;
+        || field == "customEngines" || field == "pins" || field == "spaceThemes" || field == "spaceHours"
+        || field == "pageTweakLooks") return Setting::Values;
     if (field == "passwordNever" || field == "crossSiteCookieSites" || field == "contentBlockingOff"
         || field == "fingerprintingOff" || field == "translationSites" || field == "neverSuggest") return Setting::Sites;
     // "Always open this site in" (#683): the container by its name, as its
@@ -336,6 +338,7 @@ Rows Collect(const Snapshot& source, uint32_t categories, Checkpoint& state)
         // In memory they are the spaces' (#1035).
         CollectSetting(rows, "spaceThemes", data.at("spaceThemes"));
         CollectSetting(rows, "spaceHours", data.at("spaceHours"));
+        CollectSetting(rows, "pageTweakLooks", data.at("pageTweakLooks"));
         auto translation = data.at("translation");
         CollectSetting(rows, "translationSites", translation.at("neverSites"));
         translation.erase("neverSites");
@@ -813,6 +816,13 @@ void DropLeftThemes(const Archive& archive, const std::function<void(const std::
         const auto space = archive.rows.find("s/spaces/" + id.substr(hours.size()));
         if (space == archive.rows.end() || space->second.value.is_null()) left.push_back(id);
     }
+    // And the newer part of a site's tweaks (#1362) with the older one.
+    constexpr std::string_view looks = "s/pageTweakLooks/";
+    for (const auto& [id, row] : archive.rows) {
+        if (!id.starts_with(looks) || row.value.is_null() || !row.value.at(1).value("base", false)) continue;
+        const auto tweak = archive.rows.find("s/pageTweaks/" + id.substr(looks.size()));
+        if (tweak == archive.rows.end() || tweak->second.value.is_null()) left.push_back(id);
+    }
     for (const auto& id : left) publish(id, nullptr);
 }
 
@@ -991,7 +1001,7 @@ MergeResult Merge(Archive& archive, const Checkpoint& saved, const Snapshot& inp
     // Releases can reach the platforms at different times. Carry settings
     // from newer clients through compaction without applying or erasing
     // them, including after a downgrade with a newer local checkpoint.
-    std::set<std::string_view> names{"translation", "translationSites", "partition", "gpc", "hardenedMode", "spaceThemes", "spaceHours"};
+    std::set<std::string_view> names{"translation", "translationSites", "partition", "gpc", "hardenedMode", "spaceThemes", "spaceHours", "pageTweakLooks"};
     VisitPreferences(input.profile, input.profile, [&](const char* name, auto&, auto&) { names.insert(name); });
     if (input.profile.pinsKept) names.insert("pins");
     const auto selected = [&](const std::string& id) {

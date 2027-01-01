@@ -10,6 +10,7 @@
 #include "MouseGestures.h"
 #include "PageRecord.h"
 #include "PageTweaks.h"
+#include "ReaderLook.h"
 #include "Protocol.h"
 #include <chrono>
 #include "ReadingList.h"
@@ -457,6 +458,8 @@ struct Profile {
     // Page Tweaks (#637, PageTweaks.h), by host; hosts without any are not
     // listed. Synced.
     std::map<std::string, PageTweak> pageTweaks;
+    // How Reader shows articles (#1366). Synced.
+    ReaderLook readerLook;
     // Preferences › Browsing: unload long-unseen background tabs when memory
     // is low (#116).
     bool unloadWhenMemoryIsLow = true;

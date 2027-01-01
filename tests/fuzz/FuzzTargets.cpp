@@ -20,6 +20,7 @@
 #include "core/LiveFolders.h"
 #include "core/Mcp.h"
 #include "core/PageLinks.h"
+#include "core/PageTweaks.h"
 #include "core/ReleaseSignature.h"
 #include "core/SafeBrowsing.h"
 #include "core/SyncVault.h"
@@ -58,6 +59,17 @@ void Bookmarks(std::string_view input)
     ParseChromeBookmarks(input, json, error);
     BookmarkNode ardia;
     importing::ParseArdiaBookmarks(input, ardia);
+}
+
+void PageTweakFile(std::string_view input)
+{
+    const auto file = ReadPageTweakFile(input);
+    if (!file) return;
+    if (file->tweak.runScript || file->tweak.runInPrivate) Broken("a script of a file is not allowed to run");
+    const auto sheet = PageTweakStyleSheet(file->tweak);
+    if (sheet.find("url(") != sheet.npos || sheet.find("@import") != sheet.npos) Broken("a style sheet loads nothing");
+    const auto again = ReadPageTweakFile(WritePageTweakFile(file->host, file->tweak));
+    if (!again || again->tweak.tint != file->tweak.tint) Broken("what was read can be written");
 }
 
 void Sessions(std::string_view input)
@@ -288,7 +300,7 @@ const std::vector<Target>& Targets()
         { "character-references", CharacterReferences }, { "feed-html", FeedHTML }, { "zip", Zip }, { "extension-manifest", ExtensionManifest }, { "icon", Icon },
         { "svg", Svg }, { "web-app", WebApp }, { "urls", URLs }, { "print-paper", PrintPaper }, { "mcp", McpRequest }, { "signed", Signed },
         { "sync-record", SyncRecord }, { "translation-models", Models }, { "format", Format }, { "source-map", SourceMaps },
-        { "updates", Updates }, { "live-folder", LiveFolder }, { "calculator", Calculator },
+        { "updates", Updates }, { "page-tweaks", PageTweakFile }, { "live-folder", LiveFolder }, { "calculator", Calculator },
     };
     return targets;
 }

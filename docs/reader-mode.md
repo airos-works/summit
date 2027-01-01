@@ -16,6 +16,15 @@ can display it again. If another article has replaced that cache, older Reader
 history entries reopen their original web page. Closing the tab releases its
 article. Private windows create no reader files or saved history entries.
 
+## How an article looks (#1366)
+
+`src/core/ReaderLook.h` has the choices: the theme (as the system, light, sepia,
+gray, dark), the font (serif, sans serif, the system's), the text size from 70 %
+to 250 % and the width (narrow, normal, wide). One look for all articles, kept
+as `readerLook` in the profile and synced. A look that an older version of Summit
+doesn't know is carried along by it and not used. Articles that are open change
+at once. Which platforms have the controls is in the issue.
+
 ## Always use Reader on a site (#639)
 
 The shield panel's **Always use Reader on this site** (advanced controls on
