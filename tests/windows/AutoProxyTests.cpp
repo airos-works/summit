@@ -1,13 +1,25 @@
 // Run with the URL printed by tests/windows/proxy-script.py.
 #include "windows/SystemProxy.h"
+#include <windows.h>
+#include <winhttp.h>
 #include <cstdio>
 
 int main(int argc, char** argv)
 {
     if (argc != 2) return 2;
     summit::network::ProxySettings proxy;
+    if (!WindowsMediaMayConnect(proxy, false) || WindowsMediaMayConnect(proxy, true)) return 1;
+    proxy.mode = "none";
+    if (!WindowsMediaMayConnect(proxy, true)) return 1;
+    proxy.mode = "manual";
+    if (WindowsMediaMayConnect(proxy, false, ERROR_WINHTTP_AUTODETECTION_FAILED)) return 1;
     proxy.mode = "pac";
+    proxy.pacURL = "wpad:";
+    if (WindowsMediaMayConnect(proxy, false) || WindowsMediaMayConnect(proxy, false, ERROR_WINHTTP_INTERNAL_ERROR)
+        || WindowsMediaMayConnect(proxy, true, ERROR_WINHTTP_AUTODETECTION_FAILED)
+        || !WindowsMediaMayConnect(proxy, false, ERROR_WINHTTP_AUTODETECTION_FAILED)) return 1;
     proxy.pacURL = argv[1];
+    if (WindowsMediaMayConnect(proxy, false, ERROR_WINHTTP_AUTODETECTION_FAILED)) return 1;
     auto through = WindowsRequestRoute(proxy, "https://through.example/page");
     auto direct = WindowsRequestRoute(proxy, "http://direct.example/");
     auto helper = WindowsSyncRoute(proxy, {}, { "through.example", "direct.example" });

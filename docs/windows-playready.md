@@ -41,7 +41,10 @@ that plays in Edge need not play in Summit.
 * **Tor windows** expose no encrypted media APIs.
 * **Proxies.** Summit refuses PlayReady setup without asking and displays a
   notice. This applies to manual settings, automatic scripts, environment
-  variables and a separate proxy for private windows. The page fetches
+  variables and a separate proxy for private windows. When Windows is set
+  to detect a proxy automatically, Summit checks for a script before asking
+  and again before granting permission. Only a no-script result allows
+  setup on that route. Discovery errors keep it blocked. The page fetches
   licences through Summit, but Windows can contact Microsoft directly the
   first time it sets up PlayReady for a site. Those connections bypass
   Summit's proxy.

@@ -20,6 +20,10 @@ void WatchInternetSettings(std::function<void()> changed);
 // it too (#875). The saved settings stay as they are.
 summit::network::ProxySettings ProxyInForce(summit::network::ProxySettings chosen);
 
+// PlayReady opens connections outside the browser. Discovery may block and
+// must run on a worker. A configured script is a proxy even if it can return DIRECT.
+bool WindowsMediaMayConnect(const summit::network::ProxySettings&, bool environmentProxy, unsigned long discoveryError = 0);
+
 // These can block on a setup script. Call them on the request's thread.
 std::optional<summit::network::RequestRoute> WindowsRequestRoute(const summit::network::ProxySettings&, const std::string& url);
 summit::sync::HelperNetwork WindowsSyncRoute(const summit::network::ProxySettings&, const summit::network::ResolvedDNS&, const std::vector<std::string>& hosts);
