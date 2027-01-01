@@ -34,6 +34,16 @@ reported valid scores with tracing off, 20 suites and ten iterations.
 Intervals use Student's t distribution on the paired differences.
 These measurements describe this shared Linux host and build configuration.
 
+### Published Linux SDK
+
+The [nine SDK runs](speedometer-3.1-wpe-sdk-2027-01-02.csv) averaged
+**10.088** (median 10.082, range 9.989 to 10.157). All nine returned valid
+scores with the same runner, viewport, CPU set and workload as above.
+The [x86-64 build of c6e7474d9](https://github.com/airos-works/summit/actions/runs/53137950878)
+used ThinLTO and [the pinned Linux profile](../engine/pgo.json).
+We measured only the updated SDK, so these scores give a reference
+for that build. The paired comparison above measures the change.
+
 ### Page process memory during Speedometer
 
 In a [separate 16-pair comparison](speedometer-3.1-wpe-memory-2027-01-02.csv)
