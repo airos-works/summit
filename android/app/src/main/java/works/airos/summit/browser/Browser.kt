@@ -313,18 +313,12 @@ class Browser private constructor(private val appContext: Context) {
   internal val offTheRecord by lazy { OffTheRecord.get(this, appContext) }
   internal fun askingOffTheRecord(tab: Tab) = offTheRecord.asking(tab)
 
-  /**
-   * A site has answered in the tab at least once: lastCommittedUrl is the last that did. Not yet one that waits, was
-   * stopped before, or has not begun to load.
-   */
-  internal fun hasAnswered(tab: Tab) = !tab.neverAnswered &&
-    (tab.lastCommittedUrl.isNotEmpty() || !tab.url.startsWith("https://"))
-
-  /** The tab's site has answered, and no question stands in its place: only then do closed and archived tabs keep its address. */
-  internal fun answered(tab: Tab) = !tab.awaitingResponse && !tab.neverAnswered && !offTheRecord.asking(tab)
+  /** The tab's site has answered, and no question stands in its place: only then is its address archived. */
+  internal fun answered(tab: Tab) = !tab.awaitingResponse && tab.hasAnswered && !offTheRecord.asking(tab)
 
   /** The core's TabRecord, for the clean-up. */
-  internal fun tabRecord(tab: Tab) = if (!tab.recorded) "never" else if (hasAnswered(tab) && !offTheRecord.asking(tab)) "allowed" else "undecided"
+  internal fun tabRecord(tab: Tab) = if (!tab.recorded) "never" else if (tab.hasAnswered && !offTheRecord.asking(tab)) "allowed" else "undecided"
+
   private val backgroundDiscard = Runnable {
     pictures.clear()
     discardPages(keepSelected = false)
@@ -805,7 +799,7 @@ class Browser private constructor(private val appContext: Context) {
         val url = if (tab.awaitingResponse) tab.lastCommittedUrl.ifEmpty { tab.url } else tab.url
         put(JSONObject().put("url", url).put("title", if (tab.awaitingResponse) "" else tab.title)
           .put("name", tab.name).put("icon", tab.emblem).put("group", grouped.indexOf(tab.group) + 1)
-          .put("lastUsed", if (hasAnswered(tab)) tab.lastUsed else 0)
+          .put("lastUsed", if (tab.hasAnswered) tab.lastUsed else 0)
           .put("state", Tab.textOf(tab.sessionState()))
           .put("container", tab.container?.id ?: 0)
           .put("space", tab.space).put("pinId", tab.pinId)
@@ -1175,6 +1169,7 @@ class Browser private constructor(private val appContext: Context) {
       if (containerId != 0 && container == null) return null
       return newTab(url, select = show, container = container, state = Tab.stateOf(entry.opt("state"))).also {
         it.lastCommittedUrl = url
+        it.neverAnswered = kept?.optBoolean("unanswered") == true
         if (it.title.isEmpty()) it.title = entry.optString("title")
         it.takeLabel(kept)
       }
@@ -1232,7 +1227,7 @@ class Browser private constructor(private val appContext: Context) {
       val index = tabs.indexOf(tab)
       if (index < 0) continue
       if (!tab.private) {
-        if (tab.recorded && answered(tab) && extensions.reopenable(tab)) {
+        if (tab.recorded && !offTheRecord.asking(tab) && extensions.reopenable(tab)) {
           recorded += tab to tabs.subList(0, index).count { it.recorded }
           // Its page goes next: Undo and Reopen bring its back/forward list back (#627).
           tab.state = tab.sessionState()

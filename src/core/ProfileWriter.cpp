@@ -22,10 +22,16 @@ void ProfileWriter::OnTrouble(std::function<void(const std::string&)> trouble)
     fTrouble = std::move(trouble);
 }
 
+void ProfileWriter::BeforeWriting(std::function<void(Profile&)> prepare)
+{
+    fPrepare = std::move(prepare);
+}
+
 uint64_t ProfileWriter::Schedule(const Profile& profile, const std::filesystem::path& path)
 {
     uint64_t revision;
     auto next = std::make_unique<Snapshot>(Snapshot{profile, path});
+    if (fPrepare) fPrepare(next->profile);
     {
         std::lock_guard lock(fMutex);
         if (!fThread.joinable()) fThread = std::thread(&ProfileWriter::Run, this);

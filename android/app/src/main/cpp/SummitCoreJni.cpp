@@ -63,6 +63,7 @@
 #include <filesystem>
 #include <mutex>
 #include <sstream>
+#include <set>
 #include <string>
 
 using nlohmann::json;
@@ -222,6 +223,19 @@ SUMMIT_JNI(jboolean, eraseProfile)(JNIEnv* env, jclass, jstring directory, jstri
 }
 
 // Saving fails, or works again (#837): SummitCore.savingTrouble, from the writer's thread.
+// Closed tabs whose site never answered (their ids): they come back while Summit runs, and are in no file.
+static std::set<uint64_t> gUnanswered;
+
+static void LeaveOutUnanswered(summit::Profile& snapshot)
+{
+    if (gUnanswered.empty()) return;
+    std::erase_if(snapshot.closedSessions, [](summit::ClosedSession& session) {
+        if (!session.window) return gUnanswered.contains(session.id);
+        std::erase_if(session.tabs, [](const summit::PageRecord& tab) { return gUnanswered.contains(tab.closedWindowTabID); });
+        return session.tabs.empty();
+    });
+}
+
 static void TellSavingTrouble(JNIEnv* env)
 {
     static JavaVM* vm = nullptr;
@@ -252,6 +266,7 @@ static void TellSavingTrouble(JNIEnv* env)
             vm->DetachCurrentThread();
     };
     gProfileWriter.OnTrouble(notify);
+    gProfileWriter.BeforeWriting(LeaveOutUnanswered);
     gOwnHistories->OnTrouble(notify);
 }
 
@@ -412,18 +427,31 @@ static std::vector<summit::PageRecord> ClosedTabs(const std::string& text)
     return pages;
 }
 
-SUMMIT_JNI(void, recordClosedTab)(JNIEnv* env, jclass, jstring tab, jint index)
+static void RecordClosed(const std::string& text, bool window, size_t index)
 {
     std::lock_guard lock(gLock);
-    gProfile.RecordClosedSession(ClosedTabs(ToString(env, tab)), false, static_cast<size_t>(std::max(0, index)));
+    const auto before = gProfile.lastClosedSessionID;
+    gProfile.RecordClosedSession(ClosedTabs(text), window, index);
+    if (gProfile.lastClosedSessionID == before || gProfile.closedSessions.empty()) return;
+    std::set<std::string> unanswered;
+    if (const auto tabs = json::parse(text, nullptr, false); tabs.is_array())
+        for (const auto& tab : tabs)
+            if (tab.is_object() && tab.value("unanswered", false)) unanswered.insert(tab.value("url", ""));
+    const auto& session = gProfile.closedSessions.back();
+    for (const auto& tab : session.tabs)
+        if (unanswered.contains(tab.url)) gUnanswered.insert(window ? tab.closedWindowTabID : session.id);
+}
+
+SUMMIT_JNI(void, recordClosedTab)(JNIEnv* env, jclass, jstring tab, jint index)
+{
+    RecordClosed(ToString(env, tab), false, static_cast<size_t>(std::max(0, index)));
 }
 
 // Tabs closed together (Close All, Close Others) are one closed session, as a closed window on the desktop, so they
 // come back together and do not push the other 24 out.
 SUMMIT_JNI(void, recordClosedWindow)(JNIEnv* env, jclass, jstring tabs)
 {
-    std::lock_guard lock(gLock);
-    gProfile.RecordClosedSession(ClosedTabs(ToString(env, tabs)), true, 0);
+    RecordClosed(ToString(env, tabs), true, 0);
 }
 
 // For extensions, which do not see the tabs of containers.
@@ -467,6 +495,7 @@ SUMMIT_JNI(jstring, takeClosedSession)(JNIEnv* env, jclass, jstring id)
     auto& names = result["names"] = json::array();
     for (const auto& tab : session->tabs) {
         auto& item = names.emplace_back(json {{"name", tab.tabName}, {"icon", tab.tabIcon}});
+        item["unanswered"] = gUnanswered.erase(session->window ? tab.closedWindowTabID : session->id) > 0;
         if (!tab.closedPlace)
             continue;
         const auto& place = *tab.closedPlace;

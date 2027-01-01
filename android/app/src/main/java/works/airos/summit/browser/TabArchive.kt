@@ -43,7 +43,7 @@ class TabArchive(private val browser: Browser, private val handler: Handler) {
 
   /**
    * Close Unpinned Tabs of a space (#1356). The tab on show stays, and so does one that plays, records, sends a file or
-   * still waits for its site's answer, which Undo could not bring back.
+   * still waits for its site's answer.
    */
   fun clear(space: String) {
     val tabs = browser.tabs.filter { it.recorded && it.app == null && it.extensionWindow == 0L && !it.extensionPage }
@@ -57,7 +57,7 @@ class TabArchive(private val browser: Browser, private val handler: Handler) {
     else close(due, null)
   }
 
-  /** Closes tabs with one Undo and lists their pages; not those of a container, which would come back outside it. */
+  /** Closes tabs with one Undo and lists their pages; not those of a container, which would come back outside it, nor those that never answered. */
   private fun close(due: List<Tab>, done: String?) {
     val pages = due.filter { !it.isolated && address(it).isNotEmpty() && address(it) != "about:blank" }
     TabRules.recordArchived(JSONArray(pages.map {

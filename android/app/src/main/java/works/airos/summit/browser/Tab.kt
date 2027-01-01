@@ -33,6 +33,11 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   var awaitingResponse = false
   /** Restored before its site ever answered: until a page of it is there, it counts as one that still waits. */
   internal var neverAnswered = false
+  /**
+   * A site has answered in the tab at least once: lastCommittedUrl is the last that did. Not yet one that waits, was
+   * stopped before, or has not begun to load.
+   */
+  internal val hasAnswered get() = !neverAnswered && (lastCommittedUrl.isNotEmpty() || !url.startsWith("https://"))
   /** The previous page is still safe to restore if Android stops us during that load. */
   var lastCommittedUrl = ""
   internal var safetyWarning by mutableStateOf<SafeBrowsing.Warning?>(null)
@@ -231,8 +236,11 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
 
   val live: Boolean get() = page != null
 
-  /** As kept with closed tabs. */
-  internal fun closedRecord() = org.json.JSONObject().put("url", url).put("title", title).put("name", name).put("icon", emblem)
+  private val onItsWay get() = awaitingResponse && hasAnswered && lastCommittedUrl.isNotEmpty()
+
+  /** As kept with closed tabs: the last page that answered while the next is on its way. One without any is in no file. */
+  internal fun closedRecord() = org.json.JSONObject().put("url", if (onItsWay) lastCommittedUrl else url).put("title", if (onItsWay) "" else title)
+    .put("unanswered", !hasAnswered).put("name", name).put("icon", emblem)
     .put("space", space).put("pinTitle", pinTitle).put("state", textOf(state)).put("pinned", pinned).put("pinTarget", pinTarget).put("container", container?.id ?: 0)
     .put("group", group?.let { org.json.JSONObject().put("title", it.title).put("color", it.color) })
 

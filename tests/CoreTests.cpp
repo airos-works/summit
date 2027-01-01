@@ -1940,6 +1940,14 @@ int main()
         CHECK(!Profile::Backups(file).empty());
         for (const auto& copy : Profile::Backups(file))
             CHECK(Profile::Load(copy, error).history.empty() && error.empty());
+        // What is in memory only is in no file, and stays in the profile.
+        {
+            ProfileWriter writer;
+            writer.BeforeWriting([](Profile& copy) { copy.homeURL = "https://kept.example/"; });
+            writer.Schedule(profile, file);
+            CHECK(writer.Flush().empty() && profile.homeURL == "https://final.example/");
+            CHECK(Profile::Load(file, error).homeURL == "https://kept.example/" && error.empty());
+        }
     }
 
     // #837: a failed save is tried again by itself, told once, and at once by

@@ -26,7 +26,7 @@ class DeviceTabs(private val browser: Browser) {
       val list = JSONArray()
       for (tab in browser.tabs) {
         // Private and Tor tabs, off-the-record visits; a page that has not said yet whether it becomes one.
-        if (!tab.recorded || tab.container in browser.ownHistories || browser.offTheRecord.asking(tab) || !browser.hasAnswered(tab)) continue
+        if (!tab.recorded || tab.container in browser.ownHistories || browser.offTheRecord.asking(tab) || !tab.hasAnswered) continue
         val url = tab.lastCommittedUrl.ifEmpty { tab.url }
         list.put(JSONArray().put(url).put(tab.title).put(tab.lastUsed))
       }
