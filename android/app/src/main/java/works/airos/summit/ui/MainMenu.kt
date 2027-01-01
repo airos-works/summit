@@ -161,8 +161,8 @@ internal fun MainMenu(
     val privacy = browser.privacy
     // Settings › When Summit quits, clear (#529): offered while something is to be cleared, as Firefox for Android's.
     val quit = privacy.quitChoices().isNotEmpty()
-    // A tab of a locked space is out of sight.
-    val close = tab != null && (tab.private || !browser.hides(tab))
+    // A locked tab is out of sight; private ones have Close Private Tabs on their lock screen.
+    val close = tab != null && !browser.hides(tab)
     if (close || quit) MenuCard {
       if (close && tab != null) MenuRow(SummitIcons.Close, "Close Tab", onClick = run { browser.close(tab) })
       if (quit) MenuRow(SummitIcons.Quit, "Quit", destructive = true, onClick = run {
