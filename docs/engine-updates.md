@@ -14,6 +14,7 @@ Summit until then. This page is the policy (#459).
 | `fb054d09` | 7 October 2026 | 7 October |
 | `d36e87a2` | 4 December 2026 | 6 December ([how](engine-upstream-2026-12-05.md)) |
 | `0a0eae46` | 18 December 2026 | 20 December ([how](engine-upstream-2026-12-19.md)) |
+| `c226cd54` | 2 January 2027 UTC | [Validation in progress](engine-upstream-2027-01-02.md) |
 
 ## Policy
 

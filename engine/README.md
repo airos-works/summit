@@ -1,12 +1,12 @@
 # Current upstream WebKit port
 
-The engine target is upstream WebKit `main`, pinned on December 18, 2026:
-`0a0eae469793b6a89dabcb68856965cd7c071fd7` (upstream timestamp
-2026-12-19 06:32:39 UTC), 2,181 commits after the December 4 pin
-(`d36e87a2`). The Haiku port builds on x86_64 and arm64 and runs on the X399;
-the move, what changed in the port and what was measured are recorded in
-[the December 19 upstream update](../docs/engine-upstream-2026-12-19.md)
-(the one before: [December 5](../docs/engine-upstream-2026-12-05.md)).
+Summit pins upstream WebKit `main` at
+[`c226cd548e325129644d89a699ec173b9da3a672`](https://github.com/WebKit/WebKit/commit/c226cd548e325129644d89a699ec173b9da3a672)
+(2 January 2027, 00:08:35 UTC), 829 commits after the December pin
+`0a0eae46`. See the [January merge and validation notes](../docs/engine-upstream-2027-01-02.md)
+and the previous updates on [19 December](../docs/engine-upstream-2026-12-19.md)
+and [5 December](../docs/engine-upstream-2026-12-05.md).
+
 Historical verification results below describe earlier engines unless a newer
 revision is explicitly identified.
 How often the pin moves and how security fixes are back-ported between moves:
