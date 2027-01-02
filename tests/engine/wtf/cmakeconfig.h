@@ -1,6 +1,7 @@
 // What WebKit's CMake would write for WTF alone (WebKit's JSCOnly port) on
 // Linux, for the engine files that need nothing else of WebKit.
 #pragma once
+#define USE_SUMMIT 1
 #define ENABLE_C_LOOP 1
 #define ENABLE_CONTENT_EXTENSIONS 1
 #define ENABLE_DFG_JIT 0

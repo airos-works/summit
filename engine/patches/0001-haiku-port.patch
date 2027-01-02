@@ -9101,6 +9101,33 @@ index 6a13f105c859a061a686669abd66e11f85694cf3..7f4709d675208609621de67c2aff2289
  }
  
  #endif
+diff --git a/Source/WTF/wtf/Borrow.h b/Source/WTF/wtf/Borrow.h
+index db4c4632273643a4184fe8b3d1df551f4a7b8fb5..2c62859fe294d545c35a14a1f21316992b3b1292 100644
+--- a/Source/WTF/wtf/Borrow.h
++++ b/Source/WTF/wtf/Borrow.h
+@@ -32,10 +32,22 @@
+ #include <wtf/Noncopyable.h>
+ #include <wtf/Threading.h>
+ 
++#if USE(SUMMIT) && ASAN_ENABLED && ASSERT_ENABLED
++#include <sanitizer/asan_interface.h>
++#endif
++
+ namespace WTF {
+ 
+ inline void assertIsOnStack(const void* object)
+ {
++#if USE(SUMMIT) && ASAN_ENABLED && ASSERT_ENABLED
++    // Use-after-return detection can move locals onto this thread's ASan fake
++    // stack. Check the associated real frame against the same stack bounds.
++    if (auto* stack = __asan_get_current_fake_stack()) {
++        if (auto* frame = __asan_addr_is_in_fake_stack(stack, const_cast<void*>(object), nullptr, nullptr))
++            object = frame;
++    }
++#endif
+     ASSERT_UNUSED(object, Thread::currentSingleton().stack().contains(object));
+ }
+ 
 diff --git a/Source/WTF/wtf/CMakeLists.txt b/Source/WTF/wtf/CMakeLists.txt
 index 0dcff100046293895d706be6dbcc62a4f97c50e3..510581dc78d2e7a2f1cb5349b61fa3c43dcb42ca 100644
 --- a/Source/WTF/wtf/CMakeLists.txt
@@ -214602,7 +214629,7 @@ index 0000000000000000000000000000000000000000..eaaeaae11a98ce4d1908d670e2bfbd12
 +#endif
 diff --git a/Source/WebKit/Platform/summit/SummitSpareProcess.cpp b/Source/WebKit/Platform/summit/SummitSpareProcess.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..9316c534788e66127b63fd4a209523be1e2acbc6
+index 0000000000000000000000000000000000000000..0952221f19bb3a617be2a26eac5b8c70e0611f62
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitSpareProcess.cpp
 @@ -0,0 +1,110 @@
@@ -214615,7 +214642,7 @@ index 0000000000000000000000000000000000000000..9316c534788e66127b63fd4a209523be
 +
 +#include <WebCore/Font.h>
 +#include <WebCore/FontCache.h>
-+#include <WebCore/FontCascadeDescription.h>
++#include <WebCore/FontDescription.h>
 +#include <WebCore/GlyphPage.h>
 +#include <array>
 +#include <cstdarg>
@@ -214672,7 +214699,7 @@ index 0000000000000000000000000000000000000000..9316c534788e66127b63fd4a209523be
 +// its first layout on the ROCK 5.
 +RefPtr<WebCore::Font> warmDefaultFonts()
 +{
-+    WebCore::FontCascadeDescription description;
++    WebCore::FontDescription description;
 +    description.setUsedSize(16);
 +    auto warm = [&](const String& family, WebCore::FontSelectionValue weight, bool italic = false) -> RefPtr<WebCore::Font> {
 +        description.setWeight(weight);
@@ -236537,7 +236564,7 @@ index 0000000000000000000000000000000000000000..22ab42571717f32300ebb36a55b10011
 +WK_EXPORT const char* BWebKitSourceRevision();
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitInspector.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitInspector.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..59c69a77939202856339976069b96f66d82458b8
+index 0000000000000000000000000000000000000000..687bcf8dd237c7c81c7eb8ad11fc12179cd18470
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitInspector.cpp
 @@ -0,0 +1,245 @@
@@ -236634,7 +236661,7 @@ index 0000000000000000000000000000000000000000..59c69a77939202856339976069b96f66
 +    // The host's tools are not WebKit's own inspector page, which is what
 +    // a local connection means to the engine.
 +    ConnectionType connectionType() const final { return ConnectionType::Remote; }
-+    void sendMessageToFrontend(const String& message) final { m_queue->append(message); }
++    void sendMessageToFrontend(StringImpl* message) final { m_queue->append(String { message }); }
 +
 +    const std::shared_ptr<InspectorQueueHaiku> m_queue;
 +};
@@ -239921,10 +239948,10 @@ index 0000000000000000000000000000000000000000..8de4aafad3a463330d2a7cead310963b
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..3461d501551b6120239729a9140235d9713f2317
+index 0000000000000000000000000000000000000000..9b26634f1cfe79385be2f73060f17c17c8bfdb64
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
-@@ -0,0 +1,1870 @@
+@@ -0,0 +1,1871 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// BWebKitView's embedding interfaces (WebKitEmbedding.h): user scripts,
@@ -239949,6 +239976,7 @@ index 0000000000000000000000000000000000000000..3461d501551b6120239729a9140235d9
 +#include "FrameInfoData.h"
 +#include "InjectUserScriptImmediately.h"
 +#include "JavaScriptEvaluationResult.h"
++#include "JavaScriptEvaluationResultUIProcess.h"
 +#include "PageLoadState.h"
 +#include "RunJavaScriptParameters.h"
 +#include "WebBackForwardList.h"
@@ -240113,7 +240141,7 @@ index 0000000000000000000000000000000000000000..3461d501551b6120239729a9140235d9
 +            return;
 +        }
 +    }
-+    RefPtr object = value.toAPI();
++    RefPtr object = toAPIObject(WTF::move(value));
 +    addStringHaiku(message, valueField, jsonFromAPIHaiku(object.get(), 0)->toJSONString());
 +    message.AddString(typeField, "json");
 +}
@@ -240645,9 +240673,9 @@ index 0000000000000000000000000000000000000000..3461d501551b6120239729a9140235d9
 +        auto* page = pageHaiku(state);
 +        if (!page)
 +            return;
-+        WebCore::UserScript script { stringHaiku(source), URL { }, { }, { },
++        auto script = makeUniqueRef<WebCore::UserScript>(stringHaiku(source), URL { }, Vector<String> { }, Vector<String> { },
 +            atDocumentStart ? UserScriptInjectionTime::DocumentStart : UserScriptInjectionTime::DocumentEnd,
-+            allFrames ? UserContentInjectedFrames::InjectInAllFrames : UserContentInjectedFrames::InjectInTopFrameOnly };
++            allFrames ? UserContentInjectedFrames::InjectInAllFrames : UserContentInjectedFrames::InjectInTopFrameOnly);
 +        Ref userScript = API::UserScript::create(WTF::move(script), scriptWorldHaiku(browserWorld));
 +        page->configuration().userContentController().addUserScript(userScript.get(), InjectUserScriptImmediately::No);
 +    });
@@ -240724,8 +240752,8 @@ index 0000000000000000000000000000000000000000..3461d501551b6120239729a9140235d9
 +        return;
 +    SiteUserContentHaiku entry { controller.ptr(), source, patterns, nullptr, nullptr };
 +    if (script) {
-+        WebCore::UserScript userScript { String { source }, URL { }, WTF::move(allowList), { }, UserScriptInjectionTime::DocumentStart,
-+            UserContentInjectedFrames::InjectInTopFrameOnly };
++        auto userScript = makeUniqueRef<WebCore::UserScript>(String { source }, URL { }, WTF::move(allowList), Vector<String> { }, UserScriptInjectionTime::DocumentStart,
++            UserContentInjectedFrames::InjectInTopFrameOnly);
 +        // In the page's own world: a tweak such as Allow Copy changes what
 +        // the page's scripts see (Event.prototype.preventDefault).
 +        entry.script = API::UserScript::create(WTF::move(userScript), scriptWorldHaiku(false));
@@ -240822,7 +240850,7 @@ index 0000000000000000000000000000000000000000..3461d501551b6120239729a9140235d9
 +            completion(std::unexpected(stringHaiku(*errorText)));
 +            return;
 +        }
-+        auto result = JavaScriptEvaluationResult::extract(API::String::create(stringHaiku(reply)).ptr());
++        auto result = extractJavaScriptEvaluationResult(API::String::create(stringHaiku(reply)).ptr());
 +        if (!result) {
 +            completion(std::unexpected(String("The reply could not be passed to the page"_s)));
 +            return;
@@ -242261,7 +242289,7 @@ index 0000000000000000000000000000000000000000..ed74011b742ebcfa4ee4d60130382189
 +#endif // USE(SUMMIT)
 diff --git a/Source/WebKit/UIProcess/API/wpe/SummitInspectorSessionWPE.cpp b/Source/WebKit/UIProcess/API/wpe/SummitInspectorSessionWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..31008e05014af523ab1e2cf0f25bfc495c35b831
+index 0000000000000000000000000000000000000000..186f3c792415e384732d74c33ef0f18888ecc151
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/wpe/SummitInspectorSessionWPE.cpp
 @@ -0,0 +1,225 @@
@@ -242333,11 +242361,11 @@ index 0000000000000000000000000000000000000000..31008e05014af523ab1e2cf0f25bfc49
 +    // The application's tools are not WebKit's own inspector page, which is
 +    // what a local connection means to the engine.
 +    ConnectionType connectionType() const final { return ConnectionType::Remote; }
-+    void sendMessageToFrontend(const String& message) final
++    void sendMessageToFrontend(StringImpl* message) final
 +    {
 +        if (!m_function)
 +            return;
-+        auto utf8 = makeUTF8CString(message);
++        auto utf8 = makeUTF8CString(String { message });
 +        m_function(utf8.legacyCStringPointer() ? utf8.legacyCStringPointer() : "", utf8.length(), m_userData);
 +    }
 +
@@ -312248,10 +312276,10 @@ index 0000000000000000000000000000000000000000..57754186606c56cb0d1a43eff3f304e0
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/AutomationClientHaiku.cpp b/Source/WebKit/UIProcess/haiku/AutomationClientHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..9160a8717135ec9a603f12cf8d5c2e5adda40f19
+index 0000000000000000000000000000000000000000..1f968b02c2371a967cbc0d32f82fc14b997314c6
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/AutomationClientHaiku.cpp
-@@ -0,0 +1,272 @@
+@@ -0,0 +1,273 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -312495,7 +312523,7 @@ index 0000000000000000000000000000000000000000..9160a8717135ec9a603f12cf8d5c2e5a
 +    Inspector::RemoteInspector::singleton().setClient(nullptr);
 +}
 +
-+void AutomationClientHaiku::requestAutomationSession(const String& sessionIdentifier, const Inspector::RemoteInspector::Client::SessionCapabilities& capabilities)
++void AutomationClientHaiku::requestAutomationSession(StringImpl* identifier, const Inspector::RemoteInspector::Client::SessionCapabilities& capabilities)
 +{
 +    ASSERT(isMainRunLoop());
 +    RefPtr processPool = m_processPool.get();
@@ -312503,6 +312531,7 @@ index 0000000000000000000000000000000000000000..9160a8717135ec9a603f12cf8d5c2e5a
 +        return;
 +    s_acceptInsecureCertsHaiku = capabilities.acceptInsecureCertificates;
 +    auto session = adoptRef(new WebAutomationSession());
++    String sessionIdentifier { identifier };
 +    session->setSessionIdentifier(sessionIdentifier);
 +    session->setClient(makeUnique<AutomationSessionClientHaiku>(sessionIdentifier, m_commands, m_tabs));
 +    processPool->setAutomationSession(WTF::move(session));
@@ -312526,7 +312555,7 @@ index 0000000000000000000000000000000000000000..9160a8717135ec9a603f12cf8d5c2e5a
 +#endif // ENABLE(REMOTE_INSPECTOR)
 diff --git a/Source/WebKit/UIProcess/haiku/AutomationClientHaiku.h b/Source/WebKit/UIProcess/haiku/AutomationClientHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..9a330c5537b7892ac6061c0001b641403f68e9eb
+index 0000000000000000000000000000000000000000..a4de9e63732d58bbd84145a8fffaa845e1e1b513
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/AutomationClientHaiku.h
 @@ -0,0 +1,47 @@
@@ -312562,9 +312591,9 @@ index 0000000000000000000000000000000000000000..9a330c5537b7892ac6061c0001b64140
 +private:
 +    // RemoteInspector::Client
 +    bool remoteAutomationAllowed() const override { return true; }
-+    String browserName() const override { return m_browserName; }
-+    String browserVersion() const override { return m_browserVersion; }
-+    void requestAutomationSession(const String&, const Inspector::RemoteInspector::Client::SessionCapabilities&) override;
++    RefPtr<StringImpl> browserName() const override { return m_browserName.impl(); }
++    RefPtr<StringImpl> browserVersion() const override { return m_browserVersion.impl(); }
++    void requestAutomationSession(StringImpl*, const Inspector::RemoteInspector::Client::SessionCapabilities&) override;
 +    void closeAutomationSession() override;
 +
 +    WeakPtr<WebProcessPool> m_processPool;
@@ -337207,26 +337236,6 @@ index f29d8e9cf59553eddbbea1b763922d3f4ddfec89..9cf28bddcbb3ce802a2f722e20ff7fe7
  #if USE(ATK)
      viewClass->get_accessible = wpeViewGetAccessible;
  #endif
-diff --git a/Source/WebKit/WebProcess/Automation/WebAutomationSessionProxy.cpp b/Source/WebKit/WebProcess/Automation/WebAutomationSessionProxy.cpp
-index d5f101c5303736d5fed879e2380e306cfdf2daaf..b32cdb1cb603eb3844c432200974d74bbe489899 100644
---- a/Source/WebKit/WebProcess/Automation/WebAutomationSessionProxy.cpp
-+++ b/Source/WebKit/WebProcess/Automation/WebAutomationSessionProxy.cpp
-@@ -519,6 +519,15 @@ void WebAutomationSessionProxy::ensureObserverForFrame(WebFrame& frame)
- void WebAutomationSessionProxy::didClearWindowObjectForFrame(WebFrame& frame)
- {
-     willDestroyGlobalObjectForFrame(frame.frameID());
-+#if USE(SUMMIT)
-+    // Create the driver helper while the new window still has its original
-+    // built-ins. Page scripts can replace Set.prototype.add or Map.prototype.forEach
-+    // before the first WebDriver command runs.
-+    RefPtr page = frame.page();
-+    RefPtr coreFrame = frame.coreLocalFrame();
-+    if (page && page->isControlledByAutomation() && coreFrame && coreFrame->page() && ScriptDisallowedScope::InMainThread::isScriptAllowed())
-+        scriptObjectForFrame(frame);
-+#endif
- }
- 
- #if ENABLE(WEBDRIVER_BIDI)
 diff --git a/Source/WebKit/WebProcess/Cookies/haiku/WebCookieManagerHaiku.cpp b/Source/WebKit/WebProcess/Cookies/haiku/WebCookieManagerHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..a416ba9f74355c9c3c43af38b518bf6d8f1db9d1
@@ -340571,10 +340580,10 @@ index e8142ccedc896affc2ff346671c75c938523bffe..52f87eac74f41a6929831ce4ba5aedae
  } // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIContentScriptsHaiku.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIContentScriptsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..1ee64cf4f2722c7eed5dcf22e02cf6e28af048c2
+index 0000000000000000000000000000000000000000..6c710ce9ae5525eaa47da04599231c5cb69e86a9
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIContentScriptsHaiku.cpp
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,225 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionAPIContentScriptsHaiku.h"
@@ -340588,6 +340597,7 @@ index 0000000000000000000000000000000000000000..1ee64cf4f2722c7eed5dcf22e02cf6e2
 +#include "WebExtensionRegisteredScriptParameters.h"
 +#include "WebExtensionRegisteredScriptParser.h"
 +#include "WebExtensionUtilities.h"
++#include "WebExtensionUtilitiesWebProcess.h"
 +#include "WebProcess.h"
 +#if USE(SUMMIT)
 +#include "WebFrame.h"
@@ -345423,10 +345433,10 @@ index 0000000000000000000000000000000000000000..087d02032842240e9a75cd0c8012e87b
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIExtension.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIExtension.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..97f19936ad23b808348c69c13c89a7abdaafb4e3
+index 0000000000000000000000000000000000000000..6cb4c15efb1f3779ec182c0d1e711cf6c8f1bbe2
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIExtension.cpp
-@@ -0,0 +1,279 @@
+@@ -0,0 +1,281 @@
 +/*
 + * Copyright (C) 2023 Apple Inc. All rights reserved.
 + *
@@ -345460,6 +345470,7 @@ index 0000000000000000000000000000000000000000..97f19936ad23b808348c69c13c89a7ab
 +#include "WebExtensionContextMessages.h"
 +#include "WebExtensionContextProxy.h"
 +#include "WebExtensionUtilities.h"
++#include "WebExtensionUtilitiesWebProcess.h"
 +#if USE(SUMMIT_EXTENSIONS)
 +#include "WebExtensionAPIEvent.h"
 +#include "WebExtensionAPIRuntime.h"
@@ -345471,6 +345482,7 @@ index 0000000000000000000000000000000000000000..97f19936ad23b808348c69c13c89a7ab
 +#include <WebCore/UserGestureIndicator.h>
 +#include <cmath>
 +#endif
++#include "WebExtensionFrameIdentifierWebProcess.h"
 +#include "WebFrame.h"
 +#include "WebPage.h"
 +#include "WebProcess.h"
@@ -346733,7 +346745,7 @@ index 0000000000000000000000000000000000000000..fe80c28928c31d84ee258cdc85d45e7f
 +#endif
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPILocalization.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPILocalization.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..0a27748130df9ea749baefc0cd651a1b9ec7e114
+index 0000000000000000000000000000000000000000..30fddb49015145bed87dea7745d399bd73b9087e
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPILocalization.cpp
 @@ -0,0 +1,149 @@
@@ -346778,7 +346790,7 @@ index 0000000000000000000000000000000000000000..0a27748130df9ea749baefc0cd651a1b
 +    }
 +    bool escape = false;
 +    for (auto& name : names) {
-+        if (name.string() != "escapeLt"_s)
++        if (StringView { name.string() } != "escapeLt"_s)
 +            return makeUnexpected("options contains an unknown property"_s);
 +        auto value = object->get(globalObject, name);
 +        if (scope.exception()) {
@@ -354704,10 +354716,10 @@ index 0000000000000000000000000000000000000000..8b513667ef71feb08d7551480083577a
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPITabs.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPITabs.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6f71f758a0bf6f138e3e5c0fddaf958bc288b067
+index 0000000000000000000000000000000000000000..3446e429b7eed20fe6406593ab8fea0892da25b3
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPITabs.cpp
-@@ -0,0 +1,1478 @@
+@@ -0,0 +1,1480 @@
 +/*
 + * Copyright (C) 2023 Apple Inc. All rights reserved.
 + *
@@ -354756,10 +354768,12 @@ index 0000000000000000000000000000000000000000..6f71f758a0bf6f138e3e5c0fddaf958b
 +#include "WebExtensionTabScriptParser.h"
 +#include <WebCore/SerializedScriptValue.h>
 +#include "WebExtensionUtilities.h"
++#include "WebExtensionUtilitiesWebProcess.h"
 +#include "JSWebExtensionTabParameters.h"
 +#include "JSWebExtensionWindowParameters.h"
 +#include "WebExtensionTabQueryParameters.h"
 +#include "WebExtensionWindowParameters.h"
++#include "WebExtensionFrameIdentifierWebProcess.h"
 +#include "WebFrame.h"
 +#include "WebProcess.h"
 +#include "WebPage.h"
@@ -355404,7 +355418,7 @@ index 0000000000000000000000000000000000000000..6f71f758a0bf6f138e3e5c0fddaf958b
 +                return;
 +            }
 +            auto context = callback->globalContext();
-+            Protected<JSValueRef> value(context, JSValueMakeString(context, OpaqueJSString::tryCreate(*result).get()));
++            Protected<JSValueRef> value(context, JSValueMakeString(context, toJSString(*result).get()));
 +            callback->call(value.get());
 +        }, extensionContext().identifier());
 +}
@@ -367436,7 +367450,7 @@ index 0000000000000000000000000000000000000000..656c88ed395bd67cab510191441beb24
 +#endif // ENABLE(WK_WEB_EXTENSIONS)
 diff --git a/Source/WebKit/WebProcess/Extensions/WebExtensionTabScriptExecution.cpp b/Source/WebKit/WebProcess/Extensions/WebExtensionTabScriptExecution.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..2009c52ed6dfe172360534eac70ea1fd855affe4
+index 0000000000000000000000000000000000000000..b36f891e75467d3cfc4dd7094d26d93f87c81a52
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/WebExtensionTabScriptExecution.cpp
 @@ -0,0 +1,385 @@
@@ -367722,8 +367736,8 @@ index 0000000000000000000000000000000000000000..2009c52ed6dfe172360534eac70ea1fd
 +                    auto json = JSC::JSONStringify(global, value, 0u);
 +                    if (scope.exception())
 +                        scope.clearExceptionExceptTermination();
-+                    else if (!json.isNull()) {
-+                        converted = JSC::JSONParse(global, json);
++                    else if (json) {
++                        converted = JSC::JSONParse(global, json.get());
 +                        if (scope.exception() || !converted) {
 +                            scope.clearExceptionExceptTermination();
 +                            converted = JSC::jsNull();
