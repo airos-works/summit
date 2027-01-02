@@ -169,6 +169,12 @@ codec and frame counts with `getStats()`, and samples the decoded colour
 at six sizes per call (#811, #1028). No camera permission or signalling
 service is needed.
 
+A tap's `click` carries the finger's pointer (`pointerType` "touch" and the
+same `pointerId` as its `pointerdown`), and `navigator.maxTouchPoints` is 5,
+as in Chrome. Before, the click was the mouse's, without a press of its own:
+what a script makes. `--test tap` checks it in a frame of another site, where
+"Verify you are human" boxes are.
+
 For manual camera checks, serve `tests/fixtures/android-file-input.html`.
 Check direct photo and video capture, mixed media choices, a PDF field,
 permission refusal, cancellation, reuse and cleanup on closing the tab.
