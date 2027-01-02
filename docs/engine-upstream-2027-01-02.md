@@ -45,11 +45,12 @@ Two issues showed up there. The Yarr test helpers still expected the old
 string types. Also, ASan can put a local variable on its fake stack, so
 the stack check in WTF's `Borrow` now checks for a live ASan frame as well.
 
-GCC crashed in `branch_prob` when it compiled `ScalableImageDecoderFrame.cpp`
-with the air/OS x86_64 profile from 20 December. The same compile succeeded
-without that counter file. The Haiku build ignores the file only when its
-SHA-256 matches that counter. An empty profile and one with different
-contents both retain the normal compiler options.
+GCC crashed in `branch_prob` when compiling `ScalableImageDecoderFrame.cpp`
+and `UnifiedSource-platform-10.cpp` with the air/OS x86_64 profile from
+20 December. The decoder compiled successfully without its counter file.
+The Haiku build skips profile use for each of these files only if its
+counter matches the SHA-256 from that run. Checks with the original
+profile, an empty profile and changed counters verified that selection.
 
 For the upgrade check, the 1 January air/OS release ran on a clean x86_64
 VM first. It compiled its built-in content filters, loaded webkit.org,
