@@ -362,6 +362,53 @@ int main()
             CHECK(([[SummitTabLayout duplicateTabs:ids addresses:urls fixed:@[@NO, @YES, @NO, @NO]
                 recent:@[@1, @4, @3]] isEqual:@[@1, @3]]));
         }
+        auto tweaksFolder = [folder URLByAppendingPathComponent:@"PageTweaks"];
+        auto site = @"https://news.trail.test/edition";
+        @autoreleasepool {
+            auto core = [[SummitCore alloc] initWithFolder:tweaksFolder];
+            CHECK(![core tweakForAddress:@"about:blank"] && ![core tweakForAddress:@"file:///report"]);
+            CHECK(![core tweakForAddress:@"http://127.0.0.1:53682/auth?state=test"]);
+            auto initial = [core tweakForAddress:site];
+            CHECK(initial.empty && [initial.host isEqual:@"news.trail.test"]);
+            CHECK([initial.pattern isEqual:@"*://news.trail.test/*"]);
+            auto changed = [initial appearance:YES font:@"Georgia" textSize:135 hideSticky:YES allowCopy:YES
+                css:@"p { color: red; background-image: url(https://example.org/bg); }"];
+            CHECK(changed.dark && changed.textSize == 135 && [changed.style containsString:@"Georgia"]);
+            CHECK(![changed.css containsString:@"example.org"] && [changed.style containsString:@"color: red"]);
+            CHECK(changed.stickyScript.length && changed.copyScript.length);
+            auto tooBig = [@"a" stringByPaddingToLength:32769 withString:@"a" startingAtIndex:0];
+            CHECK(![changed changingScript:tooBig approved:YES inPrivate:NO]);
+            CHECK(![changed appearance:NO font:@"" textSize:100 hideSticky:NO allowCopy:NO css:tooBig]);
+            CHECK([core saveTweak:changed replacing:initial privateMode:YES].length);
+            CHECK([core tweakForAddress:site].empty);
+            auto saved = [changed changingScript:@"document.title='test'" approved:YES inPrivate:NO];
+            CHECK([saved program:NO restricted:NO].length && ![saved program:YES restricted:NO].length);
+            CHECK(![saved program:NO restricted:YES].length);
+            CHECK(![core saveTweak:saved replacing:initial privateMode:NO].length);
+            CHECK([core saveTweak:changed replacing:initial privateMode:NO].length);
+            CHECK([core saveTweak:saved replacing:[core tweakForAddress:@"https://trail.test"] privateMode:NO].length);
+            auto filters = @"other.test##.first\ntrail.test##.second";
+            auto rules = [saved hiddenRules:filters];
+            CHECK(rules.count == 1 && [rules.firstObject.selectorText isEqual:@".second"]);
+            CHECK([[SummitTweak countsScript:rules] containsString:@".second"]);
+            CHECK(![rules.firstObject removingFrom:@"other.test##.first\ntrail.test##.third"]);
+            CHECK(![[rules.firstObject removingFrom:filters] containsString:@"second"]);
+            CHECK(![core flush].length);
+        }
+        @autoreleasepool {
+            auto core = [[SummitCore alloc] initWithFolder:tweaksFolder];
+            auto saved = [core tweakForAddress:@"http://NEWS.trail.test:8080/other"];
+            CHECK(saved.textSize == 135 && saved.runScript && !saved.runInPrivate);
+            CHECK([core tweakForAddress:@"https://trail.test"].empty);
+            auto privateOK = [saved changingScript:saved.script approved:YES inPrivate:YES];
+            CHECK([privateOK program:YES restricted:NO].length && ![privateOK program:YES restricted:YES].length);
+            auto off = [saved changingScript:@"other()" approved:NO inPrivate:YES];
+            CHECK(!off.runScript && !off.runInPrivate && ![off program:NO restricted:NO].length);
+            CHECK(![core saveTweak:[saved reset] replacing:saved privateMode:NO].length);
+            CHECK([core tweakForAddress:site].empty);
+            CHECK(![core saveTweak:saved replacing:[saved reset] privateMode:NO].length);
+            CHECK([core tweakForAddress:site].runScript && ![core flush].length);
+        }
         auto enginesFolder = [folder URLByAppendingPathComponent:@"Engines"];
         @autoreleasepool {
             auto core = [[SummitCore alloc] initWithFolder:enginesFolder];

@@ -4,6 +4,7 @@
 #include "core/ExtensionUpdate.h"
 #include "core/Address.h"
 #include "core/SiteSearch.h"
+#include "core/PageTweaks.h"
 #include "core/Commands.h"
 #include "core/MediaControls.h"
 #include "core/SiteDefaults.h"
@@ -261,6 +262,102 @@ template<class Pages> NSArray<SummitPage *> *Rows(const Pages& pages)
 }
 @end
 #endif
+
+@implementation SummitHiddenRule {
+    std::string _host;
+}
+- (instancetype)initWithRule:(const HiddenElementRule&)rule host:(const std::string&)host
+{
+    if ((self = [super init])) {
+        _host = host;
+        _line = rule.line;
+        _rule = String(rule.rule);
+        _selectorText = String(rule.selector);
+    }
+    return self;
+}
+- (NSString *)removingFrom:(NSString *)filters
+{
+    const auto text = Native(filters);
+    for (auto& rule : HiddenElementRules(text, _host))
+        if (rule.line == _line && rule.rule == Native(_rule)) return String(RemoveFilterLine(text, _line));
+    return nil;
+}
+@end
+
+// Snapshots let the panel reject stale changes and undo a reset without
+// granting a new or synced script permission to run.
+@implementation SummitTweak {
+    PageTweak _value;
+}
+- (instancetype)initWithHost:(NSString *)host value:(const PageTweak&)value
+{
+    if ((self = [super init])) {
+        _host = [host copy];
+        _value = value;
+    }
+    return self;
+}
+- (const PageTweak&)value { return _value; }
+- (NSString *)pattern { return String(PageTweakPatterns(Native(_host))); }
+- (BOOL)empty { return _value.Empty(); }
+- (BOOL)dark { return _value.dark; }
+- (NSString *)font { return String(_value.font); }
+- (NSInteger)textSize { return _value.textSize; }
+- (BOOL)hideSticky { return _value.hideSticky; }
+- (BOOL)allowCopy { return _value.allowCopy; }
+- (NSString *)css { return String(_value.css); }
+- (NSString *)script { return String(_value.script); }
+- (BOOL)runScript { return _value.runScript; }
+- (BOOL)runInPrivate { return _value.runInPrivate; }
+- (NSString *)style { return String(PageTweakStyleSheet(_value)); }
+- (NSString *)stickyScript { return String(PageTweakScripts(_value).own); }
+- (NSString *)copyScript { return String(PageTweakScripts(_value).page); }
++ (NSString *)editScript { return String(kPageTweakEditTextScript); }
++ (NSInteger)minimumTextSize { return kMinimumTweakTextSize; }
++ (NSInteger)maximumTextSize { return kMaximumTweakTextSize; }
+- (SummitTweak *)reset { return [[SummitTweak alloc] initWithHost:_host value:PageTweak{}]; }
+- (SummitTweak *)appearance:(BOOL)dark font:(NSString *)font textSize:(NSInteger)size
+    hideSticky:(BOOL)hideSticky allowCopy:(BOOL)allowCopy css:(NSString *)css
+{
+    auto value = _value;
+    value.css = Native(css);
+    if (value.css.size() > kMaximumTweakCSS || size < kMinimumTweakTextSize || size > kMaximumTweakTextSize) return nil;
+    value.dark = dark;
+    value.font = Native(font);
+    value.textSize = int(size);
+    value.hideSticky = hideSticky;
+    value.allowCopy = allowCopy;
+    return [[SummitTweak alloc] initWithHost:_host value:SanitizedTweak(std::move(value))];
+}
+- (SummitTweak *)changingScript:(NSString *)script approved:(BOOL)approved inPrivate:(BOOL)inPrivate
+{
+    auto value = _value;
+    value.script = Native(script);
+    if (!ValidTweakScript(value.script)) return nil;
+    value.runScript = approved;
+    value.runInPrivate = inPrivate;
+    return [[SummitTweak alloc] initWithHost:_host value:SanitizedTweak(std::move(value))];
+}
+- (NSString *)program:(BOOL)hidden restricted:(BOOL)restricted
+{
+    return String(TweakProgram(_value, Native(_host), hidden, restricted));
+}
+- (NSArray<SummitHiddenRule *> *)hiddenRules:(NSString *)filters
+{
+    auto result = [NSMutableArray<SummitHiddenRule *> array];
+    auto host = Native(_host);
+    for (const auto& rule : HiddenElementRules(Native(filters), host))
+        [result addObject:[[SummitHiddenRule alloc] initWithRule:rule host:host]];
+    return result;
+}
++ (NSString *)countsScript:(NSArray<SummitHiddenRule *> *)rules
+{
+    std::vector<std::string> selectors;
+    for (SummitHiddenRule *item in rules) selectors.push_back(Native(item.selectorText));
+    return String(HiddenElementCountScript(selectors));
+}
+@end
 
 @implementation SummitEngine {
     CustomEngine _engine;
@@ -2381,6 +2478,35 @@ static std::string SpaceToEdit(SpaceMap& spaces, NSString *identifier)
     for (auto& engine : SearchEngines()) result[String(engine.id)] = String(engine.name);
     return result;
 }
+- (SummitTweak *)tweakForAddress:(NSString *)address
+{
+    auto url = Native(address);
+    auto host = PageTweakHost(url);
+    if (host.empty() || SyncAuthorizationURL(url)) return nil;
+    auto found = _profile.pageTweaks.find(host);
+    return [[SummitTweak alloc] initWithHost:String(host)
+        value:found == _profile.pageTweaks.end() ? PageTweak{} : found->second];
+}
+- (NSString *)saveTweak:(SummitTweak *)value replacing:(SummitTweak *)original privateMode:(BOOL)hidden
+{
+    if (hidden || !_writable) return @"This tab cannot save site settings.";
+    auto host = Native(original.host);
+    if (host.empty() || ![value.host isEqual:original.host]) return @"Choose a web page first.";
+    auto& tweaks = _profile.pageTweaks;
+    auto found = tweaks.find(host);
+    if (found == tweaks.end() ? !original.empty : found->second != [original value])
+        return @"Site settings changed. Reopen Page Tweaks to see them.";
+    if ([value value] == [original value]) return @"";
+    if (value.empty) tweaks.erase(host);
+    else {
+        if (found == tweaks.end() && tweaks.size() >= kMaximumPageTweaks)
+            return @"There are too many sites. Reset a site first.";
+        tweaks[host] = [value value];
+    }
+    [self save];
+    return @"";
+}
+
 - (NSArray<SummitEngine *> *)customEngines
 {
     auto items = [NSMutableArray<SummitEngine *> array];

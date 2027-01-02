@@ -89,6 +89,41 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 @end
 #endif
 
+@interface SummitHiddenRule : NSObject
+@property(nonatomic, readonly) NSUInteger line;
+@property(nonatomic, readonly) NSString *rule;
+@property(nonatomic, readonly) NSString *selectorText;
+- (nullable NSString *)removingFrom:(NSString *)filters;
+@end
+
+@interface SummitTweak : NSObject
+@property(nonatomic, readonly) NSString *host;
+@property(nonatomic, readonly) NSString *pattern;
+@property(nonatomic, readonly) BOOL empty;
+@property(nonatomic, readonly) BOOL dark;
+@property(nonatomic, readonly) NSString *font;
+@property(nonatomic, readonly) NSInteger textSize;
+@property(nonatomic, readonly) BOOL hideSticky;
+@property(nonatomic, readonly) BOOL allowCopy;
+@property(nonatomic, readonly) NSString *css;
+@property(nonatomic, readonly) NSString *script;
+@property(nonatomic, readonly) BOOL runScript;
+@property(nonatomic, readonly) BOOL runInPrivate;
+@property(nonatomic, readonly) NSString *style;
+@property(nonatomic, readonly) NSString *stickyScript;
+@property(nonatomic, readonly) NSString *copyScript;
++ (NSString *)editScript;
++ (NSInteger)minimumTextSize;
++ (NSInteger)maximumTextSize;
+- (SummitTweak *)reset;
+- (nullable SummitTweak *)appearance:(BOOL)dark font:(NSString *)font textSize:(NSInteger)size
+    hideSticky:(BOOL)hideSticky allowCopy:(BOOL)allowCopy css:(NSString *)css;
+- (nullable SummitTweak *)changingScript:(NSString *)script approved:(BOOL)approved inPrivate:(BOOL)inPrivate;
+- (NSString *)program:(BOOL)hidden restricted:(BOOL)restricted;
+- (NSArray<SummitHiddenRule *> *)hiddenRules:(NSString *)filters;
++ (NSString *)countsScript:(NSArray<SummitHiddenRule *> *)rules;
+@end
+
 @interface SummitEngine : NSObject
 @property(nonatomic, readonly) NSString *identifier;
 @property(nonatomic, readonly) NSString *name;
@@ -359,6 +394,8 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 - (NSArray<SummitPage *> *)historyForContainer:(uint32_t)container NS_SWIFT_NAME(history(in:));
 - (NSArray<SummitPage *> *)frequentForContainer:(uint32_t)container NS_SWIFT_NAME(frequent(in:));
 @property(nonatomic, readonly) NSDictionary<NSString *, NSString *> *engines;
+- (nullable SummitTweak *)tweakForAddress:(NSString *)address NS_SWIFT_NAME(tweak(for:));
+- (NSString *)saveTweak:(SummitTweak *)value replacing:(SummitTweak *)original privateMode:(BOOL)hidden;
 @property(nonatomic, readonly) NSArray<SummitEngine *> *customEngines;
 - (NSString *)saveEngine:(nullable SummitEngine *)original name:(NSString *)name keyword:(NSString *)keyword
     address:(NSString *)address suggestions:(NSString *)suggestions;

@@ -326,6 +326,39 @@ to the bundled rules. While updates are enabled, open **Filter Subscriptions
 and Personal Rules** to select optional lists, subscribe to a trusted HTTPS
 address or enter your own filters. Reload existing tabs after compilation.
 
+### Page Tweaks
+
+Use the page menu, the address command or, on Mac, **View → Page Tweaks**.
+The Mac toolbar also has a paintbrush when the address is at the top in a
+standard window. Changes apply to the current host, including its other
+open tabs. Subdomains have their own settings. Private and temporary tabs
+can use saved appearance settings and edit the current document locally.
+They cannot save changes. Edits made with **Edit Text** disappear on reload.
+
+Try a font, text size, dark appearance, hiding sticky headers, allowing
+copy and paste and applying [custom CSS](page-tweaks.md). Reload to
+restore headers and copy behavior after switching them off. When filter
+updates are enabled, **Hidden Elements** lists applicable personal hiding
+rules and their match counts. **Show Again** removes the selected rule
+after confirmation. **Reset Site** leaves these rules alone. Undo the
+reset before the next change or closing the panel.
+
+Site scripts can read and modify the document and send network requests.
+Only use code you trust. Verify the host and review all of the source.
+Select **Run on This Device**, then **Apply Script** and confirm. Scripts
+run in a separate WebKit content world in the top document. **Also in
+Private Tabs** is a separate local choice. Temporary tabs and Summit sync
+authorization pages skip site scripts. Editing the source clears the
+approval switches in the editor. Save the change to replace the stored
+script. Synced changes need local approval. Reload to discard changes
+already made to a page.
+
+Mac uses native text zoom and WebKit user sheets. System WebKit on iOS
+uses CSS text adjustment and a constructed style sheet. Where native
+colour inversion is unavailable, the mobile sheet uses a CSS filter with
+a second filter on images, video, canvas and frames. Check media colours
+and site-specific text scaling on devices.
+
 ### Site search
 
 Open **Settings → Search** to add an engine, edit it by name, remove it

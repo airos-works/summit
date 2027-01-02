@@ -5,6 +5,18 @@
 #if TARGET_OS_OSX
 #import "SummitTasks.h"
 
+// The bundled Mac engine supports user style sheets and text-only zoom.
+// The mobile target uses only public WebKit APIs.
+@interface WKWebViewConfiguration (SummitTweaks)
+- (void)_setColorFilterEnabled:(BOOL)value NS_SWIFT_NAME(summitColorFilter(_:));
+@end
+@interface WKWebView (SummitTweaks)
+@property(nonatomic, setter=_setTextZoomFactor:) double _textZoomFactor NS_SWIFT_NAME(summitTextZoom);
+@end
+@interface WKUserContentController (SummitStyles)
+- (void)summitReplaceStyle:(NSString * _Nonnull)style pattern:(NSString * _Nonnull)pattern;
+@end
+
 // Only move an actual link activation out of a pinned page. The bundled
 // engine distinguishes it from a redirect or script-initiated navigation.
 @interface WKNavigationAction (SummitPin)

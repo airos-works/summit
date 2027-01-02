@@ -40,6 +40,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     @Published var fieldPrompt: FieldPrompt?
     @Published private(set) var document = UUID()
     @Published var metrics = ""
+    let tweaks = PageAppearance()
     @Published var zoom = 1.0
     private var restored: SummitPage?
     // WebKit's opaque history can include form data. Keep it only in
@@ -124,6 +125,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         let configuration = suppliedConfiguration ?? WKWebViewConfiguration()
         if suppliedConfiguration == nil {
             #if os(macOS)
+            configuration.summitColorFilter(true)
             configuration.preferences.summitApply()
             // WebKit's Mac embedder default disables video presentation.
             configuration.preferences.summitAllowPicture(true)
@@ -330,6 +332,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         existingView?.navigationDelegate = nil
         existingView?.uiDelegate = nil
         existingView = nil
+        tweaks.detach()
         #if os(macOS)
         pageContainer = nil
         if soundRetry != nil { applyTabSound() }
@@ -679,6 +682,9 @@ extension Tab: WKNavigationDelegate {
             fflush(stdout)
         }
         #endif
+        if !download, response.isForMainFrame {
+            tweaks.prepare(self, web: webView, url: response.response.url)
+        }
         decisionHandler(download ? .download : .allow)
     }
 
@@ -725,6 +731,7 @@ extension Tab: WKNavigationDelegate {
             webView.pageZoom = zoom
         }
         refresh()
+        tweaks.commit(self, web: webView)
         #if os(macOS)
         applyTabSound()
         #endif
@@ -732,6 +739,7 @@ extension Tab: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         refresh()
+        tweaks.finish(self, web: webView)
         if !hidden, !reader, webView.url?.isWeb == true, let page {
             browser?.core.visit(page)
             browser?.save()

@@ -98,6 +98,7 @@ final class BrowserProfile {
         let delay = core.nextSyncMilliseconds()
         if changed {
             browsers.first?.updateRules()
+            browsers.first?.refreshTweaks()
             let pins = Dictionary(uniqueKeysWithValues: core.pins.map { ($0.page.pinID, $0) })
             for browser in browsers {
                 browser.resolveSpaces()
@@ -439,6 +440,7 @@ final class Browser: NSObject, ObservableObject {
     @Published var tabs: [Tab] = [] {
         didSet { syncStrip() }
     }
+    @Published var tweakPanel: TweakPanel?
     @Published var engineDraft: EngineDraft?
     @Published var groupEditor: GroupEditor?
     @Published var spaceEditor: SpaceDraft?

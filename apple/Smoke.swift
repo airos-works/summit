@@ -1681,6 +1681,128 @@ extension Browser {
     }
     #endif
 
+    private func checkPageTweaks(port: UInt16) async throws {
+        let original = active!
+        let tab = newTab()
+        let regular = "http://127.0.0.1:\(port)/appearance"
+        let other = "http://localhost:\(port)/appearance"
+        func fail(_ step: String) -> CocoaError {
+            print("Page Tweaks failed at", step)
+            return CocoaError(.fileReadUnknown)
+        }
+        func load(_ target: Tab, _ address: String) async throws {
+            let stamp = target.document
+            let web = target.view
+            if web.url?.absoluteString == address { target.reload() } else { target.open(address) }
+            for _ in 0..<400 {
+                if web.title == "Appearance", target.document != stamp, target.hasReadableDocument { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            throw fail("navigation")
+        }
+        func check(_ target: Tab, _ stage: String, _ expression: String) async throws {
+            for _ in 0..<80 {
+                if (try? await target.view.evaluateJavaScript(expression)) as? Bool == true { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            print("Page Tweaks script result", target.tweaks.error)
+            throw fail(stage)
+        }
+        guard profile.isolated, let initial = core.tweak(for: regular), initial.empty else { throw fail("test profile") }
+        defer {
+            if let value = core.tweak(for: regular) { _ = core.save(initial, replacing: value, privateMode: false) }
+            select(original)
+            close(tab)
+        }
+        try await load(tab, regular)
+        guard let value = tab.tweak, addressCommands("Page Tweaks", for: tab, compact: true)
+            .contains(where: { $0.identifier == "page-tweaks" }) else { throw fail("command") }
+        let panel = TweakPanel(tab: tab, value: value)
+        panel.look(dark: true, font: "Georgia", size: 125, sticky: true, copy: true,
+                   css: ":root { --summit-test: active !important; }")
+        guard panel.notice.isEmpty else { throw fail("save") }
+        let styled = "getComputedStyle(document.documentElement).getPropertyValue('--summit-test').trim() === 'active'"
+        let clean = "getComputedStyle(document.documentElement).getPropertyValue('--summit-test').trim() === ''"
+        let untouched = "!document.documentElement.dataset.runs"
+        try await check(tab, "current style", styled)
+        try await check(tab, "font and header", """
+            getComputedStyle(document.body).fontFamily.includes('Georgia') &&
+                getComputedStyle(document.querySelector('header')).position === 'static'
+            """)
+        #if os(macOS)
+        guard tab.view.summitTextZoom == 1.25, tab.view.pageZoom == 1 else { throw fail("text zoom") }
+        // WebCore omits -apple-color-filter from computed style. Check
+        // the actual page pixels and that removing the sheet restores them.
+        func checkPaper(dark: Bool) async throws {
+            for _ in 0..<12 {
+                try await Task.sleep(for: .milliseconds(70))
+                let image = try await tab.view.takeSnapshot(configuration: nil)
+                guard let picture = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { continue }
+                let rep = NSBitmapImageRep(cgImage: picture)
+                guard let pixel = rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?.usingColorSpace(.sRGB),
+                      pixel.alphaComponent > 0.95 else { continue }
+                let brightness = (pixel.redComponent + pixel.greenComponent + pixel.blueComponent) / 3
+                if dark ? brightness < 0.4 : brightness > 0.9 { return }
+            }
+            throw fail(dark ? "dark paper" : "light paper")
+        }
+        try await checkPaper(dark: true)
+        panel.look(dark: false)
+        try await checkPaper(dark: false)
+        panel.look(dark: true)
+        #else
+        try await check(tab, "mobile text size", """
+            getComputedStyle(document.body).getPropertyValue('-webkit-text-size-adjust') === '125%'
+            """)
+        try await check(tab, "mobile dark style and media", """
+            CSS.supports('-apple-color-filter','apple-invert-lightness()') ||
+            (getComputedStyle(document.documentElement).filter.includes('invert') &&
+                ['img','video','canvas'].every(tag => getComputedStyle(document.querySelector(tag)).filter.includes('invert')))
+            """)
+        #endif
+        guard await panel.toggleEditing() == true, await panel.toggleEditing() == false else { throw fail("edit text") }
+        await panel.applyProgram("throw Error('test message')", approved: true, inPrivate: false)
+        guard panel.notice.contains("test message") else { throw fail("script diagnostics") }
+        let source = "const d = document.documentElement.dataset; d.runs = String(Number(d.runs || 0) + 1);"
+        await panel.applyProgram(source, approved: false, inPrivate: true)
+        try await check(tab, "disabled script", untouched)
+        await panel.applyProgram(source, approved: true, inPrivate: false)
+        let ran = "document.documentElement.dataset.runs === '1'"
+        try await check(tab, "approved script", ran)
+        try await load(tab, regular)
+        try await check(tab, "reload script", ran)
+        let early = "document.documentElement.dataset.early === 'active' && document.documentElement.dataset.cancelled === 'false'"
+        try await check(tab, "document start", early)
+        guard !panel.save(initial) else { throw fail("stale panel") }
+        let second = newTab(hidden: true)
+        defer { close(second) }
+        try await load(second, regular)
+        try await check(second, "private style", early)
+        try await check(second, "private exclusion", untouched)
+        guard let privateValue = second.tweak, !TweakPanel(tab: second, value: privateValue).save(initial) else {
+            throw fail("private write")
+        }
+        select(tab)
+        guard let live = tab.tweak else { throw fail("return to page") }
+        let restored = TweakPanel(tab: tab, value: live)
+        await restored.applyProgram(source, approved: true, inPrivate: true)
+        select(second)
+        try await load(second, regular)
+        try await check(second, "private opt-in", ran)
+        select(tab)
+        guard restored.save(initial, reset: true), let undo = restored.undo else { throw fail("reset") }
+        try await check(tab, "reset current page", clean)
+        try await check(second, "reset another page", clean)
+        guard restored.save(undo) else { throw fail("undo") }
+        try await check(tab, "undo current page", styled)
+        try await load(tab, other)
+        try await check(tab, "other host", clean + " && " + untouched + " && document.documentElement.dataset.cancelled === 'true'")
+        #if os(macOS)
+        guard tab.view.summitTextZoom == 1 else { throw fail("zoom reset") }
+        #endif
+        print("Page Tweaks verified live styles, text size, document start, editing, script approval, private tabs, reset, undo and host isolation")
+    }
+
     private func checkSearchEngine(port: UInt16) async throws {
         let original = active!
         let tab = newTab()
@@ -3535,6 +3657,7 @@ extension Browser {
             print("Checking mobile page capture")
             try await checkMobileCapture(port: port)
             #endif
+            try await checkPageTweaks(port: port)
             try await checkSearchEngine(port: port)
             try await checkSpeech(port: port)
             try await checkBookmarks(port: port)

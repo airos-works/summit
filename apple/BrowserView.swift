@@ -128,6 +128,7 @@ struct BrowserView: View {
                 Button(request.question.confirm, role: .destructive) { request.answer(true) }
             } message: { request in Text(request.question.message) }
             .modifier(SpaceDialogs(browser: browser))
+            .sheet(item: $browser.tweakPanel) { PageTweaks(panel: $0) }
             .sheet(item: $browser.engineDraft) { EngineEditor(browser: browser, draft: $0) }
             .sheet(item: $browser.groupEditor) { GroupForm(browser: browser, edit: $0) }
             .confirmationDialog("Close all tabs in this group?", isPresented: Binding(
@@ -217,6 +218,7 @@ extension Browser {
                           "duplicate-tab", "add-reading-list", "copy-address", "copy-clean-link", "copy-markdown"]
             if !core.bookmarked(page.address) { available.append("bookmark") }
             if !tab.reader && !tab.loading && tab.failure == nil { available.append("copy-highlight-link") }
+            if tab.tweak != nil { available.append("page-tweaks") }
             if EngineSource(tab) != nil { available.append("add-search-engine") }
             if tab.canExport {
                 available.append("save-pdf")
@@ -636,6 +638,11 @@ private struct Chrome: View {
                 Button("Cancel") { editing = false }
             } else if let page = tab.page {
                 if !SummitCore.isSyncAuthorization(page.address) {
+                    #if os(macOS)
+                    if !sidebarAddress && !browser.smallWindow, let value = tab.tweak {
+                        tool("Page Tweaks", value.empty ? "paintbrush" : "paintbrush.fill") { browser.showTweaks() }
+                    }
+                    #endif
                     BookmarkStar(browser: browser, page: page)
                 }
                 tool(tab.loading ? "Stop" : "Reload", tab.loading ? "xmark" : "arrow.clockwise") { tab.reload() }
@@ -741,6 +748,7 @@ private struct Chrome: View {
         case "reopen-closed-tab": browser.reopen()
         case "reload": tab.reload()
         case "find": browser.startFind()
+        case "page-tweaks": browser.showTweaks()
         case "add-search-engine": browser.addSearchEngine()
         case "start-speaking": browser.readAloud(tab)
         case "reader": Task { await tab.toggleReader() }
@@ -875,6 +883,9 @@ private struct Chrome: View {
                     Task { await tab.toggleReader() }
                 }
                 SpeechAction(browser: browser, tab: tab)
+                if tab.tweak != nil {
+                    Button("Page Tweaks…", systemImage: "paintbrush") { browser.showTweaks() }
+                }
                 if EngineSource(tab) != nil {
                     Button("Add Search Engine…", systemImage: "plus.magnifyingglass") { browser.addSearchEngine() }
                 }
@@ -1793,6 +1804,8 @@ struct BrowserCommands: Commands {
                 Button("Picture in Picture") { browser.active.togglePicture() }
                     .keyboardShortcut("p", modifiers: [.command, .shift])
                     .disabled(browser.active.existingView == nil || browser.active.failure != nil)
+                Button("Page Tweaks…") { browser.showTweaks() }
+                    .disabled(browser.active.tweak == nil)
                 SoundCommands(tab: browser.active)
                 Divider()
             }

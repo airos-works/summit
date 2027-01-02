@@ -83,6 +83,19 @@ class Fixture(BaseHTTPRequestHandler):
             agent = html.escape(self.headers.get('User-Agent', ''))
             body = (f'<!doctype html><title>Viewport</title><p>{agent}</p>'
                     '<form method="POST"><input name="item" value="apple"></form>').encode()
+        if self.path == '/appearance':
+            body = b'''<!doctype html><title>Appearance</title>
+                <meta name="viewport" content="width=device-width">
+                <script>
+                const event = new Event('copy', {cancelable:true});
+                event.preventDefault();
+                document.documentElement.dataset.cancelled = String(event.defaultPrevented);
+                document.documentElement.dataset.early = getComputedStyle(document.documentElement)
+                    .getPropertyValue('--summit-test').trim();
+                </script>
+                <header style="position:fixed;top:0;left:0;width:100%;height:40px">Trail Map</header>
+                <p style="margin-top:60px">Trail notes</p>
+                <canvas width="10" height="10"></canvas><video></video><img alt="map">'''
         if self.path == '/find':
             body = b'''<!doctype html><title>On the trail</title>
                 <h1>North Ridge</h1><p>South ridge</p><p hidden>Hidden ridge</p>'''

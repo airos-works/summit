@@ -250,7 +250,7 @@ between windows still need separate checks.
 ## Address field commands
 
 Of the 80 browser commands in `src/core/Commands.cpp` referenced by
-`src/ui/BrowserWindowCommands.cpp`, 70 have an address field entry and
+`src/ui/BrowserWindowCommands.cpp`, 71 have an address field entry and
 handler on Mac. This count includes Settings, whose title comes from a
 macro. It excludes settings subpages, calculations and quick-create
 addresses. It measures source coverage. Availability depends on the
@@ -263,14 +263,28 @@ selection on a loaded document without overwriting the system clipboard.
 
 Clear History in the address field asks before clearing the profile's
 shared and separate histories and recently closed tabs. Test cancellation first. The remaining
-10 command IDs fall into these groups.
+9 command IDs fall into these groups.
 
 | Area | Missing from the address field |
 | --- | --- |
 | Windows and tabs | New Live Folder |
 | Privacy and routing | New Private Window with Tor, New Tor Connection for This Site, Lock Private Windows, Privacy Report |
-| Page actions | Translate Page, Page Tweaks |
+| Page actions | Translate Page |
 | Data and sites | Import from Another Browser, Show Feeds, Install as App |
+
+## Page Tweaks
+
+Compare **View → Page Tweaks** and the paintbrush with the
+[air/OS panel](page-tweaks.md). Try a light page, a site that declares a
+dark theme and a page with an image and a fixed header. Verify that changing
+the text size leaves the page zoom alone, and that a second tab on the same
+host updates. Save a tweak in a regular tab and check the read-only view
+in a private tab. Check the [script approval steps](apple.md#page-tweaks)
+and try Reset Site and Undo Reset.
+
+Mac uses a host-matched user sheet for the main navigation and matching
+frames. Check pages with frames on other hosts and restored history entries
+separately. The mobile CSS fallback has different colour and sizing behavior.
 
 ## Search engines
 
