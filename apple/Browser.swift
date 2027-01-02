@@ -439,6 +439,7 @@ final class Browser: NSObject, ObservableObject {
     @Published var tabs: [Tab] = [] {
         didSet { syncStrip() }
     }
+    @Published var engineDraft: EngineDraft?
     @Published var groupEditor: GroupEditor?
     @Published var spaceEditor: SpaceDraft?
     @Published var removingSpace: SummitSpace?

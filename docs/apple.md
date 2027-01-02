@@ -326,6 +326,30 @@ to the bundled rules. While updates are enabled, open **Filter Subscriptions
 and Personal Rules** to select optional lists, subscribe to a trusted HTTPS
 address or enter your own filters. Reload existing tabs after compilation.
 
+### Site search
+
+Open **Settings → Search** to add an engine, edit it by name, remove it
+or set regular and private defaults. Try a keyword such as `atlas` and
+an address like `https://example.org/find?q=%s`. A suggestions address
+is optional. Summit saves it for sync. The Apple interface currently
+offers local suggestions only.
+
+For a regular page, choose **Add Search Engine** from the page menu
+or the address field. On Mac you can also use the Edit menu. Summit
+checks the first eligible OpenSearch link in the main frame only on
+request. The lookup uses WebKit in the current tab with same-origin
+credentials, no redirects and a 64 KiB limit. If the site offers no
+usable description, enter one manually. Check the destination before
+saving. Private tabs and temporary containers skip discovery.
+
+Type a known domain or keyword in the address field. Choose the
+**Search** suggestion or press Tab on a keyboard. Try a query, then
+repeat with an empty query to go to the site. Use the × on the label
+to restore the original text. Check that switching tabs clears the
+choice and a bookmark keyword takes precedence.
+
+### Bookmarks
+
 On Mac use ⌘D to bookmark a page, ⇧⌘D to add it to the bar, ⇧⌘B to show
 or hide the bar and ⌘B to open the library. Vertical tabs put the bar
 in the sidebar. On iPhone and iPad the first tap on the star saves to the

@@ -362,6 +362,49 @@ int main()
             CHECK(([[SummitTabLayout duplicateTabs:ids addresses:urls fixed:@[@NO, @YES, @NO, @NO]
                 recent:@[@1, @4, @3]] isEqual:@[@1, @3]]));
         }
+        auto enginesFolder = [folder URLByAppendingPathComponent:@"Engines"];
+        @autoreleasepool {
+            auto core = [[SummitCore alloc] initWithFolder:enginesFolder];
+            auto link = @"[{\"url\":\"http://maps.test/open.xml\"}]";
+            CHECK(![SummitEngine firstLink:link page:@"https://maps.test"]);
+            CHECK([[SummitEngine firstLink:link page:@"http://maps.test"] isEqual:@"http://maps.test/open.xml"]);
+            CHECK(![SummitEngine fromXML:@"<html/>"]);
+            CHECK([core saveEngine:nil name:@"Atlas" keyword:@"a" address:@"maps.test" suggestions:@""].length);
+            CHECK([core saveEngine:nil name:@"Atlas" keyword:@"a" address:@"maps.test/%s" suggestions:@"https://maps.test/missing"].length);
+            CHECK(!core.customEngines.count);
+            CHECK(![core saveEngine:nil name:@"Atlas" keyword:@" A " address:@"maps.test/{searchTerms}" suggestions:@"https://maps.test/s?q=%s"].length);
+            CHECK([core saveEngine:nil name:@"Other" keyword:@"a" address:@"other.test/%s" suggestions:@""].length);
+            auto item = core.customEngines.firstObject;
+            CHECK([item.keyword isEqual:@"a"] && [item.address isEqual:@"https://maps.test/%s"]);
+            CHECK([[[core resolve:@"a north east" privateMode:NO] URL].absoluteString isEqual:@"https://maps.test/north%20east"]);
+            auto site = [core siteSearch:@"A" privateMode:YES];
+            CHECK([site.label isEqual:@"Search Atlas"] && [site.host isEqual:@"maps.test"] && [site.typed isEqual:@"A"]);
+            CHECK([[site destination:@""] isEqual:@"https://maps.test/"]);
+            CHECK([[site destination:@"!g a/b"] isEqual:@"https://maps.test/%21g%20a%2Fb"]);
+            CHECK(![core siteSearch:@"a north" privateMode:NO]);
+            CHECK([[core siteSearch:@"www.maps.test/" privateMode:NO].label isEqual:site.label]);
+            core.privateEngine = item.identifier;
+            CHECK([[[core resolve:@"north east" privateMode:YES] URL].host isEqual:@"maps.test"]);
+            CHECK(![[[core resolve:@"north east" privateMode:NO] URL].host isEqual:@"maps.test"]);
+            core.searchEngine = item.identifier;
+            CHECK(![core flush].length);
+        }
+        @autoreleasepool {
+            auto core = [[SummitCore alloc] initWithFolder:enginesFolder];
+            auto item = core.customEngines.firstObject;
+            CHECK([core.searchEngine isEqual:item.identifier] && [core.privateEngine isEqual:item.identifier]);
+            CHECK([item.suggestions isEqual:@"https://maps.test/s?q=%s"]);
+            CHECK(![core saveEngine:item name:@"New" keyword:@"n" address:@"new.test/%s" suggestions:@""].length);
+            CHECK(![core removeEngine:item]);
+            CHECK([core saveEngine:item name:@"Old" keyword:@"o" address:item.address suggestions:@""].length);
+            CHECK([core.engines[item.identifier] isEqual:@"New"]);
+            CHECK([[[core resolve:@"north east" privateMode:NO] URL].host isEqual:@"new.test"]);
+            auto current = core.customEngines.firstObject;
+            CHECK([core removeEngine:current]);
+            CHECK([core saveEngine:current name:@"Old" keyword:@"o" address:item.address suggestions:@""].length);
+            CHECK(!core.customEngines.count && !core.privateEngine.length && ![core.searchEngine isEqual:item.identifier]);
+            CHECK(![core siteSearch:@"n" privateMode:YES] && ![core flush].length);
+        }
         auto memoryFolder = [folder URLByAppendingPathComponent:@"Memory"];
         @autoreleasepool {
             auto core = [[SummitCore alloc] initWithFolder:memoryFolder];

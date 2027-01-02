@@ -3,6 +3,7 @@
 #include "core/SignedExtensionFolder.h"
 #include "core/ExtensionUpdate.h"
 #include "core/Address.h"
+#include "core/SiteSearch.h"
 #include "core/Commands.h"
 #include "core/MediaControls.h"
 #include "core/SiteDefaults.h"
@@ -260,6 +261,55 @@ template<class Pages> NSArray<SummitPage *> *Rows(const Pages& pages)
 }
 @end
 #endif
+
+@implementation SummitEngine {
+    CustomEngine _engine;
+}
+- (instancetype)initWithEngine:(const CustomEngine&)engine
+{
+    if ((self = [super init])) _engine = engine;
+    return self;
+}
+- (NSString *)identifier { return String(_engine.id); }
+- (NSString *)name { return String(_engine.name); }
+- (NSString *)keyword { return String(_engine.keyword); }
+- (NSString *)address { return String(_engine.address); }
+- (NSString *)suggestions { return String(_engine.suggestions); }
+- (BOOL)matches:(const CustomEngines&)engines
+{
+    auto it = engines.find(_engine.id);
+    return it != engines.end() && it->second == _engine;
+}
++ (NSString *)linksScript { return String(kOpenSearchLinksScript); }
++ (NSUInteger)descriptionLimit { return kMaxOpenSearchBytes; }
++ (NSString *)firstLink:(NSString *)json page:(NSString *)page
+{
+    auto links = ParseOpenSearchLinks(Native(json), Native(page));
+    return links.empty() ? nil : String(links.front().url);
+}
++ (SummitEngine *)fromXML:(NSString *)xml
+{
+    std::string error;
+    auto engine = ParseOpenSearch(Native(xml), error);
+    return engine ? [[self alloc] initWithEngine:*engine] : nil;
+}
+@end
+
+@implementation SummitSiteSearch {
+    SiteSearchMode _site;
+}
+- (instancetype)initWithText:(NSString *)text hidden:(BOOL)hidden profile:(const Profile&)profile
+{
+    if (!(self = [super init])) return nil;
+    if (!_site.Enter(Native(text), hidden, [&](auto word) { return profile.bookmarks.ResolveKeyword(word).has_value(); }))
+        return nil;
+    return self;
+}
+- (NSString *)label { return String(_site.Label()); }
+- (NSString *)host { return String(_site.Host()); }
+- (NSString *)typed { return String(_site.Typed()); }
+- (NSString *)destination:(NSString *)query { return String(_site.URL(Native(query))); }
+@end
 
 @implementation SummitCommand
 @end
@@ -2330,6 +2380,36 @@ static std::string SpaceToEdit(SpaceMap& spaces, NSString *identifier)
     auto result = [NSMutableDictionary<NSString *, NSString *> dictionary];
     for (auto& engine : SearchEngines()) result[String(engine.id)] = String(engine.name);
     return result;
+}
+- (NSArray<SummitEngine *> *)customEngines
+{
+    auto items = [NSMutableArray<SummitEngine *> array];
+    for (const auto& [id, engine] : _profile.customEngines)
+        [items addObject:[[SummitEngine alloc] initWithEngine:engine]];
+    return [items sortedArrayUsingComparator:^NSComparisonResult(SummitEngine *a, SummitEngine *b) {
+        return [a.name localizedStandardCompare:b.name];
+    }];
+}
+- (NSString *)saveEngine:(SummitEngine *)original name:(NSString *)name keyword:(NSString *)keyword
+    address:(NSString *)address suggestions:(NSString *)suggestions
+{
+    // Other windows or sync may have changed the record while the editor was open.
+    if (original && ![original matches:_profile.customEngines])
+        return @"This search engine has changed or was removed. Reopen it in Settings.";
+    auto problem = _profile.SaveCustomEngine({ Native(original.identifier), Native(name), Native(keyword),
+        Native(address), Native(suggestions) });
+    if (problem.empty()) [self save];
+    return String(problem);
+}
+- (BOOL)removeEngine:(SummitEngine *)original
+{
+    if (![original matches:_profile.customEngines] || !_profile.RemoveCustomEngine(Native(original.identifier))) return NO;
+    [self save];
+    return YES;
+}
+- (SummitSiteSearch *)siteSearch:(NSString *)typed privateMode:(BOOL)hidden
+{
+    return [[SummitSiteSearch alloc] initWithText:typed hidden:hidden profile:_profile];
 }
 - (NSString *)searchEngine { return String(_profile.searchEngine); }
 - (void)setSearchEngine:(NSString *)value

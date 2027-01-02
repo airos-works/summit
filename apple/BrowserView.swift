@@ -128,6 +128,7 @@ struct BrowserView: View {
                 Button(request.question.confirm, role: .destructive) { request.answer(true) }
             } message: { request in Text(request.question.message) }
             .modifier(SpaceDialogs(browser: browser))
+            .sheet(item: $browser.engineDraft) { EngineEditor(browser: browser, draft: $0) }
             .sheet(item: $browser.groupEditor) { GroupForm(browser: browser, edit: $0) }
             .confirmationDialog("Close all tabs in this group?", isPresented: Binding(
                 get: { browser.closingGroup != nil }, set: { if !$0 { browser.closingGroup = nil } }),
@@ -216,6 +217,7 @@ extension Browser {
                           "duplicate-tab", "add-reading-list", "copy-address", "copy-clean-link", "copy-markdown"]
             if !core.bookmarked(page.address) { available.append("bookmark") }
             if !tab.reader && !tab.loading && tab.failure == nil { available.append("copy-highlight-link") }
+            if EngineSource(tab) != nil { available.append("add-search-engine") }
             if tab.canExport {
                 available.append("save-pdf")
                 if speech == nil { available.append("start-speaking") }
@@ -276,6 +278,7 @@ private struct Chrome: View {
     @State private var savingOffline = false
     @FocusState private var editing: Bool
     @State private var dismissedSuggestions = false
+    @State private var site: SummitSiteSearch?
     #if os(macOS)
     @State private var pageOrigin = CGPoint.zero
     @FocusState private var finding: Bool
@@ -423,6 +426,7 @@ private struct Chrome: View {
         .modifier(TabBatchConfirmation(browser: browser, inTabs: false))
         .sheet(item: $offline) { OfflineReader(browser: browser, copy: $0) }
         .onChange(of: tab.number) { _, _ in
+            site = nil
             text = browser.focusAddress ? core.display(tab.address) : ""
             #if os(macOS)
             finding = false
@@ -442,6 +446,7 @@ private struct Chrome: View {
             browser.focusAddress = value
             #endif
             dismissedSuggestions = false
+            site = nil
             if value { text = core.display(tab.address) }
         }
         #if os(macOS)
@@ -537,6 +542,35 @@ private struct Chrome: View {
         }
     }
 
+    private var siteHint: SummitSiteSearch? {
+        guard editing, site == nil, !text.isEmpty else { return nil }
+        return core.siteSearch(text, privateMode: tab.hidden)
+    }
+
+    private func enterSite(_ match: SummitSiteSearch) {
+        site = match
+        text = ""
+        dismissedSuggestions = false
+    }
+
+    private func leaveSite() {
+        text = site?.typed ?? ""
+        site = nil
+    }
+
+    private func submit() {
+        if let site {
+            let destination = site.destination(text)
+            editing = false
+            browser.submitAddress(destination)
+        } else if let learned = addressCommands.first, learned.preferred {
+            run(learned)
+        } else {
+            editing = false
+            browser.submitAddress(text)
+        }
+    }
+
     private var addressBar: some View {
         HStack(spacing: 6) {
             if tab.container != 0 {
@@ -544,12 +578,33 @@ private struct Chrome: View {
                 Image(systemName: tab.temporary ? "timer" : "shippingbox.fill")
                     .foregroundStyle(.blue).accessibilityLabel(name).help(name)
             }
-            Image(systemName: tab.hidden ? "theatermasks.fill" : (tab.address.hasPrefix("https:") ? "lock" : "globe"))
-                .foregroundStyle(.secondary)
-            TextField(tab.hidden ? "Private search or address" : "Search or enter address",
+            if editing, let site {
+                Button(action: leaveSite) {
+                    HStack(spacing: 3) {
+                        Text(site.label).lineLimit(1).truncationMode(.middle)
+                        Image(systemName: "xmark.circle.fill")
+                    }.font(.caption).padding(5).background(.tint.opacity(0.12), in: Capsule())
+                }.frame(maxWidth: compact || sidebarAddress ? 100 : 180)
+                    .accessibilityLabel("Leave " + site.label)
+            } else {
+                Image(systemName: tab.hidden ? "theatermasks.fill" : (tab.address.hasPrefix("https:") ? "lock" : "globe"))
+                    .foregroundStyle(.secondary)
+            }
+            TextField(site != nil ? "Search" : (tab.hidden ? "Private search or address" : "Search or enter address"),
                       text: Binding(get: { editing ? text : core.display(tab.address) }, set: { text = $0 }))
                 .textFieldStyle(.plain).focused($editing)
                 .autocorrectionDisabled()
+                .onKeyPress(.tab, phases: .down) { key in
+                    guard key.modifiers.isEmpty, let match = siteHint else { return .ignored }
+                    enterSite(match)
+                    return .handled
+                }
+                // AppKit sends DEL for Backspace. SwiftUI's .delete is BS.
+                .onKeyPress(keys: [.delete, KeyEquivalent("\u{7f}")], phases: .down) { key in
+                    guard key.modifiers.isEmpty, site != nil, text.isEmpty else { return .ignored }
+                    leaveSite()
+                    return .handled
+                }
                 #if os(iOS)
                 .keyboardType(.webSearch).textInputAutocapitalization(.never).submitLabel(.go)
                 #else
@@ -562,17 +617,15 @@ private struct Chrome: View {
                 }
                 .onChange(of: text) { dismissedSuggestions = false }
                 .onExitCommand {
-                    if !dismissedSuggestions && !text.isEmpty { dismissedSuggestions = true }
+                    if site != nil { leaveSite() }
+                    else if !dismissedSuggestions && !text.isEmpty { dismissedSuggestions = true }
                     else {
                         editing = false
                         browser.resetChrome()
                     }
                 }
                 #endif
-                .onSubmit {
-                    if let learned = addressCommands.first, learned.preferred { run(learned) }
-                    else { editing = false; browser.submitAddress(text) }
-                }
+                .onSubmit(submit)
             if editing {
                 Button("Cancel") { editing = false }
             } else if let page = tab.page {
@@ -588,7 +641,7 @@ private struct Chrome: View {
     }
 
     private var addressCommands: [SummitCommand] {
-        browser.addressCommands(text, for: tab, compact: compact)
+        site == nil ? browser.addressCommands(text, for: tab, compact: compact) : []
     }
 
     private func run(_ command: SummitCommand) {
@@ -682,6 +735,7 @@ private struct Chrome: View {
         case "reopen-closed-tab": browser.reopen()
         case "reload": tab.reload()
         case "find": browser.startFind()
+        case "add-search-engine": browser.addSearchEngine()
         case "start-speaking": browser.readAloud(tab)
         case "reader": Task { await tab.toggleReader() }
         case "zoom-in": tab.adjustZoom(1)
@@ -699,7 +753,7 @@ private struct Chrome: View {
     }
 
     private var matchingTabs: [Tab] {
-        guard !text.isEmpty else { return [] }
+        guard site == nil, !text.isEmpty else { return [] }
         let tabs = browser.tabs.filter {
             $0 !== tab && $0.hidden == tab.hidden && $0.page != nil && !SummitCore.isSyncAuthorization($0.address)
         }
@@ -719,6 +773,16 @@ private struct Chrome: View {
 
     private var suggestionRows: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if let match = siteHint {
+                Button { enterSite(match) } label: {
+                    HStack {
+                        Label(match.label, systemImage: "magnifyingglass").lineLimit(1)
+                        Spacer()
+                        if !compact { Label("Tab", systemImage: "arrow.right.to.line").font(.caption) }
+                    }.padding(9).frame(minHeight: compact ? 44 : 0).contentShape(Rectangle())
+                }
+                Divider()
+            }
             ForEach(addressCommands, id: \.identifier) { command in
                 Button { run(command) } label: {
                     Label(command.title, systemImage: command.calculation != nil ? "doc.on.doc" :
@@ -734,7 +798,8 @@ private struct Chrome: View {
                 }
                 Divider()
             }
-            ForEach(core.suggest(text, privateMode: tab.hidden, container: tab.container), id: \.address) { match in
+            let query = site.map { $0.host + " " + text } ?? text
+            ForEach(core.suggest(query, privateMode: tab.hidden, container: tab.container), id: \.address) { match in
                 Button { editing = false; browser.submitAddress(match.address) } label: {
                     PageRow(page: match).padding(10).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }
@@ -804,6 +869,9 @@ private struct Chrome: View {
                     Task { await tab.toggleReader() }
                 }
                 SpeechAction(browser: browser, tab: tab)
+                if EngineSource(tab) != nil {
+                    Button("Add Search Engine…", systemImage: "plus.magnifyingglass") { browser.addSearchEngine() }
+                }
                 Button("Find on Page", systemImage: "magnifyingglass") { browser.startFind() }
                 let site = core.ruleSite(page.address)
                 if !tab.hidden && !site.isEmpty && core.blockTrackers {
@@ -1563,14 +1631,8 @@ private struct LibraryPanel: View {
                 }
             }
             ContainerSettings(browser: browser)
+            EngineSettings(browser: browser)
             Section("Browsing") {
-                Picker("Search engine", selection: preference(\.searchEngine)) {
-                    ForEach(core.engines.keys.sorted(), id: \.self) { id in Text(core.engines[id]!).tag(id) }
-                }
-                Picker("Private search", selection: preference(\.privateEngine)) {
-                    Text("Same as regular tabs").tag("")
-                    ForEach(core.engines.keys.sorted(), id: \.self) { id in Text(core.engines[id]!).tag(id) }
-                }
                 verticalToggle
                 #if os(macOS)
                 Toggle("Bookmarks Bar", isOn: browser.barBinding)
@@ -1801,6 +1863,7 @@ struct BrowserCommands: Commands {
                     Button("Jump to Selection") { browser.selectionCommand(jump: true) }
                         .keyboardShortcut("j", modifiers: [.command, .shift])
                 }.disabled(browser.active.page == nil || browser.active.loading)
+                Button("Add Search Engine…") { browser.addSearchEngine() }
                 SpeechAction(browser: browser, tab: browser.active)
                 Divider()
             }

@@ -250,7 +250,7 @@ between windows still need separate checks.
 ## Address field commands
 
 Of the 80 browser commands in `src/core/Commands.cpp` referenced by
-`src/ui/BrowserWindowCommands.cpp`, 69 have an address field entry and
+`src/ui/BrowserWindowCommands.cpp`, 70 have an address field entry and
 handler on Mac. This count includes Settings, whose title comes from a
 macro. It excludes settings subpages, calculations and quick-create
 addresses. It measures source coverage. Availability depends on the
@@ -263,14 +263,25 @@ selection on a loaded document without overwriting the system clipboard.
 
 Clear History in the address field asks before clearing the profile's
 shared and separate histories and recently closed tabs. Test cancellation first. The remaining
-11 command IDs fall into these groups.
+10 command IDs fall into these groups.
 
 | Area | Missing from the address field |
 | --- | --- |
 | Windows and tabs | New Live Folder |
 | Privacy and routing | New Private Window with Tor, New Tor Connection for This Site, Lock Private Windows, Privacy Report |
 | Page actions | Translate Page, Page Tweaks |
-| Data and sites | Import from Another Browser, Add Search Engine, Show Feeds, Install as App |
+| Data and sites | Import from Another Browser, Show Feeds, Install as App |
+
+## Search engines
+
+Compare **Edit → Add Search Engine…**, the page menu and the address
+command with the [air/OS flow](browser-ui.md#site-search-and-engines-of-your-own-721).
+Only the Edit menu and Settings offer manual entry on private tabs.
+Test a site that advertises OpenSearch and a site without a description.
+Cancel before saving and check the list. Change an engine from another
+window with its editor still open. Saving the old version should fail.
+Try [site search](apple.md#site-search) with the address field at the
+top and in the sidebar.
 
 ## Read Aloud
 

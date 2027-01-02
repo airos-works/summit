@@ -89,6 +89,25 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 @end
 #endif
 
+@interface SummitEngine : NSObject
+@property(nonatomic, readonly) NSString *identifier;
+@property(nonatomic, readonly) NSString *name;
+@property(nonatomic, readonly) NSString *keyword;
+@property(nonatomic, readonly) NSString *address;
+@property(nonatomic, readonly) NSString *suggestions;
++ (NSString *)linksScript;
++ (NSUInteger)descriptionLimit;
++ (nullable NSString *)firstLink:(NSString *)json page:(NSString *)page;
++ (nullable SummitEngine *)fromXML:(NSString *)xml NS_SWIFT_NAME(parse(_:));
+@end
+
+@interface SummitSiteSearch : NSObject
+@property(nonatomic, readonly) NSString *label;
+@property(nonatomic, readonly) NSString *host;
+@property(nonatomic, readonly) NSString *typed;
+- (NSString *)destination:(NSString *)query;
+@end
+
 @interface SummitCommand : NSObject
 @property(nonatomic) NSString *identifier;
 @property(nonatomic) NSString *title;
@@ -340,6 +359,11 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 - (NSArray<SummitPage *> *)historyForContainer:(uint32_t)container NS_SWIFT_NAME(history(in:));
 - (NSArray<SummitPage *> *)frequentForContainer:(uint32_t)container NS_SWIFT_NAME(frequent(in:));
 @property(nonatomic, readonly) NSDictionary<NSString *, NSString *> *engines;
+@property(nonatomic, readonly) NSArray<SummitEngine *> *customEngines;
+- (NSString *)saveEngine:(nullable SummitEngine *)original name:(NSString *)name keyword:(NSString *)keyword
+    address:(NSString *)address suggestions:(NSString *)suggestions;
+- (BOOL)removeEngine:(SummitEngine *)original;
+- (nullable SummitSiteSearch *)siteSearch:(NSString *)typed privateMode:(BOOL)hidden;
 @property(nonatomic, copy) NSString *searchEngine;
 @property(nonatomic, copy) NSString *privateEngine;
 @property(nonatomic) BOOL addressInSidebar;

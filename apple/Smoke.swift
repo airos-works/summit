@@ -1645,6 +1645,71 @@ extension Browser {
     }
     #endif
 
+    #if os(macOS)
+    // Exercise the native field editor inside the isolated test window. A
+    // normal Tab traverses focus, so a change of first responder is a failure.
+    private func checkSiteKeys() async throws {
+        guard profile.isolated, let window = nativeWindow else { throw CocoaError(.fileReadUnknown) }
+        let tab = newTab(hidden: true)
+        defer { close(tab) }
+        func waitForText(_ text: String) async throws -> NSTextView {
+            for _ in 0..<60 {
+                if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
+                   editor.string == text, focusAddress { return editor }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            print("Site search expected", text.count, "characters, got",
+                  (window.firstResponder as? NSTextView)?.string.count ?? -1, "focused", focusAddress)
+            throw CocoaError(.fileReadUnknown)
+        }
+        let editor = try await waitForText("")
+        try await Task.sleep(for: .milliseconds(100))
+        editor.insertText("google.com", replacementRange: NSRange(location: 0, length: 0))
+        _ = try await waitForText("google.com")
+        for (code, key, expected) in [(48, "\t", ""), (51, "\u{7f}", "google.com"),
+                                       (48, "\t", ""), (53, "\u{1b}", "google.com")] {
+            try await Task.sleep(for: .milliseconds(100))
+            guard window.firstResponder === editor,
+                  let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                      context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false,
+                      keyCode: UInt16(code)) else { throw CocoaError(.fileReadUnknown) }
+            window.sendEvent(event)
+            _ = try await waitForText(expected)
+        }
+        print("Site search kept focus through Tab, Backspace and Escape in the address field")
+    }
+    #endif
+
+    private func checkSearchEngine(port: UInt16) async throws {
+        let original = active!
+        let tab = newTab()
+        let web = tab.view
+        defer { select(original); close(tab) }
+        let count = core.customEngines.count
+        tab.open("http://127.0.0.1:\(port)/search-offer")
+        for _ in 0..<400 {
+            if web.title == "Site Search", tab.hasReadableDocument { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard let source = EngineSource(tab),
+              addressCommands("Add Search Engine", for: tab, compact: true).contains(where: { $0.identifier == "add-search-engine" }),
+              let engine = await source.offer(in: self), engine.name == "Summit Maps",
+              engine.address == "https://maps.test/find?q=%s", core.customEngines.count == count else {
+            print("OpenSearch page offer failed")
+            throw CocoaError(.fileReadUnknown)
+        }
+        _ = try await web.evaluateJavaScript("document.querySelector('link').href = '/large.xml'")
+        guard await source.offer(in: self) == nil else {
+            print("OpenSearch accepted an oversized document")
+            throw CocoaError(.fileReadUnknown)
+        }
+        _ = try await web.evaluateJavaScript("document.querySelector('link').href = '/engine.xml'")
+        select(original)
+        guard await source.offer(in: self) == nil else { throw CocoaError(.fileReadUnknown) }
+        print("OpenSearch verified session, isolated lookup, bounded response, no automatic save and tab switch")
+    }
+
     private func checkSpeech(port: UInt16) async throws {
         let original = active!
         let tab = newTab(hidden: true)
@@ -1655,7 +1720,9 @@ extension Browser {
             if web.window != nil, web.title == "Page 1", tab.hasReadableDocument { break }
             try await Task.sleep(for: .milliseconds(50))
         }
-        guard tab.hasReadableDocument, addressCommands("Read Aloud", for: tab, compact: true)
+        guard EngineSource(tab) == nil,
+              !addressCommands("Add Search Engine", for: tab, compact: false).contains(where: { $0.identifier == "add-search-engine" }),
+              tab.hasReadableDocument, addressCommands("Read Aloud", for: tab, compact: true)
             .contains(where: { $0.identifier == "start-speaking" }) else {
             print("Read Aloud unavailable on the test page")
             throw CocoaError(.fileReadUnknown)
@@ -3459,6 +3526,7 @@ extension Browser {
             try await checkTabActions(port: port)
             try await checkPinnedTabs(port: port)
             try await checkSubmittedFocus(port: port)
+            try await checkSiteKeys()
             #else
             print("Checking mobile printing")
             try await checkPrinting(port: port)
@@ -3467,6 +3535,7 @@ extension Browser {
             print("Checking mobile page capture")
             try await checkMobileCapture(port: port)
             #endif
+            try await checkSearchEngine(port: port)
             try await checkSpeech(port: port)
             try await checkBookmarks(port: port)
             try await checkFormResend(port: port)

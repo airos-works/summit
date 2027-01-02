@@ -99,9 +99,22 @@ class Fixture(BaseHTTPRequestHandler):
             body = ('<!doctype html><meta name="viewport" content="width=device-width">'
                     f'<title>History {self.path[-1]}</title><textarea></textarea><div style="height:5000px"></div>').encode()
         mime, body = self.server.media.get(self.path, ('text/html', body))
+        if self.path == '/search-offer':
+            body = (b'<!doctype html><title>Site Search</title><link rel="search" '
+                    b'type="application/opensearchdescription+xml" href="/engine.xml">'
+                    b'<script>window.fetch = () => Promise.reject("page fetch")</script>')
+        if self.path in ('/engine.xml', '/large.xml') and 'engine_session=active' in self.headers.get('Cookie', ''):
+            mime = 'application/opensearchdescription+xml'
+            body = (b'<OpenSearchDescription><ShortName>Summit Maps</ShortName>'
+                    b'<Url type="text/html" template="https://maps.test/find?q={searchTerms}"/>'
+                    b'</OpenSearchDescription>')
+            if self.path == '/large.xml':
+                body += b' ' * 65536
         if self.path in ('/control.js', '/ads/custom_ads.js'):
             mime, body = 'application/javascript', b'/* local script */'
         self.send_response(200)
+        if self.path == '/search-offer':
+            self.send_header('Set-Cookie', 'engine_session=active; Path=/; HttpOnly; SameSite=Lax')
         if self.path == '/download':
             self.send_header('Content-Disposition', 'attachment; filename="summit-test.bin"')
             # A displayable response must still honor Content-Disposition.
