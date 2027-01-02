@@ -81868,7 +81868,7 @@ index e7cbd57bc15c58a65aff28e49b54ca63d6e8b82a..3d215515d52cfec31b196fb24808062d
  {
      bool hasPendingTilesCreation = false;
 diff --git a/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.h b/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.h
-index c7e6dcc7e8dd299e13345707ac17bca2c8ae6a8f..bf2821e97c742a520d2632de28907c8da7ca05dc 100644
+index c7e6dcc7e8dd299e13345707ac17bca2c8ae6a8f..c4bff8a80450e3db5fbf44e00059b44c0fc7abab 100644
 --- a/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.h
 +++ b/Source/WebCore/platform/graphics/coordinated/GraphicsLayerCoordinated.h
 @@ -40,6 +40,7 @@
@@ -81894,7 +81894,7 @@ index c7e6dcc7e8dd299e13345707ac17bca2c8ae6a8f..bf2821e97c742a520d2632de28907c8d
 +    // The frame's pictures come from the UI process. makeBuffer makes a layer
 +    // buffer of the latest picture for a layer's proxy. It is kept, and called
 +    // again for a layer made later for the same frame. Main thread.
-+    using RemoteFrameBufferMakerHaiku = Function<std::unique_ptr<CoordinatedPlatformLayerBuffer>(CoordinatedPlatformLayerBufferProxy&)>;
++    using RemoteFrameBufferMakerHaiku = Function<RefPtr<CoordinatedPlatformLayerBuffer>(CoordinatedPlatformLayerBufferProxy&)>;
 +    WEBCORE_EXPORT static void setRemoteFrameContentsHaiku(LayerHostingContextIdentifier, RemoteFrameBufferMakerHaiku&&);
 +    WEBCORE_EXPORT static void clearRemoteFrameContentsHaiku(LayerHostingContextIdentifier);
 +#endif
@@ -193139,7 +193139,7 @@ index 0000000000000000000000000000000000000000..18987ccb29fc7459f934d9015ae58c5c
 +} // namespace NetworkCache
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCacheEntry.cpp b/Source/WebKit/NetworkProcess/cache/NetworkCacheEntry.cpp
-index 3abb432e7982befed3a2f4910df9f4cd68b56991..b76320811e6614429f8f0290dbbdcd95fa078b79 100644
+index 3abb432e7982befed3a2f4910df9f4cd68b56991..ea87fb9f0d8a2c4305fc3e12de6f248d30b9c48a 100644
 --- a/Source/WebKit/NetworkProcess/cache/NetworkCacheEntry.cpp
 +++ b/Source/WebKit/NetworkProcess/cache/NetworkCacheEntry.cpp
 @@ -205,7 +205,13 @@ void Entry::capMaxAge(const Seconds seconds)
@@ -193147,10 +193147,10 @@ index 3abb432e7982befed3a2f4910df9f4cd68b56991..b76320811e6614429f8f0290dbbdcd95
  void Entry::initializeBufferFromStorageRecord() const
  {
 -#if ENABLE(SHAREABLE_RESOURCE)
-+#if OS(LINUX) && !OS(ANDROID)
++#if USE(SUMMIT) && USE(GLIB) && OS(LINUX) && !OS(ANDROID)
 +    // The file is mapped in this process already.
 +    if (m_sourceStorageRecord.body.isMap()) {
-+        m_buffer = WebCore::SharedBuffer::create(WebCore::DataSegment::Provider { [body = m_sourceStorageRecord.body] { return body.span(); } });
++        m_buffer = WebCore::SharedBuffer::create(m_sourceStorageRecord.body.bytes());
 +        return;
 +    }
 +#elif ENABLE(SHAREABLE_RESOURCE)
@@ -391465,7 +391465,7 @@ index 0000000000000000000000000000000000000000..819fc1a2f114e5a1773dcc3178031735
 +#endif
 diff --git a/Source/WebKit/WebProcess/WebPage/wpe/WebPageRemoteFramesHaiku.cpp b/Source/WebKit/WebProcess/WebPage/wpe/WebPageRemoteFramesHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..aacfeeceba168012ea90e271790c58dbd245a326
+index 0000000000000000000000000000000000000000..2f9aa3dd6aa794c6dcd01cf392cbb3031d5fb851
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/wpe/WebPageRemoteFramesHaiku.cpp
 @@ -0,0 +1,496 @@
@@ -391666,13 +391666,13 @@ index 0000000000000000000000000000000000000000..aacfeeceba168012ea90e271790c58db
 +        return;
 +    if (RefPtr page = corePage())
 +        setRemoteFramePictureHaiku(*page, host, nullptr);
-+    GraphicsLayerCoordinated::setRemoteFrameContentsHaiku(host, [](CoordinatedPlatformLayerBufferProxy&) -> std::unique_ptr<CoordinatedPlatformLayerBuffer> {
++    GraphicsLayerCoordinated::setRemoteFrameContentsHaiku(host, [](CoordinatedPlatformLayerBufferProxy&) -> RefPtr<CoordinatedPlatformLayerBuffer> {
 +        SkBitmap bitmap;
 +        if (!bitmap.tryAllocPixels(SkImageInfo::MakeN32Premul(1, 1)))
 +            return nullptr;
 +        bitmap.eraseColor(SK_ColorTRANSPARENT);
 +        bitmap.setImmutable();
-+        return makeUnique<CoordinatedPlatformLayerBufferSkiaImage>(bitmap.asImage(), CoordinatedPlatformLayerBuffer::AlphaMode::Premultiplied, CoordinatedPlatformLayerBuffer::Rotation::None);
++        return CoordinatedPlatformLayerBufferSkiaImage::create(bitmap.asImage(), CoordinatedPlatformLayerBuffer::AlphaMode::Premultiplied, CoordinatedPlatformLayerBuffer::Rotation::None);
 +    });
 +}
 +
@@ -391709,8 +391709,8 @@ index 0000000000000000000000000000000000000000..aacfeeceba168012ea90e271790c58db
 +{
 +    if (RefPtr page = webPage.corePage())
 +        setRemoteFramePictureHaiku(*page, host, sk_sp<SkImage> { image });
-+    GraphicsLayerCoordinated::setRemoteFrameContentsHaiku(host, [image = WTF::move(image)](CoordinatedPlatformLayerBufferProxy&) -> std::unique_ptr<CoordinatedPlatformLayerBuffer> {
-+        return makeUnique<CoordinatedPlatformLayerBufferSkiaImage>(sk_sp<SkImage> { image }, image->isOpaque() ? CoordinatedPlatformLayerBuffer::AlphaMode::Opaque : CoordinatedPlatformLayerBuffer::AlphaMode::Premultiplied, CoordinatedPlatformLayerBuffer::Rotation::None);
++    GraphicsLayerCoordinated::setRemoteFrameContentsHaiku(host, [image = WTF::move(image)](CoordinatedPlatformLayerBufferProxy&) -> RefPtr<CoordinatedPlatformLayerBuffer> {
++        return CoordinatedPlatformLayerBufferSkiaImage::create(sk_sp<SkImage> { image }, image->isOpaque() ? CoordinatedPlatformLayerBuffer::AlphaMode::Opaque : CoordinatedPlatformLayerBuffer::AlphaMode::Premultiplied, CoordinatedPlatformLayerBuffer::Rotation::None);
 +    });
 +}
 +
@@ -391754,7 +391754,7 @@ index 0000000000000000000000000000000000000000..aacfeeceba168012ea90e271790c58db
 +        if (RefPtr page = corePage())
 +            setRemoteFramePictureHaiku(*page, host, nullptr);
 +        auto presented = PresentedRemoteFrameBufferHaiku::create(messageSenderDestinationID(), host, bufferID);
-+        GraphicsLayerCoordinated::setRemoteFrameContentsHaiku(host, [dmaBuf = Ref { *dmaBuf }, presented = WTF::move(presented), renderingFence = WTF::move(renderingFence)](CoordinatedPlatformLayerBufferProxy& proxy) mutable -> std::unique_ptr<CoordinatedPlatformLayerBuffer> {
++        GraphicsLayerCoordinated::setRemoteFrameContentsHaiku(host, [dmaBuf = Ref { *dmaBuf }, presented = WTF::move(presented), renderingFence = WTF::move(renderingFence)](CoordinatedPlatformLayerBufferProxy& proxy) mutable -> RefPtr<CoordinatedPlatformLayerBuffer> {
 +            // The fence is waited for once: a layer made later for the frame
 +            // shows a picture that was finished long ago.
 +            auto buffer = CoordinatedPlatformLayerBufferDMABuf::create(dmaBuf.copyRef(), CoordinatedPlatformLayerBuffer::AlphaMode::Premultiplied, CoordinatedPlatformLayerBuffer::Origin::TopLeft, WTF::move(renderingFence), proxy.threadSafeGrContext());

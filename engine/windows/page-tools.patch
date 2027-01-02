@@ -65,9 +65,9 @@ index a8c7639..abe4b07 100644
 +    if (!source)
 +        return;
 +    controller->addUserScriptMessageHandler(WebScriptMessageHandler::create(makeUnique<WebScriptMessageClient>(name, callback, context), name, world));
-+    controller->addUserScript(API::UserScript::create(WebCore::UserScript { toWTFString(source), { }, { }, { },
++    controller->addUserScript(API::UserScript::create(makeUniqueRef<WebCore::UserScript>(toWTFString(source), URL { }, Vector<String> { }, Vector<String> { },
 +        WebCore::UserScriptInjectionTime::DocumentStart,
-+        allFrames ? WebCore::UserContentInjectedFrames::InjectInAllFrames : WebCore::UserContentInjectedFrames::InjectInTopFrameOnly }, world), InjectUserScriptImmediately::No);
++        allFrames ? WebCore::UserContentInjectedFrames::InjectInAllFrames : WebCore::UserContentInjectedFrames::InjectInTopFrameOnly), world), InjectUserScriptImmediately::No);
 +}
 +
 +// The one user style sheet of an isolated world, in all frames whose address
@@ -118,7 +118,7 @@ index a8c7639..abe4b07 100644
 +        WebCore::RemoveTransientActivation::Yes
 +    }, frameID, world, !!callback, [context, callback] (auto&& result) {
 +        if (callback)
-+            callback(result ? toAPI(result->toAPI().get()) : nullptr, nullptr, context);
++            callback(result ? toAPI(toAPIObject(WTF::move(*result)).get()) : nullptr, nullptr, context);
 +    });
 +}
 +

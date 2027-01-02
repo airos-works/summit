@@ -73,8 +73,8 @@ index 12f0126720..2fea7687c5 100644
 +    auto name = toWTFString(handlerName);
 +    auto handler = WebScriptMessageHandler::create(makeUnique<WebScriptMessageClient>(name, callback, context), name, world);
 +    protect(toImpl(controller))->addUserScriptMessageHandler(handler);
-+    auto script = API::UserScript::create(WebCore::UserScript { toWTFString(source), { }, { }, { },
-+        WebCore::UserScriptInjectionTime::DocumentStart, WebCore::UserContentInjectedFrames::InjectInTopFrameOnly }, world);
++    auto script = API::UserScript::create(makeUniqueRef<WebCore::UserScript>(toWTFString(source), URL { }, Vector<String> { }, Vector<String> { },
++        WebCore::UserScriptInjectionTime::DocumentStart, WebCore::UserContentInjectedFrames::InjectInTopFrameOnly), world);
 +    protect(toImpl(controller))->addUserScript(script, InjectUserScriptImmediately::No);
 +}
 +
