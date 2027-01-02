@@ -40,6 +40,7 @@ private:
     void ask(const live::Folder&);
     bool visible(const live::Folder&) const;
     void schedule();
+    void readFeeds(bool again);
     Application& app;
     std::map<std::string, live::State> states;
     std::map<std::string, uint64_t> asking;

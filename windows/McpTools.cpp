@@ -3,12 +3,14 @@
 // steps that need the browser to its main thread.
 #include "Processes.h"
 #include "Mcp.h"
+#include "Containers.h"
 #include "Extensions.h"
 #include "Script.h"
 #include "core/ContentBlockerService.h"
 #include "core/McpAgent.h"
 #include "core/Tor.h"
 #include "core/Zoom.h"
+#include "core/SpaceLock.h"
 #include <chrono>
 #include <cmath>
 #include <cwctype>
@@ -50,6 +52,7 @@ Json describe(const Tab& tab)
         info["space"] = window.spaceOf(tab).id;
         info["in_strip"] = window.inStrip(tab);
     }
+    if (window.app.containers) info["container"] = tab.container;
     if (tab.failed) info["error"] = utf8(tab.failureText());
     if (tab.page) info["web_process"] = WKPageGetProcessIdentifier(tab.page);
     if (tab.loading) info["progress"] = tab.progress;
@@ -108,7 +111,7 @@ void addTabTools(mcp::Server& server)
             const auto& app = *Application::shared;
             size_t windows = 0, tabs = 0;
             for (const auto& window : app.windows)
-                if (reachable(*window)) ++windows, tabs += window->tabs.size();
+                if (reachable(*window)) ++windows, tabs += size_t(std::ranges::count_if(window->tabs, [](const auto& tab) { return !tab->lockedAway(); }));
             return Json { { "version", utf8(SUMMIT_WVERSION) }, { "commit", SUMMIT_COMMIT }, { "platform", "windows" }, { "pid", GetCurrentProcessId() },
                 { "profile", utf8(app.path.parent_path().wstring()) }, { "windows", windows }, { "tabs", tabs },
                 // Older engines run the tools' scripts in the page's own world.
@@ -125,11 +128,11 @@ void addTabTools(mcp::Server& server)
             for (const auto& window : Application::shared->windows) {
                 if (!reachable(*window)) continue;
                 Json tabs = Json::array();
-                for (const auto& tab : window->tabs) tabs.push_back(reachable(*tab) ? describe(*tab) : Json { { "id", tabName(*tab) }, { "offTheRecord", true } });
+                for (const auto& tab : window->tabs) if (!tab->lockedAway()) tabs.push_back(reachable(*tab) ? describe(*tab) : Json { { "id", tabName(*tab) }, { "offTheRecord", true } });
                 // Pinned tabs that this window has not used yet: a tool that names one makes its tab.
                 if (window->pinsOn())
                     for (const auto& place : window->app.placedPins())
-                        if (const auto item = window->listed(window->pinKey(place.id)); item.key && !item.tab && !item.url.empty())
+                        if (const auto item = window->listed(window->pinKey(place.id)); item.key && !item.tab && !item.url.empty() && spacelock::MayShow(window->app.profile, place))
                             tabs.push_back({ { "id", std::to_string(window->id) + "." + std::to_string(item.key) }, { "url", item.url }, { "title", utf8(item.title) },
                                 { "selected", false }, { "loading", false }, { "pinned", true }, { "pin_target", item.url }, { "has_page", false }, { "on_screen", false } });
                 Json entry { { "id", window->id }, { "private", window->privateMode }, { "tor", window->tor }, { "active", window.get() == front }, { "tabs", std::move(tabs) } };
@@ -150,8 +153,10 @@ void addTabTools(mcp::Server& server)
     server.Add({ "open_tab", "Opens an address in a new tab (of the window given, else the front one). agent: the tab is this MCP session's "
                              "(in the background unless background is false) and closes when the session ends or the person stops it.",
         Schema().String("url", "The address (or words to search for).", true).Integer("window", "A window id from tabs.")
-            .Boolean("background", "Leave the shown tab as it is.").Boolean("agent", "The session's own tab, closed with it."),
+            .Boolean("background", "Leave the shown tab as it is.").Boolean("agent", "The session's own tab, closed with it.")
+            .Integer("container", "A container's id (containers lists them), for a tab in it."),
         [](const Json& arguments) {
+            const auto container = IntegerArgument(arguments, "container", 0, 0);
             const auto text = StringArgument(arguments, "url");
             const auto windowID = IntegerArgument(arguments, "window", 0, 0);
             const bool agent = BooleanArgument(arguments, "agent", false), background = BooleanArgument(arguments, "background", agent);
@@ -160,10 +165,13 @@ void addTabTools(mcp::Server& server)
             return ToolResult::Data(sync([=] {
                 auto* window = windowID ? windowWith(windowID) : frontWindow();
                 if (!window) throw ToolError("There is no window; open_window opens one.");
+                const auto* containers = window->app.containers.get();
+                if (container && (window->privateMode || !containers || container > UINT32_MAX || !containers->find(uint32_t(container))))
+                    throw ToolError(window->privateMode ? "Private windows have no containers." : "There is no such container.");
                 const auto url = addressFor(*window, text);
                 int64_t newest = 0;
                 for (const auto& tab : window->tabs) newest = std::max(newest, tab->id);
-                window->open({ url }, !background);
+                window->open({ url }, !background, nullptr, nullptr, uint32_t(container));
                 Tab* added = nullptr;
                 for (const auto& tab : window->tabs) if (tab->id > newest) added = tab.get();
                 if (!added) throw ToolError("The tab could not be opened.");
@@ -174,6 +182,18 @@ void addTabTools(mcp::Server& server)
                 return info;
             }));
         }, false });
+
+    if (Application::shared->containers)
+        server.Add({ "containers", "The containers (tabs with cookies and site data of their own): id, name, colour, icon and whether it is temporary. "
+                                   "open_tab's container opens a tab in one; tabs gives each tab's (0 for none).", Schema(), [](const Json&) {
+            return ToolResult::Data(sync([] {
+                Json list = Json::array();
+                if (const auto* self = Application::shared->containers.get())
+                    for (const auto& one : self->all())
+                        list.push_back({ { "id", one.id }, { "name", one.name }, { "color", one.color }, { "icon", one.icon }, { "temporary", self->temporary(one.id) } });
+                return list;
+            }));
+        } });
 
     server.Add({ "open_window", "Opens a new window, with an address.",
         Schema().String("url", "The address.").Boolean("private", "A private window (only when Settings > Developer allows them).")

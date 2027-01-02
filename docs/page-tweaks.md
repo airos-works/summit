@@ -19,6 +19,17 @@ Summit's own.
 | **Custom CSS** | Any CSS for the site, after the tweaks above. For safety it cannot load anything: `url()`, `image-set()`, `image()`, `cross-fade()`, `element()`, `src()` and `expression()` become `none`, and `@import`, backslashes (escapes) and NUL characters are removed. At most 32 KB. |
 | **JavaScript** | Code to run in the top document after the page loads. The limit is 32 KiB. |
 
+Since #1362 also the following, in the panel on air/OS and Linux; the issue says
+which other platforms have them:
+
+| Tweak | What it does |
+| --- | --- |
+| **On for this site** | Off shows the page as the site made it and keeps the tweaks. |
+| **Tint** | A colour over the page, 5 % to 80 % strong. Clicks go through it. |
+| **Contrast, brightness, saturation** | 50 % to 200 %, saturation from 0 % (gray), as filters of the root element, together with Dark. |
+| **Capitals** | The page's text in capitals or in small letters. Code is left alone. |
+| **Export…, Import…** | One site's tweaks as a JSON file (`summitPageTweaks: 1`). A script in an imported file is shown and never runs until you turn it on for this device. A file that is none, or is over 256 KiB, is refused. |
+
 **Reset Site** removes all of the site's tweaks (hidden elements stay: they
 are My filters' rules). On air/OS the button then says **Undo Reset** until the
 next change or until the panel closes; on Linux a notice offers Undo.
@@ -56,6 +67,14 @@ but do not change them (the panel says so). Tor windows apply none: a look
 of the user's own (a font, events a page never receives) is something a
 site could notice, and it would tie a Tor visit to the usual profile. At
 most 2000 sites.
+
+The looks of #1362 are in `pageTweakLooks` beside `pageTweaks`, in the profile and
+in Sync, because an older version of Summit drops what it doesn't know inside
+`pageTweaks`. It keeps them without showing them: a site whose tweaks are off
+has its older tweaks on there. Tweaks that are removed in an older version are
+removed here with their looks. A site that has nothing but new ones keeps them
+when an older version forgets it: that version doesn't show them, and this one
+can't tell. Forget the site here once more.
 
 ## Without a flash
 

@@ -4,7 +4,10 @@
 #include "Script.h"
 #include "core/ContentBlockerService.h"
 #include "core/PageTweaks.h"
+#include "FileDialogs.h"
+#include "Menu.h"
 #include <commctrl.h>
+#include <fstream>
 #include <set>
 #include <sstream>
 #include <windowsx.h>
@@ -13,6 +16,10 @@ namespace summit::win {
 namespace {
 constexpr const wchar_t* kWorld = L"summit-page-tweaks";
 constexpr int kSizes[] = { 80, 90, 100, 110, 125, 150, 175, 200 };
+constexpr int kColors[] = { 50, 75, 90, 100, 110, 125, 150, 200 }, kSaturations[] = { 0, 25, 50, 75, 100, 125, 150, 200 }, kStrengths[] = { 10, 20, 30, 40, 50, 60, 80 };
+constexpr std::pair<const wchar_t*, const char*> kTints[] = { { L"None", "" }, { L"Yellow", "#ffe08a" }, { L"Orange", "#ffb066" }, { L"Red", "#ff8080" }, { L"Pink", "#ff99cc" },
+    { L"Purple", "#b399ff" }, { L"Blue", "#80b3ff" }, { L"Green", "#8fd694" }, { L"Gray", "#808080" } };
+constexpr std::pair<const wchar_t*, const char*> kCases[] = { { L"As the page has them", "" }, { L"UPPER CASE", "upper" }, { L"lower case", "lower" } };
 
 PageTweak tweakOf(const Application& app, const std::string& host)
 {
@@ -52,7 +59,7 @@ bool change(Application& app, const std::string& host, const std::function<void(
         if (window->tor) continue;
         for (const auto& tab : window->tabs) {
             if (!tab->page || PageTweakHost(tab->record.url) != host) continue;
-            if (now.textSize != before.textSize) tab->setZoom(tab->zoom);
+            if (now.TextSize() != before.TextSize()) tab->setZoom(tab->zoom);
             if (!tab->unrecorded()) run(*tab, scripts);
         }
     }
@@ -74,6 +81,9 @@ std::vector<std::wstring> fontFamilies()
     ReleaseDC(nullptr, screen);
     return { names.begin(), names.end() };
 }
+
+class TweaksPanel;
+TweaksPanel* shown = nullptr;
 
 class TweaksPanel final : public PanelDialog {
 public:
@@ -98,15 +108,15 @@ public:
     }
 
 private:
-    enum { Head = 10, Dark, FontLabel, Font, SizeLabel, Size, Sticky, Copy, Edit, EditNote, HiddenLabel, Hidden, Again, StyleLabel, Style, Reset, Apply, Note, ScriptLabel, ScriptBody, Enabled, PrivateScript, ApplyScript };
+    enum { Head = 10, On, Dark, FontLabel, Font, SizeLabel, Size, CaseLabel, Case, TintLabel, Tint, StrengthLabel, Strength, ContrastLabel, Contrast, BrightLabel, Bright, SaturationLabel, Saturation, Import, Export, Sticky, Copy, Edit, EditNote, HiddenLabel, Hidden, Again, StyleLabel, Style, Reset, Apply, Note, ScriptLabel, ScriptBody, Enabled, PrivateScript, ApplyScript };
 
     HWND create() override
     {
         const auto tweak = tweakOf(app, host);
         const DWORD off = kept ? 0 : WS_DISABLED;
         SendMessageW(add(L"STATIC", wide(DisplayText(host, 200)), SS_NOPREFIX | SS_ENDELLIPSIS, Head), WM_SETFONT, reinterpret_cast<WPARAM>(bold), FALSE);
-        const auto first = add(L"BUTTON", L"&Dark", WS_TABSTOP | BS_AUTOCHECKBOX | off, Dark);
-        Button_SetCheck(first, tweak.dark);
+        const auto first = add(L"BUTTON", L"&Use the tweaks of this site", WS_TABSTOP | BS_AUTOCHECKBOX | off, On);
+        add(L"BUTTON", L"&Dark", WS_TABSTOP | BS_AUTOCHECKBOX | off, Dark);
         add(L"STATIC", L"&Font", 0, FontLabel);
         const auto fonts = add(WC_COMBOBOXW, L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | off, Font);
         ComboBox_AddString(fonts, L"The page’s own");
@@ -117,11 +127,17 @@ private:
         const auto chosen = std::ranges::find(families, wide(tweak.font));
         ComboBox_SetCurSel(fonts, chosen == families.end() ? 0 : int(chosen - families.begin()) + 1);
         add(L"STATIC", L"&Text size", 0, SizeLabel);
-        const auto sizes = add(WC_COMBOBOXW, L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | off, Size);
-        for (int size : kSizes) {
-            const int at = ComboBox_AddString(sizes, (std::to_wstring(size) + L" %").c_str());
-            if (size == tweak.textSize) ComboBox_SetCurSel(sizes, at);
-        }
+        const auto box = [&](const wchar_t* label, int labelID, int id) {
+            if (label) add(L"STATIC", label, 0, labelID);
+            add(WC_COMBOBOXW, L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | off, id);
+        };
+        box(nullptr, 0, Size);
+        box(L"&Letters", CaseLabel, Case);
+        box(L"T&int", TintLabel, Tint);
+        box(L"Tint strengt&h", StrengthLabel, Strength);
+        box(L"Co&ntrast", ContrastLabel, Contrast);
+        box(L"&Brightness", BrightLabel, Bright);
+        box(L"Satu&ration", SaturationLabel, Saturation);
         Button_SetCheck(add(L"BUTTON", L"Hide &sticky headers", WS_TABSTOP | BS_AUTOCHECKBOX | off, Sticky), tweak.hideSticky);
         Button_SetCheck(add(L"BUTTON", L"Allow &copy and paste", WS_TABSTOP | BS_AUTOCHECKBOX | off, Copy), tweak.allowCopy);
         add(L"BUTTON", L"&Edit text", WS_TABSTOP, Edit);
@@ -149,9 +165,12 @@ private:
         add(L"BUTTON", L"Apply &script", WS_TABSTOP | off, ApplyScript);
         add(L"STATIC", kept ? L"" : L"Tweaks are not changed from private windows.", SS_NOPREFIX, Note);
         add(L"BUTTON", L"&Reset site", WS_TABSTOP | off, Reset);
+        add(L"BUTTON", L"I&mport…", WS_TABSTOP | off, Import);
+        add(L"BUTTON", L"E&xport…", WS_TABSTOP, Export);
         add(L"BUTTON", L"&Apply CSS", WS_TABSTOP | off, Apply);
         add(L"BUTTON", L"Close", WS_TABSTOP | BS_DEFPUSHBUTTON, IDCANCEL);
         SendMessageW(hwnd, DM_SETDEFID, IDCANCEL, 0);
+        tell();
         if (auto* tab = tabWithID(tabID); tab && !tab->tweakError.empty()) report(tab->tweakError);
         count();
         return kept ? first : item(Edit);
@@ -164,12 +183,18 @@ private:
         const auto row = [&](int id, int tall) { place(id, margin, y, inside, tall); y += tall; };
         row(Head, px(22));
         y += gap;
+        row(On, px(22));
         row(Dark, px(22));
         y += gap;
-        for (const auto& [name, field] : { std::pair { FontLabel, Font }, { SizeLabel, Size } }) {
-            place(name, margin, y + px(4), label, px(20));
-            place(field, margin + label, y, inside - label, line);
-            y += line + gap;
+        // Two beside each other.
+        const int half = (inside - px(16)) / 2;
+        int column = 0;
+        for (const auto& [name, field] : { std::pair { FontLabel, Font }, { SizeLabel, Size }, { CaseLabel, Case }, { ContrastLabel, Contrast }, { TintLabel, Tint }, { BrightLabel, Bright }, { StrengthLabel, Strength }, { SaturationLabel, Saturation } }) {
+            const int x = margin + column * (half + px(16));
+            place(name, x, y + px(4), label, px(20));
+            place(field, x + label, y, half - label, line);
+            if (column) y += line + gap;
+            column = !column;
         }
         row(Sticky, px(22));
         row(Copy, px(22));
@@ -197,7 +222,11 @@ private:
         y += px(30);
         place(Note, margin, y, inside, std::max(px(24), buttons - y));
         const int close = buttonWidth(IDCANCEL), apply = buttonWidth(Apply);
-        place(Reset, margin, buttons, buttonWidth(Reset), px(28));
+        int x = margin;
+        for (int id : { Reset, Import, Export }) {
+            place(id, x, buttons, buttonWidth(id), px(28));
+            x += buttonWidth(id) + gap;
+        }
         place(IDCANCEL, width - margin - close, buttons, close, px(28));
         place(Apply, width - margin - close - gap - apply, buttons, apply, px(28));
     }
@@ -205,6 +234,7 @@ private:
     void set(const std::function<void(PageTweak&)>& how)
     {
         if (kept && !change(app, host, how)) SetWindowTextW(item(Note), L"There are too many sites with tweaks.");
+        EnableWindow(item(On), kept && !tweakOf(app, host).Empty());
     }
 
     void command(int id, int code) override
@@ -218,10 +248,24 @@ private:
             if (code == CBN_SELCHANGE)
                 set([name = [&] { const int at = ComboBox_GetCurSel(item(Font)); return at > 0 && size_t(at) <= families.size() ? utf8(families[size_t(at) - 1]) : std::string(); }()](PageTweak& tweak) { tweak.font = name; });
             return;
-        case Size:
-            if (const int at = ComboBox_GetCurSel(item(Size)); code == CBN_SELCHANGE && at >= 0 && at < int(std::size(kSizes)))
-                set([at](PageTweak& tweak) { tweak.textSize = kSizes[at]; });
+        case On: return set([on = checked(On)](PageTweak& tweak) { tweak.off = !on; }), tell();
+        case Size: if (code == CBN_SELCHANGE) number(Size, &PageTweak::textSize); return;
+        case Strength: if (code == CBN_SELCHANGE) number(Strength, &PageTweak::tintStrength); return;
+        case Contrast: if (code == CBN_SELCHANGE) number(Contrast, &PageTweak::contrast); return;
+        case Bright: if (code == CBN_SELCHANGE) number(Bright, &PageTweak::brightness); return;
+        case Saturation: if (code == CBN_SELCHANGE) number(Saturation, &PageTweak::saturation); return;
+        case Case:
+            if (const int at = ComboBox_GetCurSel(item(Case)); code == CBN_SELCHANGE && at >= 0) set([at](PageTweak& tweak) { tweak.letterCase = kCases[at].second; });
             return;
+        case Tint:
+            // One that another device chose is a last row, which changes nothing.
+            if (const int at = ComboBox_GetCurSel(item(Tint)); code == CBN_SELCHANGE && at >= 0 && at < int(std::size(kTints))) {
+                set([at](PageTweak& tweak) { tweak.tint = kTints[at].second; });
+                EnableWindow(item(Strength), kept && at > 0);
+            }
+            return;
+        case Import: return importFile();
+        case Export: return exportFile();
         case Edit: return editText();
         case Hidden:
             if (code == LBN_SELCHANGE) enableAgain();
@@ -263,14 +307,118 @@ private:
                 ++tab->tweakRequest;
                 tab->tweakError.clear();
             }
-            for (int box : { Dark, Sticky, Copy }) Button_SetCheck(item(box), BST_UNCHECKED);
-            ComboBox_SetCurSel(item(Font), 0);
-            ComboBox_SetCurSel(item(Size), int(std::ranges::find(kSizes, 100) - std::begin(kSizes)));
-            SetWindowTextW(item(Style), L"");
+            tell();
             return;
         case IDOK:
         case IDCANCEL: return finish(IDCANCEL);
         }
+    }
+
+    void number(int id, int PageTweak::* part)
+    {
+        const int percent = _wtoi(windowText(item(id)).c_str());
+        set([=](PageTweak& tweak) { tweak.*part = percent; });
+    }
+
+    // The choices as they are kept.
+    void tell()
+    {
+        const auto tweak = tweakOf(app, host);
+        Button_SetCheck(item(On), !tweak.off);
+        EnableWindow(item(On), kept && !tweak.Empty());
+        Button_SetCheck(item(Dark), tweak.dark);
+        Button_SetCheck(item(Sticky), tweak.hideSticky);
+        Button_SetCheck(item(Copy), tweak.allowCopy);
+        Button_SetCheck(item(Enabled), tweak.runScript);
+        Button_SetCheck(item(PrivateScript), tweak.runInPrivate);
+        const auto fonts = item(Font);
+        const auto named = std::ranges::find(families, wide(tweak.font));
+        ComboBox_SetCurSel(fonts, named == families.end() ? 0 : int(named - families.begin()) + 1);
+        // With a value of another device among them.
+        const auto numbers = [this](int id, std::set<int> all, int now) {
+            all.insert(now);
+            ComboBox_ResetContent(item(id));
+            for (int each : all) {
+                const int at = ComboBox_AddString(item(id), (std::to_wstring(each) + L" %").c_str());
+                if (each == now) ComboBox_SetCurSel(item(id), at);
+            }
+        };
+        numbers(Size, { std::begin(kSizes), std::end(kSizes) }, tweak.textSize);
+        numbers(Strength, { std::begin(kStrengths), std::end(kStrengths) }, tweak.tintStrength);
+        numbers(Contrast, { std::begin(kColors), std::end(kColors) }, tweak.contrast);
+        numbers(Bright, { std::begin(kColors), std::end(kColors) }, tweak.brightness);
+        numbers(Saturation, { std::begin(kSaturations), std::end(kSaturations) }, tweak.saturation);
+        const auto names = [this](int id, const auto& all, const std::string& now) {
+            ComboBox_ResetContent(item(id));
+            for (const auto& [name, value] : all) {
+                const int at = ComboBox_AddString(item(id), name);
+                if (now == value) ComboBox_SetCurSel(item(id), at);
+            }
+            if (ComboBox_GetCurSel(item(id)) < 0) ComboBox_SetCurSel(item(id), ComboBox_AddString(item(id), wide(now).c_str()));
+        };
+        names(Case, kCases, tweak.letterCase);
+        names(Tint, kTints, tweak.tint);
+        EnableWindow(item(Strength), kept && !tweak.tint.empty());
+        const auto lines = [](const std::string& text) {
+            std::wstring out;
+            for (const auto letter : wide(text)) out += letter == L'\n' ? std::wstring(L"\r\n") : letter == L'\r' ? std::wstring() : std::wstring(1, letter);
+            return out;
+        };
+        SetWindowTextW(item(Style), lines(tweak.css).c_str());
+        SetWindowTextW(item(ScriptBody), lines(tweak.script).c_str());
+    }
+
+    static std::wstring pathOf(const wchar_t* title, HWND owner, std::wstring name, Choose what, bool ownLists)
+    {
+        name.resize(32768);
+        OPENFILENAMEW panel { sizeof(panel) };
+        panel.hwndOwner = owner;
+        panel.lpstrFile = name.data();
+        panel.nMaxFile = DWORD(name.size());
+        panel.lpstrTitle = title;
+        panel.lpstrFilter = L"Page Tweaks (*.summit-tweaks.json)\0*.summit-tweaks.json;*.json\0All files\0*.*\0";
+        panel.lpstrDefExt = L"json";
+        panel.Flags = OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_HIDEREADONLY | (what == Choose::Open ? OFN_FILEMUSTEXIST : 0);
+        const auto paths = chooseFiles(panel, what, ownLists);
+        return paths.empty() ? std::wstring() : paths.front().wstring();
+    }
+
+    void exportFile()
+    {
+        const auto tweak = tweakOf(app, host);
+        if (tweak.Empty()) return report("This site has no tweaks.");
+        const auto path = pathOf(L"Export Page Tweaks", hwnd, wide(host) + L".summit-tweaks.json", Choose::Save, !kept);
+        if (path.empty() || shown != this) return;
+        std::ofstream file(std::filesystem::path(path), std::ios::binary | std::ios::trunc);
+        file << WritePageTweakFile(host, tweak);
+        file.close();
+        report(file ? "Exported. The file holds the site’s name, its tweaks, CSS and script." : "The file could not be saved there.");
+    }
+
+    // For the site of this window. A script comes along switched off.
+    void importFile()
+    {
+        if (!kept) return;
+        const auto path = pathOf(L"Import Page Tweaks", hwnd, {}, Choose::Open, false);
+        if (path.empty() || shown != this) return;
+        std::ifstream stream(std::filesystem::path(path), std::ios::binary);
+        std::string text(kMaximumPageTweakFile + 1, '\0');
+        stream.read(text.data(), std::streamsize(text.size()));
+        text.resize(size_t(stream.gcount()));
+        const auto file = text.size() > kMaximumPageTweakFile ? std::nullopt : ReadPageTweakFile(text);
+        if (!file) return report("This is no file of Page Tweaks. Nothing was changed.");
+        const bool other = file->host != host;
+        if (!tweakOf(app, host).Empty() || other) {
+            const auto question = (other ? L"The file is for " + wide(DisplayText(file->host, 200)) + L". " : std::wstring())
+                + (tweakOf(app, host).Empty() ? L"Use its tweaks for " : L"Replace the tweaks of ") + wide(DisplayText(host, 200)) + L"?";
+            if (!askQuestion(hwnd, L"Import Page Tweaks", question, L"Import") || shown != this) return;
+        }
+        if (!change(app, host, [&](PageTweak& tweak) {
+            tweak = file->tweak;
+            tweak.runScript = tweak.runInPrivate = false;
+        })) return report("There are too many sites with tweaks.");
+        tell();
+        report(file->tweak.script.empty() ? "Imported." : "Imported. Its script is off: read it, then tick Run on this device and apply it.");
     }
 
     void editText();
@@ -302,7 +450,6 @@ private:
     std::vector<std::wstring> families;
     std::vector<HiddenElementRule> rules;
 };
-TweaksPanel* shown = nullptr;
 
 void TweaksPanel::ended()
 {
@@ -364,7 +511,7 @@ void showPageTweaks(Tab& tab)
     if (shown && shown->shows(tab)) return shown->toFront();
     if (shown) shown->close();
     auto* panel = shown = new TweaksPanel(tab.window.app, tab);
-    if (panel->open(L"Page Tweaks", 482, 728, true) || shown != panel) return;
+    if (panel->open(L"Page Tweaks", 540, 760, true) || shown != panel) return;
     shown = nullptr;
     delete panel;
 }
@@ -375,7 +522,7 @@ void pageTweaksGone(const Tab& tab) { if (shown && shown->of(tab)) shown->close(
 double tweakTextFactor(const Tab& tab)
 {
     if (tab.window.tor || tab.window.app.profile.pageTweaks.empty()) return 1;
-    return tweakOf(tab.window.app, PageTweakHost(tab.record.url)).textSize / 100.;
+    return tweakOf(tab.window.app, PageTweakHost(tab.record.url)).TextSize() / 100.;
 }
 
 void runSiteScript(Tab& tab)

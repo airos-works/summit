@@ -4,7 +4,7 @@
 // Preferences › Privacy ("Summit's own connections"); keep it in step with
 // the code that makes them (UpdateChecker, ExtensionUpdater,
 // SafeBrowsingService, ContentBlockerService, LinkPrivacyService,
-// PageTranslation, Location, AppNetwork, FeedService) and with the website's
+// PageTranslation, Location, AppNetwork, FeedService, PageWatch) and with the website's
 // privacy page. Summit uses network::kBackgroundUserAgent for its HTTP
 // requests. Tor and secure DNS have their own transports.
 //
@@ -110,6 +110,9 @@ inline constexpr std::array kOwnConnections {
     OwnConnection { .id = "live-folders", .name = "Live folders", .destination = "GitHub, or the GitLab server of each folder you add, with your sign-in there",
         .when = "every 5 minutes while a window that shows the folder is visible", .control = "Remove the folder in the vertical tabs",
         .whenOff = "Live folders are not refreshed", .hosts = "github.com gitlab.com" },
+    OwnConnection { .id = "page-watch", .name = "Watched pages", .destination = "the address of each page you chose to hear about, with your sign-in there",
+        .when = "every hour, 6 hours, day or week, as you chose for the page; never without such a page", .control = "Stop watching the page (Notify Me When This Page Changes)",
+        .whenOff = "Watched pages are not checked", .hosts = "" },
     OwnConnection { .id = "password-check", .name = "Password breach check",
         .destination = "api.pwnedpasswords.com: the first 5 characters of each password's SHA-1 hash, never the password",
         .when = "only when you choose Check Passwords", .control = "",

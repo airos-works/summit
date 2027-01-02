@@ -765,7 +765,7 @@ and the [reading light test](windows.md#testing-extensions).
   regular tabs at startup. Private windows have no extension controller.
 * The installer accepts required permissions for `activeTab`, `alarms`,
   `bookmarks`, `clipboardRead`, `clipboardWrite`, `contextMenus` and `menus`,
-  `cookies`, `declarativeNetRequest` (including `Feedback` and `WithHostAccess`),
+  `contextualIdentities`, `cookies`, `declarativeNetRequest` (including `Feedback` and `WithHostAccess`),
   `fontSettings`, `history`, `idle`, `nativeMessaging`, `notifications`, `offscreen`,
   `privacy`, `scripting`, `search`, `storage`, `tabs`, `unlimitedStorage`,
   `userScripts`, `webNavigation`, `webRequest`, `webRequestAuthProvider` and

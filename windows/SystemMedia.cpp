@@ -168,7 +168,7 @@ Tab* SystemMedia::player() const
     for (const auto& window : Application::shared->windows) {
         if (window->closing) continue;
         for (const auto& tab : window->tabs) {
-            if (!tab->page || tab->failed || !tab->media.heard || !(tab->audible || tab->media.known)) continue;
+            if (!tab->page || tab->failed || tab->lockedAway() || !tab->media.heard || !(tab->audible || tab->media.known)) continue;
             if (!found || std::pair(tab->audible, tab->media.heard) > std::pair(found->audible, found->media.heard)) found = tab.get();
         }
     }

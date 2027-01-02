@@ -197,6 +197,17 @@ int main(int argc, char** argv)
     Expect(FirstCommand("wheel") == "setting:command-wheel-zoom" || FirstCommand("wheel") == "setting:wheel-zoom", "one setting: wheel zoom");
     Expect(FirstCommand("camera") == "settings:sites", "sections stay");
     Expect(FirstCommand("devtools") == "developer-tools", "synonyms");
+    Expect(FirstCommand("pin tab") == "pin-tab" && FirstCommand("close other") == "close-other-tabs" && FirstCommand("mute all") == "mute-all-tabs", "tab commands");
+    Expect(FirstCommand("go to space 3") == "space-3", "a space by its number");
+    for (const auto& row : commands::Suggest("space", {}, {}, 1000000, 50, {})) Expect(!row.command.starts_with("space-"), "not nine rows for \"space\"");
+    for (const auto& command : commands::All())
+        if (commands::AddedIn2027(command.id)) {
+            Expect(command.shortcut.empty(), std::string(command.id) + ": no default keys");
+            Expect(commands::Suggest(command.label, {}, {}, 1000000, 50, [](std::string_view) { return false; }).empty(), std::string(command.id) + ": not offered where it isn't supported");
+        }
+    for (const auto* id : { "pin-tab", "favorite-tab", "back-to-pin", "return-pins", "new-pin-folder", "new-space", "move-to-space", "space-1", "clear-space",
+             "copy-space-links", "export-spaces", "show-archive", "lock-space", "watch-page" })
+        Expect(!commands::Available(*commands::Find(id), { true, true, false }) && !commands::Available(*commands::Find(id), { true, false, true }), std::string(id) + ": in ordinary windows only");
     Expect(FirstCommand("next space") == "next-space" && FirstCommand("previous space") == "previous-space", "the spaces' commands");
     for (const auto& row : commands::Suggest("next space", {true, true, false}, {}, 0, 5, {}))
         Expect(row.command != "next-space", "no spaces in a private window");

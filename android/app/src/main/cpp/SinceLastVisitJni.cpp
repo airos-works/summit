@@ -43,6 +43,12 @@ std::string ToString(JNIEnv* env, jstring value)
 } // namespace
 
 namespace summit::android {
+// For the watched pages (PageWatchJni.cpp), which are files beside the tracked ones.
+std::shared_ptr<sincelastvisit::Store> SinceLastVisitStore()
+{
+    return Store();
+}
+
 void OpenSinceLastVisit(const std::filesystem::path& profileDirectory, bool enabled, int keepDays)
 {
     auto store = std::make_shared<sincelastvisit::Store>(profileDirectory / "since-last-visit");
@@ -76,6 +82,19 @@ void ForgetSinceLastVisit(int64_t since)
         else
             store->ForgetVisitedBetween(since * 1000, std::numeric_limits<int64_t>::max());
     }).detach();
+}
+
+// Before it returns: Summit may quit next.
+void ForgetSinceLastVisitBetween(int64_t since, int64_t until)
+{
+    auto store = Store();
+    if (!store)
+        return;
+    constexpr auto kLast = std::numeric_limits<int64_t>::max();
+    if (since <= 0 && until == kLast)
+        store->ForgetAll();
+    else
+        store->ForgetVisitedBetween(since > 0 ? since * 1000 : 0, until > kLast / 1000 ? kLast : until * 1000);
 }
 
 void ForgetSinceLastVisitSite(const std::string& site)

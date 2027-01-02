@@ -20,6 +20,7 @@ object SummitIcons {
   val Sync by icon("sync", "M12,4V1L8,5l4,4V6c3.31,0 6,2.69 6,6 0,1.01 -0.25,1.97 -0.7,2.8l1.46,1.46A8,8 0,0 0,12 4zM12,18a6,6 0,0 1,-5.3 -8.8L5.24,7.74A8,8 0,0 0,12 20v3l4,-4 -4,-4z")
   val Check by icon("check", "M9,16.17L4.83,12l-1.42,1.41L9,19 21,7l-1.41,-1.41z")
   val Back by icon("back", "M20,11H7.83l5.59,-5.59L12,4l-8,8 8,8 1.41,-1.41L7.83,13H20v-2z")
+  val Insert by icon("insert", "M5,15h2V8.41L18.59,20 20,18.59 8.41,7H15V5H5v10z")
   val Forward by icon("forward", "M12,4l-1.41,1.41L16.17,11H4v2h12.17l-5.58,5.59L12,20l8,-8z")
   val Reload by icon(
     "reload",
@@ -130,6 +131,11 @@ object SummitIcons {
   )
   // The main menu's (MainMenu.kt).
   val ChevronRight by icon("chevron_right", "M10,6L8.59,7.41 13.17,12l-4.58,4.59L10,18l6,-6z")
+  val Bell by icon(
+    "bell",
+    "M12,22c1.1,0 2,-0.9 2,-2h-4c0,1.1 0.9,2 2,2z" +
+      "M18,16v-5c0,-3.07 -1.63,-5.64 -4.5,-6.32V4c0,-0.83 -0.67,-1.5 -1.5,-1.5s-1.5,0.67 -1.5,1.5v0.68C7.64,5.36 6,7.92 6,11v5l-2,2v1h16v-1l-2,-2zM16,17H8v-6c0,-2.48 1.51,-4.5 4,-4.5s4,2.02 4,4.5v6z",
+  )
   val History by icon(
     "history",
     "M13,3c-4.97,0 -9,4.03 -9,9L1,12l3.89,3.89 0.07,0.14L9,12L6,12c0,-3.87 3.13,-7 7,-7s7,3.13 7,7 -3.13,7 -7,7" +

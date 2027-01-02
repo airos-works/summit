@@ -5,12 +5,14 @@
 // it is given before it asks about the navigation, and again for each
 // navigation of a page, so also for links, redirects and frames.
 #include "SiteWarnings.h"
+#include "Containers.h"
 #include "OwnPages.h"
 #include "MainThread.h"
 #include "Preferences.h"
 #include "SignIn.h"
 #include "core/Address.h"
 #include "core/BeforeContact.h"
+#include "core/ContainerHistory.h"
 #include "core/ExtensionPrivacy.h"
 #include "core/FormResend.h"
 #include "core/LoadError.h"
@@ -26,7 +28,8 @@ ContentBlockerPlatform::Download fetchList(const std::string& url, const std::st
     const std::atomic<bool>& stopping, std::string& error);
 
 namespace {
-constexpr auto kBack = "warning-back", kSendForm = "send-form", kVisit = "warning-visit", kOffTheRecord = "visit-off-the-record", kNormally = "visit-normally";
+constexpr auto kBack = "warning-back", kSendForm = "send-form", kVisit = "warning-visit", kOffTheRecord = "visit-off-the-record", kNormally = "visit-normally",
+    kWithoutContainer = "open-without-container", kCloseTab = "close-container-tab";
 using safebrowsing::Threat;
 }
 
@@ -108,8 +111,8 @@ void Tab::warn(const SiteWarning& found)
 {
     warning = std::make_shared<SiteWarning>(found);
     // The list with the form, for when the person wants it sent.
-    const auto state = found.form ? record.sessionState : std::string();
-    if (!found.form && !unrecorded() && window.app.privacyReport) window.app.privacyReport->dangerousBlocked();
+    const auto state = found.form || found.missingContainer ? record.sessionState : std::string();
+    if (!found.question() && !unrecorded() && window.app.privacyReport) window.app.privacyReport->dangerousBlocked();
     waitingForExtensions = false;
     if (page) WKPageStopLoading(page);
     if (window.app.signIns) window.app.signIns->ended(id);
@@ -141,10 +144,62 @@ void Tab::warn(const SiteWarning& found)
         text.explanation = words.text;
         text.advice.clear();
     }
+    if (found.missingContainer) {
+        text.title = record.title.empty() ? host : record.title;
+        const auto pin = window.app.profile.pins.find(this->pin);
+        text.explanation = MissingContainerText(pin == window.app.profile.pins.end() ? std::string() : pin->second.container);
+        text.advice.clear();
+    }
     errorTitle = wide(text.title);
     error = wide(text.explanation) + (text.advice.empty() ? L"" : L"\n\n" + wide(text.advice)) + L"\n\n" + wide(DisplayText(found.url, 300));
     errorDetail.clear();
     showFailure();
+    changed();
+}
+
+bool Tab::containerMissing() const
+{
+    return container && !apart() && (record.url.starts_with("https://") || record.url.starts_with("http://")) && window.app.containers && !window.app.containers->find(container);
+}
+
+// In place of the page, which is never loaded with the profile's cookies unasked.
+void Tab::askAboutContainer()
+{
+    SiteWarning found;
+    found.url = record.url;
+    found.missingContainer = true;
+    warn(found);
+}
+
+bool Tab::containerAgain()
+{
+    const auto now = window.app.containers ? window.app.containers->ofPinTab(*this) : container;
+    if (now == container || (now && !window.app.containers->find(now))) return false;
+    container = now;
+    return true;
+}
+
+// The person's answer. For a pin it is kept, on this device alone.
+void Tab::openWithoutContainer()
+{
+    if (!pin.empty() && window.mayPin(*this)) OpenPinWithoutContainer(window.app.profile, pin);
+    container = 0;
+    leaveQuestion();
+    if (window.app.containers) window.app.containers->findAgain();
+}
+
+// The page with its back list, as of a restored tab.
+void Tab::leaveQuestion()
+{
+    warning.reset();
+    failed = false;
+    error.clear();
+    loadStart = LoadStart::Person;
+    load();
+    window.noticeChanged(*this);
+    window.layout();
+    window.invalidate();
+    window.app.schedule();
     changed();
 }
 
@@ -182,6 +237,7 @@ std::optional<TranslationNotice> Window::warningNotice() const
     const auto* current = tab();
     if (!current || !current->failed || !current->warning) return std::nullopt;
     if (current->warning->form) return TranslationNotice { "Summit does not send a form again by itself.", { { FormNotSent({}).confirm, kSendForm } } };
+    if (current->warning->missingContainer) return TranslationNotice { "Summit did not load this page.", { { kCloseContainerTab, kCloseTab }, { kOpenWithoutContainer, kWithoutContainer } } };
     if (current->warning->offTheRecord)
         return TranslationNotice { "This site asks to be visited off the record.", { { "Visit Off the Record", kOffTheRecord }, { "Visit Normally", kNormally }, { "Go Back", kBack } } };
     return TranslationNotice { "Summit stopped this page before it loaded.", { { "Go Back", kBack }, { "Visit This Site Anyway", kVisit } } };
@@ -193,7 +249,13 @@ bool Window::warningCommand(const std::string& command)
         tab()->resendForm();
         return true;
     }
-    if ((command != kBack && command != kVisit && command != kOffTheRecord && command != kNormally) || !warningNotice() || tab()->warning->form) return false;
+    if (command == kWithoutContainer || command == kCloseTab) {
+        if (!warningNotice() || !tab()->warning->missingContainer) return false;
+        if (command == kCloseTab) closeByUser(tab());
+        else tab()->openWithoutContainer();
+        return true;
+    }
+    if ((command != kBack && command != kVisit && command != kOffTheRecord && command != kNormally) || !warningNotice() || tab()->warning->form || tab()->warning->missingContainer) return false;
     auto& current = *tab();
     if (current.warning->offTheRecord != (command == kOffTheRecord || command == kNormally) && command != kBack) return false;
     if (command == kBack) {

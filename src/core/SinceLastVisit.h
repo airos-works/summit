@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -63,6 +64,21 @@ std::string StoreKey(std::string_view partition, const std::string& pageKey);
 // The PageKey() part of a store key.
 std::string_view KeyPage(std::string_view key);
 
+// A tracked page's file in the store's folder, and that of its watch (PageWatch.h).
+std::filesystem::path PageFile(const std::filesystem::path& directory, const std::string& key);
+std::filesystem::path WatchFile(const std::filesystem::path& directory, const std::string& key);
+
+// The engine's list of containers (containers.json).
+struct ContainerList {
+    std::set<uint64_t> containers;
+    uint64_t next = 0; // the number the next one gets: no older one is this or above
+    bool Gone(uint64_t id) const { return id && id < next && !containers.contains(id); }
+};
+// Nothing unless the whole list was read: not for one that is missing, damaged
+// or a newer version's. Nor while one that was damaged or could not be read
+// lies beside it (.bad, .unreadable): what is in the new one may not be all.
+std::optional<ContainerList> ReadContainerList(const std::filesystem::path& file);
+
 // The tracked pages' hashes, one small file per page under a folder of the
 // profile's (the file's name is a hash of the page's address, so the folder
 // does not list addresses). Safe to use from several threads.
@@ -107,10 +123,18 @@ public:
     // pages not visited for keepDays (0: kept), and the oldest beyond maxPages.
     void ForgetAll();
     size_t ForgetSite(const std::string& site);
+    // Those of a container that is deleted; also of a new one, as its number
+    // can have been another's before the engine's list was lost.
+    size_t ForgetContainer(uint64_t container);
+    // At start: those of containers that the engine's list no longer has, as an
+    // older version leaves them. The list must be read before the engine opens
+    // it, which makes a new one in place of a damaged one.
+    size_t ForgetGoneContainers(const ContainerList& containers);
     size_t ForgetVisitedBetween(int64_t start, int64_t end);
     // Pages whose address (PageKey(), whatever their partition) and last
     // visit (ms) match.
     size_t ForgetMatching(const std::function<bool(const std::string& key, int64_t lastVisit)>& match);
+    // A watched page stays as long as it is watched.
     size_t Prune(int64_t now, int keepDays, size_t maxPages = kMaxPages);
     // The pages' memory is the sites' data as much as their cookies are (a
     // page's scripts see what is marked): what clearing site data clears.

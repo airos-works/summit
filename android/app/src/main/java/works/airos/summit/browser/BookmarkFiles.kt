@@ -21,6 +21,10 @@ internal object BookmarkFilesNative {
   @JvmStatic external fun write(): ByteArray?
   @JvmStatic external fun count(): Int
   @JvmStatic external fun read(path: ByteArray): String
+  // Links of spaces, folders of pins and groups (#1363, core/PlaceLinks.h).
+  @JvmStatic external fun links(request: ByteArray): ByteArray?
+  @JvmStatic external fun writeSpaces(tabs: ByteArray): ByteArray?
+  @JvmStatic external fun pinsIn(folder: String): String
 }
 
 /** Bookmarks to and from a file the person chooses (#823), beside the main thread. */
@@ -41,15 +45,45 @@ class BookmarkFiles(private val browser: Browser, private val context: Context) 
     message = ""
   }
 
-  fun export(to: Uri) = work {
-    val count = BookmarkFilesNative.count()
+  private fun write(to: Uri, html: () -> ByteArray): Boolean {
     val written = runCatching {
-      val html = BookmarkFilesNative.write()!!
+      val bytes = html()
       // "wt": a longer file that was there is cut to the new length.
-      (context.contentResolver.openOutputStream(to, "wt") ?: throw IOException()).use { it.write(html) }
+      (context.contentResolver.openOutputStream(to, "wt") ?: throw IOException()).use { it.write(bytes) }
     }.isSuccess
     // The empty or half file that the system made for it.
     if (!written) runCatching { DocumentsContract.deleteDocument(context.contentResolver, to) }
+    return written
+  }
+
+  /** Copy Links (#1363): what the links() of [BookmarkFilesNative] takes. */
+  fun copyLinks(request: JSONObject) {
+    val text = BookmarkFilesNative.links(request.toString().encodeToByteArray())?.decodeToString().orEmpty()
+    if (text.isEmpty()) return browser.showBarMessage(Browser.BarMessage("There are no links to copy"))
+    Clips.put(context, "Links", text)
+    val count = text.lineSequence().count { it.contains("](") }
+    browser.showBarMessage(Browser.BarMessage(if (count == 1) "1 link copied" else "$count links copied"))
+  }
+
+  /** Export Spaces (#1363): [tabs] are the open ones of each space. */
+  fun exportSpaces(to: Uri, tabs: JSONObject) = work {
+    var locked = false
+    val written = write(to) {
+      val file = BookmarkFilesNative.writeSpaces(tabs.toString().encodeToByteArray())!!
+      locked = file[0] != 0.toByte()
+      file.copyOfRange(1, file.size)
+    }
+    val name = nameOf(to).ifEmpty { "the file" }
+    handler.post {
+      working = false
+      browser.toast(if (!written) "The spaces could not be saved there" else "Exported the spaces to $name" +
+        if (locked) ". Locked spaces were left out." else "", Toast.LENGTH_LONG)
+    }
+  }
+
+  fun export(to: Uri) = work {
+    val count = BookmarkFilesNative.count()
+    val written = write(to) { BookmarkFilesNative.write()!! }
     val name = nameOf(to).ifEmpty { "the file" }
     handler.post {
       working = false

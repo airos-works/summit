@@ -42,6 +42,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -113,6 +115,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import works.airos.summit.browser.askDevice
 import works.airos.summit.browser.AddressNative
 import org.wpewebkit.wpeview.WPEContextMenu
 import works.airos.summit.browser.Browser
@@ -131,14 +134,16 @@ private enum class Panel { Page, Tabs, Library, Downloads, Settings, Extensions,
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) -> Unit, onPrivateShown: (Boolean) -> Unit = {}) {
+fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) -> Unit, onPrivateShown: (private: Boolean, guarded: Boolean) -> Unit = { _, _ -> }) {
   val preview = browser.preview
   val tab = preview ?: browser.selected
   val fullscreen = browser.fullscreen
   LaunchedEffect(fullscreen) { onFullscreen(fullscreen) }
   // Private tabs on screen: no screenshots, screen recording or Recents picture (#479).
   val privateShown = browser.showingPrivate || tab?.private == true || browser.pictureInPicture.tab?.private == true
-  LaunchedEffect(privateShown) { onPrivateShown(privateShown) }
+  // And no Recents picture of a space with a lock (#1377).
+  val guarded = browser.spaceLocks.guards(tab) || browser.pictureInPicture.tab?.let(browser.spaceLocks::guards) == true
+  LaunchedEffect(privateShown, guarded) { onPrivateShown(privateShown, guarded) }
   var panel by remember { mutableStateOf(Panel.Page) }
   var settingsPage by remember { mutableStateOf<SettingsPage?>(null) }
   fun settings(page: SettingsPage? = null) {
@@ -197,6 +202,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         "show-reading-list" -> library(1)
         "show-history" -> library(2)
         "device-tabs" -> browser.showDeviceTabs?.invoke()
+        "show-archive" -> browser.showArchivedTabs?.invoke()
         "downloads" -> panel = Panel.Downloads
         "extensions" -> panel = Panel.Extensions
         "privacy-report" -> works.airos.summit.browser.PrivacyReport.get(shareContext).reportShown = true
@@ -291,6 +297,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
       browser.pickingElement != null -> browser.pickingElement = null
       browser.findMatches != null -> browser.endFind()
       preview != null -> browser.finishPreview(preview)
+      tab != null && browser.hides(tab) -> onExit()
       tab != null && browser.canGoBack(tab) -> browser.goBack(tab)
       tab != null && browser.closeToOpener(tab) -> Unit
       else -> onExit()
@@ -377,7 +384,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
               },
               top = {
                 if (preview != null) {
-                  if (!(preview.private && browser.privateLocked)) PreviewBar(browser, preview)
+                  if (!browser.hides(preview)) PreviewBar(browser, preview)
                 } else if (tab?.app != null) AppBar(browser, tab)
                 else ExtensionToolbarTheme(browser, tab, header = true) {
                   Column {
@@ -418,7 +425,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
                 }
               },
               sidebar = {
-                if (vertical && preview == null && tab?.app == null && !(browser.privateLocked && tab?.private == true)) {
+                if (vertical && preview == null && tab?.app == null && (tab == null || !browser.hides(tab))) {
                   ExtensionToolbarTheme(browser, tab) {
                     VerticalTabs(browser, windowWidth, collapsed, savedWidth, sidebarBookmarks,
                       onCollapsed = {
@@ -435,6 +442,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
               page = {
                 Box(Modifier.fillMaxSize().textSelectionGestures(browser, browser.textSelection?.takeIf { it.tab === tab })) {
                   if (browser.privateLocked && tab?.private == true) PrivateLock(browser)
+                  else if (tab != null && browser.hides(tab)) SpaceLock(browser, tab)
                   else {
                     PageHost(browser)
                     if (tab != null) PullSign(browser, tab)
@@ -480,7 +488,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         if (panel == Panel.Page && !editing && !menuOpen) {
           SavedDetailsPrompt(browser, Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = 64.dp))
         }
-        if ((panel == Panel.Page || panel == Panel.Tabs || panel == Panel.Library) && !editing && !menuOpen) {
+        if ((panel == Panel.Page || panel == Panel.Tabs || panel == Panel.Library) && (!editing || browser.barMessage?.typing == true) && !menuOpen) {
           MessageBar(browser, Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = 64.dp))
         }
         PrivacyReportHost(browser)
@@ -503,6 +511,9 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         CaptureDialogs(browser)
         TabGroupDialogs(browser)
         EngineDialog(browser)
+        SpaceLockDialog(browser)
+        PageWatchDialog(browser)
+        ReaderLookSheet(browser)
         browser.formPicker?.let { FormPickerDialog(browser, it) }
         ExtensionApprovalDialog(browser.extensions)
         ExtensionRemovalDialog(browser.extensions)
@@ -779,7 +790,7 @@ private fun Toolbar(
   val input = remember(tab?.id) { AddressInput() }
   var focused by remember { mutableStateOf(false) }
   Column {
-    Row(
+    ToolbarSwipe(browser, tab, enabled = !focused) { Row(
       Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -799,11 +810,11 @@ private fun Toolbar(
         BookmarkStar(browser, tab)
         ShareButton(browser, tab)
         ToolIcon(SummitIcons.Bookmarks, "Bookmarks and history", onClick = onLibrary)
-        TabCountButton(browser.windowTabs.count { it.private == (tab?.private == true) }, onTabs)
+        TabCountButton(browser, tab, onTabs)
         ToolIcon(SummitIcons.Add, "New tab") { browser.newTab(private = tab?.private == true, tor = tab?.tor == true) }
         ToolIcon(SummitIcons.More, "Menu", onClick = onMenu)
       }
-    }
+    } }
     if (focused) Suggestions(browser, tab, input)
   }
 }
@@ -811,12 +822,12 @@ private fun Toolbar(
 @Composable
 private fun ReloadStop(browser: Browser, tab: Tab?) {
   if (tab?.loading == true) ToolIcon(SummitIcons.Close, "Stop") { browser.stop(tab) }
-  else ToolIcon(SummitIcons.Reload, "Reload", enabled = tab != null) { tab?.let(browser::reload) }
+  else ToolIcon(SummitIcons.Reload, "Reload", enabled = tab != null && !browser.hides(tab)) { tab?.let(browser::reload) }
 }
 
 @Composable
 private fun BookmarkStar(browser: Browser, tab: Tab?) {
-  val url = tab?.url.orEmpty()
+  val url = tab?.takeUnless(browser::hides)?.url.orEmpty()
   val bookmarked = remember(url, browser.bookmarksVersion) { url.isNotEmpty() && SummitCore.isBookmarked(url) }
   ToolIcon(if (bookmarked) SummitIcons.Star else SummitIcons.StarOutline, if (bookmarked) "Edit bookmark" else "Bookmark", enabled = url.startsWith("http")) {
     tab?.let(browser.bookmarkEdit::star)
@@ -837,6 +848,8 @@ private class AddressInput {
   private var beforeSite = ""
   /** What names the site of the "Search …" row: the text, or the visited site it is the start of. */
   var hintFor = ""
+  /** Counts what was taken out of the suggestions (#1365): they are looked up again. */
+  var removed by mutableIntStateOf(0)
 
   /** Tab's work on a keyboard, and the row's: searches the site whose name is in the field. */
   fun enterSite(privateTab: Boolean): Boolean {
@@ -858,8 +871,13 @@ private class AddressInput {
   }
 }
 
+/** A locked tab keeps its page: what was typed or chosen opens beside it, in a tab of the same kind. */
+private fun besideLocked(browser: Browser, tab: Tab) = if (!browser.hides(tab)) tab
+  else browser.newTab(private = tab.private, tor = tab.tor).also { it.focusAddress = false }
+
 /** Return, and the list's first row: the site's search, or where the text goes. */
-private fun submitAddress(browser: Browser, tab: Tab?, input: AddressInput, text: String) {
+private fun submitAddress(browser: Browser, shown: Tab?, input: AddressInput, text: String) {
+  val tab = shown?.let { besideLocked(browser, it) }
   if (input.site == null) return browser.go(text, tab, typed = true)
   val url = JSONArray(AddressNative.siteSearchURL(text)).getString(0)
   input.leaveSite()
@@ -868,7 +886,7 @@ private fun submitAddress(browser: Browser, tab: Tab?, input: AddressInput, text
 
 /** Enter with Ctrl or Alt, or on a chosen row (#824). */
 private fun enterAddress(browser: Browser, tab: Tab?, input: AddressInput, text: String, row: SummitCore.Page?, word: String, newTab: Boolean) {
-  if (tab == null || browser.selected !== tab || (tab.private && browser.privateLocked)) return
+  if (tab == null || browser.selected !== tab || browser.hides(tab)) return
   val search = if (row == null && input.site != null) JSONArray(AddressNative.siteSearchURL(text)).getString(0) else ""
   input.leaveSite()
   // A command, a result and an open tab are not opened anywhere.
@@ -900,7 +918,7 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
   var pasteMenu by remember(tab?.id) { mutableStateOf(false) }
   fun pasteAndGo() {
     pasteMenu = false
-    if (tab == null || browser.selected !== tab || (tab.private && browser.privateLocked)) return
+    if (tab == null || browser.selected !== tab || browser.hides(tab)) return
     val clip = context.getSystemService(android.content.ClipboardManager::class.java).primaryClip ?: return
     if (clip.itemCount != 1) return
     val text = clip.getItemAt(0).text?.toString()?.trim().orEmpty()
@@ -917,7 +935,7 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
     }
   }
   // A locked private tab (#479) shows nothing of its site.
-  val url = tab?.let(browser.offTheRecord::shownAddress).orEmpty().let { if (it == Browser.TOR_PAGE || (browser.privateLocked && tab?.private == true)) "" else it }
+  val url = tab?.let(browser.offTheRecord::shownAddress).orEmpty().let { if (it == Browser.TOR_PAGE || (tab != null && browser.hides(tab))) "" else it }
   val blank = url.isEmpty() || url == "about:blank"
   // The address the field was given. While nothing is typed it follows the page that is shown; typed words stay.
   var given by remember(tab?.id) { mutableStateOf("") }
@@ -1055,6 +1073,13 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
                 else if (!browser.focusPage()) focusManager.clearFocus()
                 true
               }
+              // As on the desktops (#1365).
+              android.view.KeyEvent.KEYCODE_FORWARD_DEL -> {
+                val row = input.selected ?: return@onPreviewKeyEvent false
+                if (!key.isShiftPressed || tab == null) return@onPreviewKeyEvent false
+                if (suggestionChoices(tab, row)?.second == true) removeSuggestion(browser, tab, input, row)
+                true
+              }
               android.view.KeyEvent.KEYCODE_TAB -> !key.isShiftPressed && tab?.tor != true && input.enterSite(tab?.private == true)
               android.view.KeyEvent.KEYCODE_DEL -> {
                 if (input.site == null || value.text.isNotEmpty()) return@onPreviewKeyEvent false
@@ -1095,7 +1120,7 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
             onFocus(focused)
             value = if (focused) {
               // The tab's address now (this handler can run before a recomposition).
-              val current = if (browser.privateLocked && tab?.private == true) "" else tab?.url.orEmpty()
+              val current = if (tab != null && browser.hides(tab)) "" else tab?.url.orEmpty()
               val text = if (current == "about:blank") "" else current
               given = text
               TextFieldValue(text, TextRange(0, text.length))
@@ -1112,6 +1137,7 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
           onLongClick = { pasteMenu = true })
         val label = when {
           browser.privateLocked && tab?.private == true -> "Private tab"
+          tab != null && browser.hides(tab) -> "Locked space"
           // A page that opened this tab can write into it before the next page arrives.
           blank && tab?.openerId != 0L && tab != null -> "about:blank"
           blank -> "Search or enter address"
@@ -1174,7 +1200,11 @@ private fun SiteAddress(url: String, modifier: Modifier) {
 }
 
 private fun choosePage(browser: Browser, tab: Tab?, page: SummitCore.Page, typed: String) {
-  if (tab == null || browser.selected !== tab || (tab.private && browser.privateLocked)) return
+  if (tab == null || browser.selected !== tab) return
+  if (browser.hides(tab)) {
+    if (page.command.isEmpty() && page.tabID == 0L) browser.go(page.url, besideLocked(browser, tab))
+    return
+  }
   if (page.command.isNotEmpty()) browser.commands.run(tab, page, typed)
   else if (page.tabID == 0L) browser.go(page.url, tab)
   else browser.peers(tab).firstOrNull { it.id == page.tabID }?.let { browser.select(it) }
@@ -1198,7 +1228,7 @@ private fun Suggestions(browser: Browser, tab: Tab?, input: AddressInput) {
     }
   }
   val page = tab != null && tab.live && (tab.url.startsWith("https://") || tab.url.startsWith("http://"))
-  val matches = remember(typed, tabs, tab?.id, input.site, page, browser.ownHistories) {
+  val matches = remember(typed, tabs, tab?.id, input.site, page, browser.ownHistories, input.removed) {
     if (typed.isBlank()) null
     else SummitCore.match(input.site?.let { it.second + " " + typed } ?: typed, 8, false, tabs, tab?.private == true, tab?.tor == true,
       browser.commands.supported, page, input.site != null, tab?.containerId ?: 0)
@@ -1258,7 +1288,7 @@ private fun Suggestions(browser: Browser, tab: Tab?, input: AddressInput) {
             Text("Search with", Modifier.padding(start = 16.dp), style = MaterialTheme.typography.labelMedium)
             matches?.engines?.forEach { engine ->
               TextButton(onClick = {
-                if (browser.selected === tab && !tab.tor && !(tab.private && browser.privateLocked)) {
+                if (browser.selected === tab && !tab.tor && !browser.hides(tab)) {
                   val url = SummitCore.searchOnce(engine.id, typed, tab.private)
                   if (url.isNotEmpty()) {
                     if (!browser.focusPage()) focusManager.clearFocus()
@@ -1275,6 +1305,20 @@ private fun Suggestions(browser: Browser, tab: Tab?, input: AddressInput) {
   }
 }
 
+/** What a row can lose (#1365): its site, "" when that cannot be left out, and whether the history has it; null for a row that is no page. */
+private fun suggestionChoices(tab: Tab, page: SummitCore.Page): Pair<String, Boolean>? {
+  // A private or Tor tab writes nothing down.
+  if (tab.private || tab.tor || page.command.isNotEmpty() || page.search || page.site || page.tabID != 0L) return null
+  val found = JSONArray(AddressNative.suggestionOf(page.url, tab.containerId))
+  return (found.getString(0) to found.getBoolean(1)).takeIf { it.first.isNotEmpty() || it.second }
+}
+
+private fun removeSuggestion(browser: Browser, tab: Tab, input: AddressInput, page: SummitCore.Page) {
+  browser.privacy.removeHistory(page.url, if (tab.container in browser.ownHistories) tab.containerId else 0)
+  input.selected = null
+  input.removed++
+}
+
 /** A page, an open tab, or a browser command that matches what is typed. */
 @Composable
 private fun PageSuggestion(browser: Browser, tab: Tab?, input: AddressInput, page: SummitCore.Page, typed: String) {
@@ -1288,6 +1332,20 @@ private fun PageSuggestion(browser: Browser, tab: Tab?, input: AddressInput, pag
     page.tabID != 0L -> "Switch to " + page.label + " · " + SummitCore.shortAddress(page.url)
     else -> SummitCore.shortAddress(page.url)
   }
+  var choices by remember(page.url) { mutableStateOf<Pair<String, Boolean>?>(null) }
+  fun never() {
+    val site = tab?.let { suggestionChoices(it, page) }?.first.orEmpty()
+    if (site.isNotEmpty()) {
+      AddressNative.neverSuggest(page.url, true)
+      SummitCore.save()
+      input.removed++
+      browser.showBarMessage(Browser.BarMessage("$site is no longer suggested", "Undo", typing = true) {
+        AddressNative.neverSuggest(site, false)
+        SummitCore.save()
+        input.removed++
+      })
+    }
+  }
   Box(if (input.selected == page || input.selected == null && page.preferred) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier) {
     SuggestionRow(when {
       page.command.startsWith("settings:") -> SummitIcons.Settings
@@ -1295,16 +1353,39 @@ private fun PageSuggestion(browser: Browser, tab: Tab?, input: AddressInput, pag
       page.bookmark -> SummitIcons.Star
       page.site || page.search -> SummitIcons.Search
       else -> SummitIcons.Reload
-    }, page.title.ifBlank { page.url }, detail) {
+    }, page.title.ifBlank { page.url }, detail,
+      // A command has no text to go on with, an open tab is there already, and what is typed is in the field.
+      onEdit = if (page.command.isNotEmpty() || page.tabID != 0L || page.title == typed) null else ({ input.completion = if (page.search) page.title else page.url }),
+      onOptions = if (tab == null || page.command.isNotEmpty() || page.search || page.site || page.tabID != 0L) null else ({ choices = suggestionChoices(tab, page) }),
+      onRemove = { if (tab != null && suggestionChoices(tab, page)?.second == true) removeSuggestion(browser, tab, input, page) },
+      onNever = { if (tab != null) never() }) {
       if (!browser.focusPage()) focusManager.clearFocus()
       choosePage(browser, tab, page, typed)
+    }
+    val (site, visited) = choices ?: ("" to false)
+    // The field keeps the focus and the keyboard.
+    DropdownMenu(expanded = choices != null, onDismissRequest = { choices = null }, properties = androidx.compose.ui.window.PopupProperties(focusable = false)) {
+      if (visited) DropdownMenuItem(text = { Text("Remove from history") }, onClick = {
+        choices = null
+        if (tab != null) removeSuggestion(browser, tab, input, page)
+      })
+      if (site.isNotEmpty()) DropdownMenuItem(text = { Text("Never suggest $site") }, onClick = {
+        choices = null
+        never()
+      })
     }
   }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun SuggestionRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
-  Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+private fun SuggestionRow(icon: ImageVector, title: String, subtitle: String, onEdit: (() -> Unit)? = null,
+  onOptions: (() -> Unit)? = null, onRemove: () -> Unit = {}, onNever: () -> Unit = {}, onClick: () -> Unit) {
+  Row(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onOptions, onLongClickLabel = if (onOptions == null) null else "Options")
+    // The menu keeps the keyboard's focus in the field, and a screen reader wouldn't go to it.
+    .semantics { if (onOptions != null) customActions = listOf(CustomAccessibilityAction("Remove from history") { onRemove(); true },
+      CustomAccessibilityAction("Never suggest this site") { onNever(); true }) }.padding(start = 16.dp, end = if (onEdit == null) 16.dp else 4.dp)
+    .heightIn(min = 56.dp).padding(vertical = if (onEdit == null) 10.dp else 4.dp),
     verticalAlignment = Alignment.CenterVertically) {
     Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     Spacer(Modifier.width(14.dp))
@@ -1313,6 +1394,8 @@ private fun SuggestionRow(icon: ImageVector, title: String, subtitle: String, on
       Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+    // Puts the text in the field to go on typing after it (#1374).
+    if (onEdit != null) ToolIcon(SummitIcons.Insert, "Edit $title", onClick = onEdit)
   }
 }
 
@@ -1326,7 +1409,7 @@ private fun BottomBar(browser: Browser, tab: Tab?, onTabs: () -> Unit, onLibrary
       HistoryButton(browser, tab, forward = true)
       ShareButton(browser, tab)
       ToolIcon(SummitIcons.Bookmarks, "Bookmarks and history", onClick = onLibrary)
-      TabCountButton(browser.windowTabs.count { it.private == (tab?.private == true) }, onTabs)
+      TabCountButton(browser, tab, onTabs)
       ToolIcon(SummitIcons.More, "Menu", onClick = onMenu)
     }
   }
@@ -1347,9 +1430,17 @@ fun ToolIcon(icon: ImageVector, description: String, enabled: Boolean = true, on
 }
 
 @Composable
-private fun TabCountButton(count: Int, onClick: () -> Unit) {
+private fun TabCountButton(browser: Browser, tab: Tab?, onClick: () -> Unit) {
+  val count = browser.windowTabs.count { it.private == (tab?.private == true) }
   val label = if (count == 1) "1 tab" else "$count tabs"
-  IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }) {
+  // What a swipe over the toolbar does (ToolbarSwipe), for screen readers and switches.
+  val steps = if (tab == null) emptyList() else listOf("Next tab" to 1, "Previous tab" to -1).mapNotNull { (name, step) ->
+    neighbor(browser, tab, step)?.let { CustomAccessibilityAction(name) { browser.select(it); true } }
+  }
+  IconButton(onClick = onClick, modifier = Modifier.semantics {
+    contentDescription = label
+    customActions = steps
+  }) {
     Box(
       Modifier.size(22.dp).border(1.8.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(5.dp)),
       contentAlignment = Alignment.Center,
@@ -1377,7 +1468,7 @@ internal fun tabColor(tab: Tab, current: Boolean) = when {
 @Composable
 private fun TabStrip(browser: Browser) {
   val selected = browser.selected
-  val tabs = browser.windowTabs.filter { it.private == (selected?.private == true) }
+  val tabs = browser.shownTabs.filter { it.private == (selected?.private == true) }
   val scroll = rememberScrollState()
   val density = LocalDensity.current
   BoxWithConstraints(Modifier.fillMaxWidth().height(44.dp)) {
@@ -1400,7 +1491,7 @@ private fun TabStrip(browser: Browser) {
     // ⋮ and the vertical tabs' long press do.
     val tabWidthPx = with(density) { tabWidth.toPx() }
     val leading = with(density) { 6.dp.toPx() }
-    reorder.tabs = { browser.windowTabs.filter { it.private == (browser.selected?.private == true) } }
+    reorder.tabs = { browser.shownTabs.filter { it.private == (browser.selected?.private == true) } }
     reorder.columns = Int.MAX_VALUE
     reorder.step = Offset(tabWidthPx, 1f)
     TabReorderScroll(reorder, scroll, vertical = false, extent = tabWidthPx, viewport = { scroll.viewportSize }) {
@@ -1429,7 +1520,9 @@ private fun TabStrip(browser: Browser) {
               .padding(start = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            if (tab.pinned) Icon(SummitIcons.Pin, "Pinned", Modifier.padding(end = 4.dp).size(14.dp))
+            if (tab.pinned) PinnedIcon(browser, tab, androidx.compose.ui.unit.DpSize(32.dp, 40.dp)) {
+              Icon(SummitIcons.Pin, "Pinned", Modifier.padding(end = 4.dp).size(14.dp))
+            }
             GroupChip(browser, tab, Modifier.padding(end = 6.dp))
             if (tab.emblem.isNotEmpty()) TabEmblem(tab.emblem, 16.dp, Modifier.padding(end = 4.dp))
             Text(tab.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
@@ -1681,18 +1774,7 @@ internal fun IncognitoKeyboard(private: Boolean, content: @Composable () -> Unit
 fun PrivateLock(browser: Browser) {
   val context = LocalContext.current
   fun unlock() {
-    val activity = context as? android.app.Activity ?: return
-    val prompt = android.hardware.biometrics.BiometricPrompt.Builder(activity)
-      .setTitle("Unlock private tabs")
-      .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK or
-        android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL)
-      .build()
-    prompt.authenticate(android.os.CancellationSignal(), activity.mainExecutor,
-      object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
-        override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult) {
-          browser.privateLocked = false
-        }
-      })
+    askDevice(context as? android.app.Activity ?: return, "Unlock private tabs") { browser.privateLocked = false }
   }
   // Once Summit is in front again (Compose also runs while the window is stopped); after a cancel, Unlock asks again.
   val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle

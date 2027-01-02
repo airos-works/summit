@@ -8,6 +8,18 @@
 
 namespace SummitAutoProxy {
 
+// A setting to look for a script is common even on direct networks.
+// Discovery can block. Only ERROR_WINHTTP_AUTODETECTION_FAILED means no
+// script on this network. Success means a script exists.
+inline DWORD discover()
+{
+    LPWSTR url = nullptr;
+    if (!WinHttpDetectAutoProxyConfigUrl(WINHTTP_AUTO_DETECT_TYPE_DHCP | WINHTTP_AUTO_DETECT_TYPE_DNS_A, &url))
+        return GetLastError();
+    GlobalFree(url);
+    return ERROR_SUCCESS;
+}
+
 // An empty answer means DIRECT. Failure to fetch or evaluate a configured
 // script must never be treated as permission for a direct request (#879).
 inline std::optional<std::string> resolve(const wchar_t* script, const wchar_t* address)

@@ -92,6 +92,10 @@ std::optional<TileSplitter> TileSplitterAt(const TabTiling&, const TileRect& are
 // resize). False when nothing changed.
 bool MoveTileSplitter(TabTiling&, const TileSplitter&, float position, const TileRect& area, float gap, float minimum);
 
+// A double click on a splitter: the tiles of its line, or the lines, get equal
+// parts. False when they had them.
+bool EqualizeTiles(TabTiling&, const TileSplitter&);
+
 // Where a tab dropped on a tile goes: the side of the tile nearest the point.
 enum class TileSide { Left, Right, Top, Bottom };
 TileSide TileDropSide(const TileRect& tile, float x, float y);
@@ -120,6 +124,9 @@ bool SwapTiles(TabTiling&, int64_t a, int64_t b);
 // The next tile after tab (wrapping), or tab when alone; direction -1 for
 // the previous one.
 int64_t NextTile(const TabTiling&, int64_t tab, int direction = 1);
+// The tile on that side of tab: of several, the one that shares most of its
+// edge with it, then the first. 0 when there is none (it does not wrap).
+int64_t TileTowards(const TabTiling&, int64_t tab, TileSide side);
 // The tab links clicked in tab load in: its follower in follower mode, else 0.
 int64_t FollowerOf(const TabTiling&, int64_t tab);
 

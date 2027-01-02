@@ -3,6 +3,7 @@
 #include "Menu.h"
 #include "Paint.h"
 #include "PanelDialog.h"
+#include "core/SpaceLock.h"
 #include "core/EngineCookies.h"
 #include "core/NetworkSettings.h"
 #include "core/OwnRequest.h"
@@ -10,6 +11,9 @@
 #include "core/SyncVault.h"
 #include "core/TabOrganizer.h"
 #include "core/UserAgent.h"
+#include "Bookmarks.h"
+#include "OwnPages.h"
+#include "core/Feeds.h"
 #include <WebKit/WKPage.h>
 #include <objbase.h>
 #include <thread>
@@ -80,6 +84,7 @@ std::vector<live::Folder> LiveFolders::foldersFor(const Window& window) const
     if (window.privateMode) return {};
     auto shown = folders();
     // Without its space it shows everywhere rather than nowhere.
+    std::erase_if(shown, [&](const auto& folder) { return !folder.space.empty() && !spacelock::MayShow(app.profile, folder.space); });
     std::erase_if(shown, [&](const auto& folder) { return !folder.space.empty() && HasSpace(app.spaces(), folder.space) && folder.space != window.activeSpace().id; });
     return shown;
 }
@@ -93,7 +98,7 @@ const live::State& LiveFolders::state(const std::string& id) const
 
 std::string LiveFolders::message(const live::Folder& folder) const
 {
-    if (!OwnConnectionAllowed("live-folders")) return "Live folders are off in Summit’s own connections.";
+    if (folder.service != live::Service::Feed && !OwnConnectionAllowed("live-folders")) return "Live folders are off in Summit’s own connections.";
     const auto& now = state(folder.id);
     if (now.status == live::State::Status::Never) return "Loading…";
     if (auto text = live::Message(folder, now); !text.empty()) return text;
@@ -122,7 +127,7 @@ std::string LiveFolders::save(live::Folder folder)
         const auto found = std::ranges::find(all, folder.id, &live::Folder::id);
         if (found == all.end()) return "This folder was removed.";
         // Another list: not the old rows under its name.
-        if (live::RequestURL(*found) != live::RequestURL(folder)) {
+        if (live::RequestURL(*found) != live::RequestURL(folder) || found->query != folder.query || found->hideDrafts != folder.hideDrafts) {
             states.erase(folder.id);
             asking.erase(folder.id);
         }
@@ -152,17 +157,21 @@ void LiveFolders::setCollapsed(const std::string& id, bool collapsed)
 
 void LiveFolders::refresh(const std::string& id)
 {
-    if (const auto* folder = find(id); folder && live::Due(state(id), true, std::time(nullptr), true)) ask(*folder);
+    const auto* folder = find(id);
+    if (folder && folder->service == live::Service::Feed) app.feeds->refresh(folder->query);
+    else if (folder && live::Due(state(id), true, std::time(nullptr), true)) ask(*folder);
 }
 
 void LiveFolders::open(Window& window, const std::string& url, bool background)
 {
+    if (url == kFeedsPage) return BookmarkPages::show(window, kFeedsPage);
+    const auto container = window.spaceContainer();
     if (!background) {
         std::vector<LoadedTab> open;
         for (const auto& each : app.windows)
             if (!each->privateMode && !each->closing)
-                for (const auto& tab : each->tabs) open.push_back({ tab->id, tab->record.url, 0, each.get() == &window, tab->lastUsed });
-        const auto id = FindOpenTab(open, url, 0, SwitchToOpen::Everywhere);
+                for (const auto& tab : each->tabs) if (!tab->lockedAway() && !tab->unrecorded()) open.push_back({ tab->id, tab->record.url, tab->container, each.get() == &window, tab->lastUsed });
+        const auto id = FindOpenTab(open, url, container, SwitchToOpen::Everywhere);
         for (const auto& each : app.windows) {
             if (!id || !each->findTab(id)) continue;
             each->selectTab(id);
@@ -173,7 +182,7 @@ void LiveFolders::open(Window& window, const std::string& url, bool background)
             return;
         }
     }
-    window.open({ url }, !background);
+    window.open({ url }, !background, nullptr, nullptr, container);
 }
 
 bool LiveFolders::visible(const live::Folder& folder) const
@@ -189,7 +198,7 @@ void LiveFolders::shown()
     if (folders().empty() || !OwnConnectionAllowed("live-folders")) return;
     const auto now = std::time(nullptr);
     for (const auto& folder : std::vector<live::Folder>(folders()))
-        if (live::Due(state(folder.id), true, now) && visible(folder)) ask(folder);
+        if (folder.service != live::Service::Feed && live::Due(state(folder.id), true, now) && visible(folder)) ask(folder);
 }
 
 void LiveFolders::changed()
@@ -215,9 +224,18 @@ void LiveFolders::schedule()
     });
 }
 
+// Those of a feed ask nobody: what it has is here (#1368).
+void LiveFolders::readFeeds(bool again)
+{
+    if (!app.feeds) return;
+    for (const auto& folder : folders())
+        if (folder.service == live::Service::Feed && (again || !states.contains(folder.id))) live::ReadFeed(folder, states[folder.id], app.feeds->store());
+}
+
 void LiveFolders::attach(Window& window)
 {
     if (window.liveList || foldersFor(window).empty()) return;
+    readFeeds(false);
     window.liveList = std::make_unique<LiveList>(window);
     window.liveList->restyle();
     window.liveList->refresh();
@@ -225,6 +243,7 @@ void LiveFolders::attach(Window& window)
 
 void LiveFolders::tell()
 {
+    readFeeds(true);
     for (const auto& window : app.windows) {
         if (window->closing) continue;
         attach(*window);
@@ -318,13 +337,13 @@ std::vector<LiveList::Line> LiveList::lines() const
     for (const auto& folder : live.foldersFor(window)) {
         const auto& state = live.state(folder.id);
         const size_t count = state.rows.size() + state.more;
-        auto name = plain(folder.name.empty() ? live::DefaultName(folder) : folder.name);
+        auto name = plain(live::FolderName(folder, window.app.feeds ? &window.app.feeds->store() : nullptr));
         all.push_back({ Line::Folder, folder.id, {}, count ? name + L" (" + std::to_wstring(count) + L")" : name, {}, name, {}, folder.collapsed });
         for (const auto& row : state.rows) {
             Line line { Line::Row, folder.id, row.url, plain(row.title), {}, {}, row.state };
             // The state first: a narrow list keeps it.
-            line.detail = wide(live::StateName(row.state)) + L" · " + plain(row.place);
-            line.tip = line.text + L"\n" + line.detail;
+            line.detail = row.state == live::Row::State::Post ? plain(row.place) : wide(live::StateName(row.state)) + L" · " + plain(row.place);
+            line.tip = line.detail.empty() ? line.text : line.text + L"\n" + line.detail;
             if (!row.author.empty()) line.tip += L"\nBy " + plain(row.author);
             if (row.comments > 0) line.tip += (row.author.empty() ? L"\n" : L" · ") + std::to_wstring(row.comments) + (row.comments == 1 ? L" comment" : L" comments");
             all.push_back(std::move(line));
@@ -589,7 +608,7 @@ bool LiveList::menu(HWND from, POINT screen)
             menu.separator();
         }
         menu.add(L"&Refresh", [this, id] { window.app.live->refresh(id); });
-        menu.add(folder->service == live::Service::GitLab ? L"Open the &list on GitLab" : L"Open the &list on GitHub", [this, page] { window.app.live->open(window, page); });
+        menu.add(folder->service == live::Service::Feed ? L"Open the &feeds" : folder->service == live::Service::GitLab ? L"Open the &list on GitLab" : L"Open the &list on GitHub", [this, page] { window.app.live->open(window, page); });
         menu.add(L"&Edit…", [this, id] { editLiveFolder(window, id); });
         menu.add(L"Re&move", [this, id] { window.app.live->remove(id); });
         menu.separator();
@@ -641,7 +660,9 @@ public:
     FolderDialog(LiveFolders& live, live::Folder folder) : live(live), folder(std::move(folder)) { }
 
 private:
-    enum { Note = 10, Service, Server, Kind, Which, Query, Name, Place, Problem };
+    enum { Note = 10, Service, Feed, Server, Kind, Which, Query, Name, Place, Drafts, Problem };
+
+    static constexpr const wchar_t* kAsks = L"Lists pull requests or issues, asked from the site with the sign-in Summit has there. Refreshed every five minutes while it shows.";
 
     HWND field(const wchar_t* label, int id, const std::string& value, const wchar_t* cue)
     {
@@ -661,12 +682,19 @@ private:
     }
     HWND create() override
     {
-        add(L"STATIC", L"Lists pull requests or issues, asked from the site with the sign-in Summit has there. Refreshed every five minutes while it shows.", SS_NOPREFIX, Note);
-        const auto first = choice(L"S&ervice", Service, { L"GitHub", L"GitLab" }, folder.service == live::Service::GitLab);
+        feeds = Application::shared->feeds->store().Feeds();
+        const bool feed = folder.service == live::Service::Feed;
+        add(L"STATIC", kAsks, SS_NOPREFIX, Note);
+        const auto first = choice(L"S&ervice", Service, { L"GitHub", L"GitLab", L"A feed you follow" }, int(folder.service));
+        const auto posts = choice(L"&Feed", Feed, {}, -1);
+        for (const auto& feed : feeds) {
+            ComboBox_AddString(posts, wide(DisplayText(feed.title.empty() ? feed.url : feed.title, 100)).c_str());
+            if (feed.id == folder.query || ComboBox_GetCurSel(posts) < 0) ComboBox_SetCurSel(posts, ComboBox_GetCount(posts) - 1);
+        }
         field(L"Ser&ver", Server, folder.host, L"gitlab.com");
         choice(L"&List", Kind, { L"Pull or merge requests", L"Issues" }, folder.kind == live::Kind::Issues);
         choice(L"&Which", Which, { L"Mine", L"Reviews for me", L"Assigned to me", L"A search or project" }, int(folder.list));
-        field(L"&Search", Query, folder.query, L"");
+        field(L"&Search", Query, feed ? std::string() : folder.query, L"");
         field(L"&Name", Name, folder.name, L"Optional");
         const auto& spaces = Application::shared->spaces();
         const auto place = choice(L"S&pace", Place, { L"Every space" }, 0);
@@ -674,6 +702,7 @@ private:
             ComboBox_AddString(place, wide(DisplayText(entry.space.name, 60)).c_str());
             if (!folder.space.empty() && entry.id == folder.space) ComboBox_SetCurSel(place, ComboBox_GetCount(place) - 1);
         }
+        Button_SetCheck(add(L"BUTTON", L"Hide &drafts", WS_TABSTOP | BS_AUTOCHECKBOX, Drafts), folder.hideDrafts);
         manySpaces = spaces.size() > 1;
         SendMessageW(add(L"STATIC", L"", SS_NOPREFIX, Problem), WM_SETFONT, reinterpret_cast<WPARAM>(bold), FALSE);
         add(L"BUTTON", folder.id.empty() ? L"&Add" : L"&Save", WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK);
@@ -685,12 +714,20 @@ private:
     void restyled() override { SendMessageW(item(Problem), WM_SETFONT, reinterpret_cast<WPARAM>(bold), FALSE); }
     bool shown(int id) const
     {
+        const int service = ComboBox_GetCurSel(item(Service));
         if (id == Place) return manySpaces;
-        return id == Server ? ComboBox_GetCurSel(item(Service)) == 1 : id != Query || ComboBox_GetCurSel(item(Which)) == 3;
+        if (id == Name || id == Service) return true;
+        if (id == Feed) return service == 2;
+        if (service == 2) return false;
+        if (id == Drafts) return ComboBox_GetCurSel(item(Kind)) == 0;
+        return id == Server ? service == 1 : id != Query || ComboBox_GetCurSel(item(Which)) == 3;
     }
     void update()
     {
-        for (int id : { Server, Query, Place })
+        SetWindowTextW(item(Note), shown(Feed) ? feeds.empty() ? L"Shows the newest entries of a feed you follow. You follow none yet: the page of a site that has one offers it in the address field."
+            : L"Shows the newest entries of a feed you follow. Nothing more is asked of its site." : kAsks);
+        ShowWindow(item(Drafts), shown(Drafts) ? SW_SHOWNA : SW_HIDE);
+        for (int id : { Feed, Server, Kind, Which, Query, Place })
             for (auto control : { item(id), GetWindow(item(id), GW_HWNDPREV) }) ShowWindow(control, shown(id) ? SW_SHOWNA : SW_HIDE);
         setCue(item(Query), ComboBox_GetCurSel(item(Service)) == 1 ? L"Project, such as group/name" : L"repo:owner/name label:bug");
         SetWindowTextW(item(Problem), L"");
@@ -705,9 +742,13 @@ private:
         for (int id = Service; id <= Place; ++id) {
             if (!shown(id)) continue;
             place(GetWindow(item(id), GW_HWNDPREV), margin, y + px(5), label, px(20));
-            const bool list = id == Service || id == Kind || id == Which || id == Place;
+            const bool list = id == Service || id == Kind || id == Which || id == Place || id == Feed;
             place(id, margin + label, y, inside - label, list ? px(240) : px(28));
             y += px(37);
+        }
+        if (shown(Drafts)) {
+            place(Drafts, margin + label, y, inside - label, px(22));
+            y += px(30);
         }
         place(Problem, margin, y, inside, std::max(0, bottom - px(8) - y));
         const int cancel = buttonWidth(IDCANCEL), ok = buttonWidth(IDOK);
@@ -719,11 +760,17 @@ private:
         if ((id == Service || id == Kind || id == Which) && code == CBN_SELCHANGE) update();
         if (id != IDOK) return;
         auto next = folder;
-        next.service = ComboBox_GetCurSel(item(Service)) ? live::Service::GitLab : live::Service::GitHub;
-        next.host = utf8(windowText(item(Server)));
-        next.kind = ComboBox_GetCurSel(item(Kind)) ? live::Kind::Issues : live::Kind::Pulls;
-        next.list = live::List(ComboBox_GetCurSel(item(Which)));
-        next.query = utf8(windowText(item(Query)));
+        if (const int at = ComboBox_GetCurSel(item(Feed)); shown(Feed)) next = live::FeedFolder(folder.id, at >= 0 && size_t(at) < feeds.size() ? feeds[size_t(at)].id : std::string());
+        else {
+            next.service = ComboBox_GetCurSel(item(Service)) ? live::Service::GitLab : live::Service::GitHub;
+            next.host = utf8(windowText(item(Server)));
+            next.kind = ComboBox_GetCurSel(item(Kind)) ? live::Kind::Issues : live::Kind::Pulls;
+            next.list = live::List(ComboBox_GetCurSel(item(Which)));
+            next.query = utf8(windowText(item(Query)));
+            next.hideDrafts = shown(Drafts) && Button_GetCheck(item(Drafts)) == BST_CHECKED;
+        }
+        next.space = folder.space;
+        next.collapsed = folder.collapsed;
         next.name = utf8(windowText(item(Name)));
         // The first is every space. One that is gone stays named until another is chosen.
         const auto& spaces = Application::shared->spaces();
@@ -738,6 +785,7 @@ private:
     }
     LiveFolders& live;
     const live::Folder folder;
+    std::vector<FeedSubscription> feeds;
     bool manySpaces = false;
 };
 }
@@ -751,7 +799,7 @@ void editLiveFolder(Window& window, const std::string& id)
     }
     const auto* existing = live.find(id);
     if (!id.empty() && !existing) return;
-    if (FolderDialog(live, existing ? *existing : live::Folder {}).run(window.hwnd, id.empty() ? L"New live folder" : L"Edit live folder", 440, window.app.spaces().size() > 1 ? 387 : 350) != IDOK) return;
+    if (FolderDialog(live, existing ? *existing : live::Folder {}).run(window.hwnd, id.empty() ? L"New live folder" : L"Edit live folder", 440, window.app.spaces().size() > 1 ? 417 : 380) != IDOK) return;
     const auto& profile = window.app.profile;
     if (id.empty() && (!profile.verticalTabs || profile.verticalTabsCollapsed))
         window.showToast(L"Live folders show in the vertical tabs.", L"Show vertical tabs", [&window] {

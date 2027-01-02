@@ -3,6 +3,7 @@
 #include "PrivacyStats.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <regex>
 
@@ -197,22 +198,32 @@ std::string PercentDecode(std::string_view text)
 
 std::optional<std::string> Base64Decode(std::string_view text)
 {
-    auto valueOf = [](char c) -> int {
-        if (c >= 'A' && c <= 'Z') return c - 'A';
-        if (c >= 'a' && c <= 'z') return c - 'a' + 26;
-        if (c >= '0' && c <= '9') return c - '0' + 52;
-        if (c == '+' || c == '-') return 62;
-        if (c == '/' || c == '_') return 63;
-        return -1;
-    };
+    // Count the useful symbols before allocating. Session state can be
+    // several MiB across tabs, and each tab keeps its decoded buffer.
+    static constexpr uint8_t skip = 64, invalid = 65;
+    static constexpr auto values = [] {
+        std::array<uint8_t, 256> table;
+        table.fill(invalid);
+        constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        for (size_t i = 0; i < alphabet.size(); ++i) table[static_cast<unsigned char>(alphabet[i])] = uint8_t(i);
+        table['-'] = 62;
+        table['_'] = 63;
+        table['='] = table['\r'] = table['\n'] = skip;
+        return table;
+    }();
+    size_t symbols = 0;
+    for (unsigned char c : text) {
+        if (values[c] == invalid) return std::nullopt;
+        if (values[c] != skip) ++symbols;
+    }
     std::string out;
+    out.reserve(symbols / 4 * 3 + symbols % 4 * 3 / 4);
     uint32_t buffer = 0;
     int bits = 0;
-    for (char c : text) {
-        if (c == '=' || c == '\n' || c == '\r') continue;
-        const int value = valueOf(c);
-        if (value < 0) return std::nullopt;
-        buffer = (buffer << 6) | static_cast<uint32_t>(value);
+    for (unsigned char c : text) {
+        const auto value = values[c];
+        if (value == skip) continue;
+        buffer = (buffer << 6) | value;
         bits += 6;
         if (bits >= 8) {
             bits -= 8;

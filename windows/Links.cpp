@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "Containers.h"
 #include "MainThread.h"
 #include "core/LinkPrivacy.h"
 #include "core/TabOrganizer.h"
@@ -12,9 +13,11 @@ Window* Application::switchToOpenTab(const std::string& url, Tab* source, const 
 {
     const auto mode = ParseSwitchToOpen(profile.tabPreferences.switchToOpen);
     if (mode == SwitchToOpen::Off || (source && source->unrecorded())) return nullptr;
-    auto entry = [](const Tab& tab, bool here) { return LoadedTab { tab.id, tab.record.url, 0, here, tab.lastUsed }; };
+    auto entry = [](const Tab& tab, bool here) { return LoadedTab { tab.id, tab.record.url, tab.container, here, tab.lastUsed }; };
+    // Only a tab with the same cookies shows the same page.
+    const auto container = source ? source->container : 0;
     // A link to a place on the page itself stays on it.
-    if (source && FindOpenTab({ entry(*source, true) }, url, 0, mode)) return nullptr;
+    if (source && FindOpenTab({ entry(*source, true) }, url, container, mode)) return nullptr;
     if (source) here = &source->window;
     std::vector<LoadedTab> open;
     for (const auto& window : windows) {
@@ -22,7 +25,7 @@ Window* Application::switchToOpenTab(const std::string& url, Tab* source, const 
         for (const auto& tab : window->tabs)
             if (tab.get() != source && !tab->unrecorded()) open.push_back(entry(*tab, window.get() == here));
     }
-    const auto id = FindOpenTab(open, url, 0, mode);
+    const auto id = FindOpenTab(open, url, container, mode);
     for (const auto& window : windows) {
         auto* found = id ? window->findTab(id) : nullptr;
         if (!found) continue;
@@ -44,7 +47,7 @@ Window* Application::switchToOpenTab(const std::string& url, Tab* source, const 
 void Application::openOutside(Window& at, const std::string& url)
 {
     if (switchToOpenTab(url, nullptr, &at)) return;
-    if (at.tab()->record.url.empty()) at.navigate(url);
+    if (at.tab()->record.url.empty() && !at.tab()->container) at.navigate(url);
     else at.open({ url });
 }
 
@@ -61,35 +64,44 @@ void present(Window& window)
 std::string withoutRedirector(const std::string& url) { return linkRules().Debounce(url, false).value_or(url); }
 }
 
-// Names that are not here: Summit for Windows has no profiles or containers,
-// and a space can be another device's. As if the rule were not there, except
-// that a link meant for a private window never opens in an ordinary one (#715).
-static bool elsewhere(const routing::Decision& decision)
+// Names that are not here: Summit for Windows has no profiles, and a container
+// or space can be another device's. As if the rule were not there, except that a
+// link meant for a private window never opens in an ordinary one (#715).
+static bool elsewhere(const Application& app, const routing::Decision& decision)
 {
     return decision.target != routing::Target::PrivateWindow
-        && (!(decision.profile + decision.container).empty() || (!decision.space.empty() && !Application::shared->spaceNamed(decision.space)));
+        && (!decision.profile.empty() || (!decision.space.empty() && !app.spaceNamed(decision.space))
+            || (!decision.container.empty() && !(app.containers && app.containers->named(decision.container))));
 }
 
 bool Application::openRouted(const std::string& url, const routing::Decision& decision, Tab* from, bool select)
 {
-    if (elsewhere(decision)) return false;
+    if (elsewhere(*this, decision)) return false;
+    const auto container = decision.container.empty() || decision.target == routing::Target::PrivateWindow ? 0 : containers->named(decision.container);
+    // The rule chose the place: a site's own container does not take it back.
+    const auto put = [this](int64_t before) {
+        for (const auto& window : windows)
+            for (const auto& tab : window->tabs) if (tab->id > before) tab->placed = true;
+    };
     const auto* named = decision.target == routing::Target::Tab || decision.target == routing::Target::Window ? spaceNamed(decision.space) : nullptr;
     // In a tab of that space, which shows with it.
     if (named) {
         const auto place = named->id;
         // Where a followed link would load is right already.
-        if (from && decision.target == routing::Target::Tab && from->window.spacesOn() && from->window.spaceOf(*from).id == place) return false;
+        if (from && decision.target == routing::Target::Tab && from->window.spacesOn() && from->window.spaceOf(*from).id == place
+            && (!container || from->container == container)) return false;
         auto* window = decision.target == routing::Target::Window ? open(false) : from ? &from->window.tabHome() : outsideWindow();
         if (!window || window->privateMode) return false;
         const auto opener = from ? from->id : 0;
         // The empty tab of the new window goes.
         const auto blank = decision.target == routing::Target::Window ? window->tab()->id : 0;
-        const auto* made = window->open({ url }, false);
+        const auto* made = window->open({ url }, false, nullptr, nullptr, container);
         if (!made) return false;
         const auto id = made->id;
         auto* tab = window->findTab(id);
         tab->space = place;
         tab->opener = opener;
+        tab->placed = true;
         if (select) window->selectTab(id);
         else {
             window->follow();
@@ -103,19 +115,26 @@ bool Application::openRouted(const std::string& url, const routing::Decision& de
     case routing::Target::Default: return false;
     // A link followed in a page opens in a tab anyway.
     case routing::Target::Tab:
-        if (from) return false;
-        if (auto* window = outsideWindow()) {
-            present(*window);
-            openOutside(*window, url);
+        if (from && from->container == container) return false;
+        if (auto* window = from ? &from->window.tabHome() : outsideWindow()) {
+            if (!from || select) present(*window);
+            if (container || from) {
+                const auto before = Tab::newID();
+                window->open({ url }, select, nullptr, from, container);
+                put(before);
+            } else openOutside(*window, url);
             return true;
         }
         return false;
-    case routing::Target::SmallWindow: return openSmall(false, url, from && !select ? &from->window : nullptr);
+    case routing::Target::SmallWindow: return openSmall(false, url, from && !select ? &from->window : nullptr, nullptr, container);
     case routing::Target::PrivateWindow:
     case routing::Target::Window: {
         WindowSession session;
         session.tabs.push_back({ url });
+        session.containers.push_back(container);
+        const auto before = Tab::newID();
         auto* window = open(decision.target == routing::Target::PrivateWindow, &session);
+        if (container) put(before);
         if (window && !select && from) SetForegroundWindow(from->window.hwnd);
         else if (window) present(*window);
         return window || decision.target == routing::Target::PrivateWindow;
@@ -137,8 +156,9 @@ bool Application::routeFollowed(Tab& tab, const std::string& url, bool select)
     const auto address = withoutRedirector(url);
     if (linkprivacy::SameSite(address, tab.record.url)) return false;
     const auto decision = routing::Route(profile.linkRouting, { address, "", false });
-    if (decision.rule < 0 || decision.target == routing::Target::Default || (decision.target == routing::Target::Tab && decision.space.empty())
-        || elsewhere(decision)) return false;
+    if (decision.rule < 0 || decision.target == routing::Target::Default || elsewhere(*this, decision)
+        || (decision.target == routing::Target::Tab && decision.space.empty()
+            && (decision.container.empty() || containers->named(decision.container) == tab.container))) return false;
     // Not a window from inside the engine's question.
     onMain([this, id = tab.id, address, decision, select] {
         if (auto* from = tabWithID(id)) openRouted(address, decision, from, select);
@@ -163,7 +183,7 @@ Window* Application::outsideWindow()
 // ---- Small windows (#716) ----
 
 // over: the window that stays in front.
-Window* Application::openSmall(bool privateMode, const std::string& url, Window* over, Tab* from)
+Window* Application::openSmall(bool privateMode, const std::string& url, Window* over, Tab* from, uint32_t container)
 {
     if (from && from->offTheRecord) {
         // Known before the page loads.
@@ -178,6 +198,7 @@ Window* Application::openSmall(bool privateMode, const std::string& url, Window*
     }
     WindowSession session;
     session.tabs.push_back({ url });
+    session.containers.push_back(container);
     auto* window = open(privateMode, &session, false, true);
     if (window) present(over ? *over : *window);
     return window;
@@ -207,6 +228,45 @@ void Application::moveToSmall(Tab& tab)
     to->blankTab = to->tab()->id;
     if (auto* moving = tabWithID(id)) moveToWindow(*moving, *to);
     to->blankTab = 0;
+}
+
+// Those nobody used for the hours of the setting close, each once its page has
+// nothing typed or running; their pages are in Recently Cleaned (#1371). Not
+// the window of a web app.
+void Application::watchSmallWindows()
+{
+    if (smallTimer) KillTimer(nullptr, std::exchange(smallTimer, 0));
+    const int hours = SmallWindowHours(profile.smallWindowHours);
+    if (!hours || ending) return;
+    const auto front = GetForegroundWindow();
+    std::vector<HygieneTab> small;
+    for (const auto& window : windows) {
+        if (!window->compact || !window->webApp.empty() || window->closing || !window->tab()) continue;
+        auto one = window->hygieneTabs().front();
+        one.id = int64_t(window->id);
+        one.lastUsed = window->usedAt;
+        one.shown = window->hwnd == front;
+        small.push_back(std::move(one));
+    }
+    const auto now = TabUseNow();
+    const auto due = SmallWindowsToClose(small, now, hours);
+    for (const auto& window : windows) {
+        if (std::ranges::find(due, int64_t(window->id)) == due.end()) continue;
+        window->usedAt = now; // asked again after the same time
+        const auto close = [hwnd = window->hwnd] {
+            for (const auto& one : shared->windows)
+                if (one->hwnd == hwnd && !one->closing && one->tab()) {
+                    one->recordCleaned({ one->tab()->id });
+                    return void(PostMessageW(hwnd, WM_CLOSE, 1, 0));
+                }
+        };
+        if (!window->tab()->page) onMain(close);
+        else ifIdle(window->tab()->id, [close](Tab* tab) { if (tab) close(); });
+    }
+    if (!due.empty())
+        for (auto& one : small) if (std::ranges::find(due, one.id) != due.end()) one.lastUsed = now;
+    if (const auto delay = CleanUpDelay(NextSmallWindowClose(small, hours), now); delay >= 0)
+        smallTimer = SetTimer(nullptr, 0, UINT(delay * 1000), [](HWND, UINT, UINT_PTR, DWORD) { if (shared) shared->watchSmallWindows(); });
 }
 
 // The engine adds to the size of the page what getWindowFrame has more than

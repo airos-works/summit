@@ -15,6 +15,45 @@ static void Check(bool test, const char* what)
     std::exit(1);
 }
 
+// Compare every page with a full stable sort. Interleave visits across
+// containers, including ties and old profiles with unsorted earlier days.
+static void CheckPagination()
+{
+    std::vector<PageRecord> left, right;
+    struct Row {
+        uint32_t container;
+        std::string url;
+        int64_t time;
+    };
+    std::vector<Row> rows;
+    for (uint32_t id : { 7, 3 }) {
+        auto& history = id == 7 ? left : right;
+        for (int i = 0; i < 300; ++i) {
+            auto& page = history.emplace_back();
+            page.url = "https://example.test/" + std::to_string(i);
+            page.title = "Test";
+            page.visited = i * 60;
+            page.earlier = { i, 200 + i, 120 + i };
+            rows.push_back({ id, page.url, page.visited });
+            for (auto time : page.earlier) rows.push_back({ id, page.url, time });
+        }
+    }
+    std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.time > b.time; });
+    const std::vector<HistorySource> sources { { 7, {}, {}, &left }, { 3, {}, {}, &right } };
+    for (size_t start = 0; start < rows.size(); start += kHistoryPageSize) {
+        auto page = SelectHistoryOf(sources, {start, "test"});
+        Check(page.total == rows.size() && page.start == start && page.rows.size() == kHistoryPageSize
+            && page.containers.size() == page.rows.size(), "full page across containers");
+        for (size_t i = 0; i < page.rows.size(); ++i) {
+            const auto& row = rows[start + i];
+            Check(page.rows[i].visited == row.time && page.rows[i].url == row.url && page.containers[i] == row.container,
+                "pagination agrees with stable chronological order");
+        }
+    }
+    auto last = SelectHistoryOf(sources, {SIZE_MAX, {}});
+    Check(last.start == rows.size() - kHistoryPageSize && last.rows.back().visited == 0, "a very large offset clamps to the end");
+}
+
 int main()
 {
 #ifdef _WIN32
@@ -24,6 +63,14 @@ int main()
     setenv("TZ", "UTC", 1);
     tzset();
 #endif
+    CheckPagination();
+    // Minute zero must be distinguished from an empty cache entry. A
+    // later collision must compare the minute before using the old answer.
+    std::vector<PageRecord> times { { "https://a.test/", "", 1 }, { "https://b.test/", "", 257 * 60 },
+        { "https://c.test/", "", 59 }, { "https://d.test/", "", 0 } };
+    const auto midnight = SelectHistoryPage(times, {0, "00:00"});
+    Check(midnight.total == 2 && midnight.rows[0].visited == 59 && midnight.rows[1].visited == 1, "recheck clock matches after eviction");
+
     constexpr int64_t now = 1797000000;
     std::vector<PageRecord> history;
     for (int i = 0; i < 2000; ++i) {

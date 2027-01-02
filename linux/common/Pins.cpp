@@ -5,6 +5,7 @@
 // (Window::usePin); until then the interfaces draw it from favorites() and
 // pinRows(). docs/spaces.md.
 #include "Browser.h"
+#include "core/SpaceLock.h"
 #include "core/TabOrganizer.h"
 
 #include <algorithm>
@@ -20,13 +21,25 @@ std::string Browser::containerName(uint32_t id) const
     return container ? container->name : std::string();
 }
 
+std::map<uint32_t, std::string> Browser::containerNames() const
+{
+    std::map<uint32_t, std::string> names;
+    for (const auto& container : fContainers)
+        if (!isTemporaryContainer(container.id))
+            names[container.id] = container.name;
+    return names;
+}
+
 uint32_t Browser::containerNumber(const std::string& name) const
 {
-    if (!name.empty())
-        for (const auto& container : fContainers)
-            if (container.name == name && !isTemporaryContainer(container.id))
-                return container.id;
-    return 0;
+    return summit::ContainerNamed(name, containerNames(), fProfile.earlierContainerNames);
+}
+
+uint32_t Browser::containerOfPin(const std::string& id) const
+{
+    const auto pin = fProfile.pins.find(id);
+    return pin == fProfile.pins.end() ? 0 : summit::ContainerOfPin(id, pin->second, fProfile.pinsWithoutContainer,
+        [this](const std::string& name) { return containerNumber(name); });
 }
 
 // fProfile.windows is always as the file has it, with a tab for every pin for
@@ -301,7 +314,8 @@ std::unique_ptr<Tab> Window::unloadedTab(const std::string& url, const std::stri
     auto tab = std::unique_ptr<Tab>(new Tab(*this, fBrowser->fNextTabId++, fPrivate));
     tab->fUrl = url;
     tab->fTitle = title;
-    tab->fContainer = !fPrivate && fBrowser->findContainer(container) ? container : 0;
+    tab->fAwaitsAnswer = false;
+    tab->fContainer = !fPrivate && (container == summit::kUnknownContainer || fBrowser->findContainer(container)) ? container : 0;
     fBrowser->startSiteMute(*tab);
     return tab;
 }
@@ -318,7 +332,7 @@ Tab* Window::makePinTab(const std::string& id)
     StripChange quiet(*this, {});
     // Pinned before it is in the window: the strip across the top makes one
     // for each pin, and each change of a tab costs there.
-    auto made = unloadedTab(pin.url, pin.pageTitle.empty() ? summit::PinLabel(pin) : pin.pageTitle, fBrowser->containerNumber(pin.container));
+    auto made = unloadedTab(pin.url, pin.pageTitle.empty() ? summit::PinLabel(pin) : pin.pageTitle, fBrowser->containerOfPin(id));
     if (const auto icon = fBrowser->siteIcon(pin.url))
         made->fIcon = *icon;
     made->fPinned = true;
@@ -400,7 +414,7 @@ std::vector<Window::PinRow> Window::pinRowsOf(const std::string& space, const st
         row.icon = pin.icon;
         row.color = pin.color;
         row.url = pin.url;
-        row.container = fBrowser->containerNumber(pin.container);
+        row.container = fBrowser->containerOfPin(placed.id);
         if (pin.folder) {
             row.closed = closed.contains(placed.id);
             row.pages = pages[placed.id];
@@ -466,17 +480,17 @@ std::vector<Window::ListedTab> Window::listedTabs(bool here) const
     if (pinsOn())
         for (const auto& placed : fBrowser->fPlacedPins) {
             const auto& pin = placed.pin;
-            if (pin.folder || (here && placed.space != summit::kFavorites && placed.space != activeSpace().id))
+            if (pin.folder || !summit::spacelock::MayShow(fBrowser->fProfile, placed) || (here && placed.space != summit::kFavorites && placed.space != activeSpace().id))
                 continue;
             if (Tab* tab = tabOfPin(placed.id)) {
                 listed.insert(tab);
                 add(*tab);
             } else
                 list.push_back({ fBrowser->pinNumber(placed.id), nullptr, summit::PinLabel(pin), pin.url,
-                    fBrowser->containerNumber(pin.container), true, placed.space });
+                    fBrowser->containerOfPin(placed.id), true, placed.space });
         }
     for (const auto& tab : fTabs)
-        if (!listed.contains(tab.get()) && (!here || inStrip(*tab)))
+        if (!listed.contains(tab.get()) && (!here || inStrip(*tab)) && fBrowser->mayShow(*tab))
             add(*tab);
     return list;
 }
@@ -484,9 +498,9 @@ std::vector<Window::ListedTab> Window::listedTabs(bool here) const
 Tab* Window::listedTab(uint64_t id)
 {
     if (Tab* tab = find(id))
-        return tab;
+        return fBrowser->mayShow(*tab) ? tab : nullptr;
     for (const auto& [pin, number] : fBrowser->fPinNumbers)
-        if (number == id)
+        if (const auto* place = number == id ? fBrowser->placeOfPin(pin) : nullptr; place && summit::spacelock::MayShow(fBrowser->fProfile, *place))
             return usePin(std::string(pin));
     return nullptr;
 }
@@ -536,6 +550,11 @@ bool Window::pinTab(Tab& tab, bool pinned, const std::string& space)
     if (!mayPin(tab)) {
         if (fDelegate)
             fDelegate->notice("A tab off the record cannot be pinned.");
+        return false;
+    }
+    if (tab.containerMissing()) {
+        if (fDelegate)
+            fDelegate->notice("A tab whose container is missing cannot be pinned.");
         return false;
     }
     summit::Pin pin;
@@ -600,13 +619,58 @@ bool Window::changePin(const Tab& tab, const std::string& what, const std::strin
     return true;
 }
 
+std::optional<Window::PinNames> Window::pinNames(const std::string& id) const
+{
+    const auto pin = fBrowser->profile().pins.find(id);
+    if (!pinsOn() || pin == fBrowser->profile().pins.end())
+        return std::nullopt;
+    if (pin->second.folder)
+        return PinNames { pinFolderTitle(id), {}, true };
+    const Tab* tab = tabOfPin(id);
+    return PinNames { tab ? tab->displayTitle() : summit::PinLabel(pin->second),
+        summit::TabLabel({}, tab ? tab->title() : pin->second.pageTitle, tab ? tab->url() : pin->second.url) };
+}
+
+void Window::renamePin(const std::string& id, const std::string& typed)
+{
+    Tab* tab = tabOfPin(id);
+    const auto pin = fBrowser->profile().pins.find(id);
+    if (pin == fBrowser->profile().pins.end())
+        return;
+    if (pin->second.folder) {
+        pinCommand({ .what = PinCommand::Do::Name, .pin = id, .text = typed });
+        return;
+    }
+    if (tab && !mayPin(*tab)) {
+        renameTab(*tab, typed);
+        return;
+    }
+    const std::string name = summit::CleanTabName(typed);
+    StripChange change(*this, "Rename Pin");
+    // (A name that the tab has in this window would hide it.)
+    if (tab && !tab->fName.empty())
+        renameTab(*tab, {});
+    changePins("Rename Pin", [&](auto& pins, const auto&) {
+        pins.at(id).title = name;
+        return true;
+    });
+    fBrowser->pinsChanged();
+}
+
 // The tab that opened in another container is the pin's from now on, and the
 // pin opens there. A temporary container is this tab's alone.
 void Window::pinToContainer(Tab& from, Tab& to)
 {
     const std::string pin = from.fPinID;
-    // First, so that Undo finds the pin at its old tab.
-    if (mayPin(from) && !fBrowser->isTemporaryContainer(to.fContainer))
+    // Out of a container that this device doesn't have: an answer for it alone.
+    std::optional<StripChange> quiet;
+    if (from.containerMissing() && !to.fContainer) {
+        quiet.emplace(*this, std::string());
+        if (mayPin(from))
+            summit::OpenPinWithoutContainer(fBrowser->fProfile, pin);
+    } else if (mayPin(from) && !fBrowser->isTemporaryContainer(to.fContainer)) {
+        summit::ForgetPinAnswer(fBrowser->fProfile, pin);
+        // First, so that Undo finds the pin at its old tab.
         changePins("Reopen in Container", [&](auto& pins, const auto&) {
             const auto found = pins.find(pin);
             if (found == pins.end())
@@ -614,6 +678,7 @@ void Window::pinToContainer(Tab& from, Tab& to)
             found->second.container = fBrowser->containerName(to.fContainer);
             return true;
         });
+    }
     const std::string target = from.fPinTarget;
     leavePin(from, false);
     fBrowser->markPinned(to, true, target);
@@ -641,6 +706,10 @@ bool Window::pinCommand(const PinCommand& command)
     using Do = PinCommand::Do;
     if (command.what == Do::Toggle) {
         togglePinFolder(command.pin);
+        return true;
+    }
+    if (command.what == Do::OpenAll || command.what == Do::Links) {
+        command.what == Do::Links ? copyFolderLinks(command.pin) : openPinFolder(command.pin);
         return true;
     }
     static const std::map<Do, const char*> kNames {

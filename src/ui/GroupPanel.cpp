@@ -99,7 +99,7 @@ GroupPanelWindow::GroupPanelWindow(BWindow* owner)
     Show();
 }
 
-void GroupPanelWindow::ShowTabs(const std::string& title, std::vector<GroupPanelTab> tabs, int64 selected, BRect from, bool beside, bool focus)
+void GroupPanelWindow::ShowTabs(const std::string& title, std::vector<GroupPanelTab> tabs, int64 selected, BRect from, bool beside, bool focus, bool left)
 {
     fTabs = std::move(tabs);
     fSelected = selected;
@@ -117,7 +117,7 @@ void GroupPanelWindow::ShowTabs(const std::string& title, std::vector<GroupPanel
     const BRect screen = BScreen(this).Frame();
     // It touches what it is for: the pointer can go straight to it.
     BPoint at = beside ? BPoint(from.right + 1, from.top) : BPoint(from.left, from.bottom + 1);
-    if (beside && at.x + size.width > screen.right - 4) at.x = from.left - 1 - size.width;
+    if (beside && ((left && from.left - 1 - size.width >= screen.left + 4) || at.x + size.width > screen.right - 4)) at.x = from.left - 1 - size.width;
     if (!beside && at.y + size.height > screen.bottom - 4) at.y = from.top - 1 - size.height;
     at.x = std::max(screen.left + 4, std::min(at.x, screen.right - 4 - size.width));
     at.y = std::max(screen.top + 4, std::min(at.y, screen.bottom - 4 - size.height));

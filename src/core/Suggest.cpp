@@ -1,6 +1,8 @@
 #include "Address.h"
+#include "SpaceLock.h"
 #include "Suggest.h"
 #include <algorithm>
+#include <set>
 #include <array>
 #include <cctype>
 #include <functional>
@@ -243,8 +245,20 @@ double MatchWeight(SearchText& text, const std::string& title, const std::vector
 }
 }
 
+bool NeverSuggested(const std::set<std::string>& never, std::string_view host)
+{
+    if (never.empty()) return false;
+    if (const auto port = host.rfind(':'); port != std::string_view::npos && !host.ends_with(']')) host = host.substr(0, port);
+    for (;;) {
+        if (never.contains(std::string(host))) return true;
+        const auto dot = host.find('.');
+        if (dot == std::string_view::npos) return false;
+        host.remove_prefix(dot + 1);
+    }
+}
+
 AddressMatches MatchAddress(const std::vector<PageRecord>& history, const std::vector<PageRecord>& bookmarks,
-    std::string_view typed, int64_t now, size_t limit, bool complete)
+    std::string_view typed, int64_t now, size_t limit, bool complete, const std::set<std::string>& never)
 {
     const auto total = history.size() + bookmarks.size();
     InlineCompletion inlineCompletion(typed, complete, total);
@@ -256,7 +270,7 @@ AddressMatches MatchAddress(const std::vector<PageRecord>& history, const std::v
     MatchIndex seen(total);
     const auto scan = [&](const std::vector<PageRecord>& pages, Suggestion::Kind kind) {
         for (const auto& page : pages) {
-            if (!text.Set(page, inlineCompletion.NeedsPath())) continue;
+            if (!text.Set(page, inlineCompletion.NeedsPath()) || NeverSuggested(never, text.authority)) continue;
             const double weight = kind == Suggestion::Kind::Bookmark ? kBookmarkWeight : Frecency(page, now);
             if (inlineCompletion.Active()) inlineCompletion.Add(text, weight);
             if (words.empty()) continue;
@@ -301,29 +315,68 @@ void AddOpenTabs(AddressMatches& matches, const std::vector<OpenTab>& tabs, std:
     const auto words = Words(typed);
     if (!limit || words.empty() || tabs.empty()) return;
     std::vector<Suggestion> rows;
+    std::set<std::string> here;
     for (const auto& tab : tabs) {
         auto url = DisplayAddress(tab.url);
         const auto haystack = Lower(url + "\n" + tab.title);
         if (std::any_of(words.begin(), words.end(), [&](const auto& word) {
             return haystack.find(word) == std::string::npos;
         })) continue;
+        if (!tab.elsewhere) here.insert(url);
         rows.push_back({std::move(url), tab.title, Suggestion::Kind::Tab, 0, tab.id, tab.label});
         if (rows.size() == limit) break;
     }
     if (rows.empty()) return;
-    const size_t count = rows.size();
     for (auto& page : matches.pages) {
         if (rows.size() == limit) break;
-        if (std::none_of(rows.begin(), rows.begin() + count, [&](const auto& row) { return row.url == page.url; }))
-            rows.push_back(std::move(page));
+        if (!here.contains(page.url)) rows.push_back(std::move(page));
     }
     matches.pages = std::move(rows);
 }
 
-Autofill AutofillAddress(const std::vector<PageRecord>& history, const std::vector<PageRecord>& bookmarks,
-    std::string_view typed, int64_t now)
+void DropLockedTabs(std::vector<OpenTab>& tabs, const Profile& profile)
 {
-    return MatchAddress(history, bookmarks, typed, now, 0, true).fill;
+    std::erase_if(tabs, [&](const auto& tab) { return !spacelock::MayShow(profile, tab.space); });
+}
+
+void AddPlaces(AddressMatches& matches, const Profile& profile, std::string_view typed, size_t limit, const std::string& shown)
+{
+    const auto words = Words(typed);
+    size_t letters = 0;
+    for (const auto& word : words) letters += word.size();
+    if (letters < 2) return;
+    const auto named = [&](const std::string& name) {
+        const auto text = Lower(name);
+        return std::all_of(words.begin(), words.end(), [&](const auto& word) {
+            for (size_t at = text.find(word); at != std::string::npos; at = text.find(word, at + 1))
+                if (!at || !(std::isalnum(static_cast<unsigned char>(text[at - 1])) || (text[at - 1] & 0x80))) return true;
+            return false;
+        });
+    };
+    const auto spaces = OrderedSpaces(profile.spaces, {});
+    std::vector<Suggestion> rows;
+    const auto add = [&](const std::string& name, Suggestion::Kind kind, std::string label, const std::string& id) {
+        if (rows.size() >= std::min(limit, kMaxPlaces) || !named(name)) return;
+        Suggestion row{{}, name, kind, 0, 0, std::move(label)};
+        row.command = id;
+        rows.push_back(std::move(row));
+    };
+    // A profile without spaces has one that nobody named.
+    if (spaces.size() > 1)
+        for (const auto& entry : spaces)
+            if (entry.id != shown) add(entry.space.name, Suggestion::Kind::Space, {}, entry.id);
+    for (const auto& place : PlacePins(profile.pins, spaces))
+        if (place.pin.folder && spacelock::MayShow(profile, place))
+            add(place.pin.title, Suggestion::Kind::PinFolder, place.space == kFavorites || spaces.size() < 2 ? std::string() : ResolveSpace(spaces, place.space).space.name, place.id);
+    auto& pages = matches.pages;
+    pages.insert(pages.begin(), std::make_move_iterator(rows.begin()), std::make_move_iterator(rows.end()));
+    if (pages.size() > limit) pages.resize(limit);
+}
+
+Autofill AutofillAddress(const std::vector<PageRecord>& history, const std::vector<PageRecord>& bookmarks,
+    std::string_view typed, int64_t now, const std::set<std::string>& never)
+{
+    return MatchAddress(history, bookmarks, typed, now, 0, true, never).fill;
 }
 
 std::vector<Suggestion> SuggestPages(const std::vector<PageRecord>& history, const std::vector<PageRecord>& bookmarks,

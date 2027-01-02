@@ -3,6 +3,7 @@
 #include "core/PrivacyStats.h"
 #include "core/Profile.h"
 #include "TestPosix.h"
+#include "nlohmann/json.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -35,6 +36,52 @@ int main()
     Expect(closed.Due(329).empty(), "not yet");
     const auto due = closed.Due(330);
     Expect(due.size() == 2 && closed.NextDue() == 0, "both due once their tabs are gone");
+
+    // The load after Forget This Site is nobody's visit; the person's next one is.
+    {
+        LoadedByForgetting load;
+        Expect(!load.Quiet(), "loaded by forgetting: not a usual tab");
+        load.Used();
+        load.Begin();
+        load.Starts(false);
+        load.Starts(false, true);
+        Expect(load.Quiet(), "loaded by forgetting: the load and its redirect");
+        load.Starts(false);
+        Expect(load.Quiet(), "loaded by forgetting: where the page goes on by itself");
+        load.Used();
+        Expect(load.Quiet(), "loaded by forgetting: the page that shows stays unrecorded");
+        load.Starts(true, true);
+        Expect(load.Quiet(), "loaded by forgetting: a redirect of a load that runs is still that load");
+        load.Starts(false);
+        Expect(!load.Quiet(), "loaded by forgetting: after a click the next page is a visit");
+        load.Begin();
+        Expect(load.Quiet(), "loaded by forgetting: again");
+        load.Starts(true);
+        Expect(!load.Quiet(), "loaded by forgetting: the person's own reload or address");
+    }
+    // Also at the next start: the open tabs keep the mark, closed ones do not.
+    {
+        using namespace summit;
+        std::string error;
+        const auto read = [&](const std::string& text) { return Profile::FromJSON(nlohmann::json::parse(text), error); };
+        Profile profile;
+        WindowSession window;
+        window.tabs = { { "https://mail.example.com/", "Mail" }, { "https://other.test/", "Other" } };
+        window.tabs[1].tabName = "Mine";
+        profile.windows = { window };
+        profile.ForgetSiteHistory("example.com");
+        Expect(profile.windows[0].tabs[0].byForgetting && !profile.windows[0].tabs[1].byForgetting, "tabs of the forgotten site are marked");
+        const auto saved = profile.Serialize();
+        Expect(saved.find("byForgetting") == saved.rfind("byForgetting"), "only a marked tab has it in the file");
+        const auto back = read(saved);
+        Expect(back.windows[0].tabs[0].byForgetting && !back.windows[0].tabs[1].byForgetting
+            && back.windows[0].tabs[0].url == "https://mail.example.com/" && back.windows[0].tabs[1].tabName == "Mine", "the mark comes back with the session");
+        auto odd = saved;
+        odd.replace(odd.find("true", odd.find("byForgetting")), 4, "\"x\"");
+        Expect(!read(odd).windows[0].tabs[0].byForgetting && read(odd).windows[0].tabs.size() == 2, "an odd mark is none");
+        profile.RecordClosedSession({ profile.windows[0].tabs[0] }, false, 0);
+        Expect(profile.closedSessions.size() == 1 && !profile.closedSessions[0].tabs[0].byForgetting, "a closed tab is opened by the person");
+    }
 
     Bounces bounces;
     Expect(bounces.Record("tracker.example", 1000), "bounce recorded");
@@ -134,10 +181,10 @@ int main()
     // here until it is put in one list or the other.
     const std::set<std::string> perSite = { "history", "typedRedirects", "siteZoom", "trustedCertificates", "sitePermissions", "crossSiteCookieSites",
         "contentBlockingOff", "siteShields", "fingerprintingOff", "protocolHandlers", "declinedProtocolHandlers", "passwordNever",
-        "translation", "sinceLastVisit", "externalApplications", "closedSessions", "containerRules", "recentlyCleaned", "tabPreferences", "energySaver", "pageTweaks", "localPageScripts",
-        "mutedSites", "autoPictureInPicture", "darkPages", "darkPageSites", "startPages", "linkRouting", "liveFolders", "sentTabs" };
+        "translation", "sinceLastVisit", "externalApplications", "closedSessions", "containerRules", "recentlyCleaned", "archivedTabs", "archivedContainers", "neverSuggest", "tabPreferences", "energySaver", "pageTweaks", "pageTweakLooks", "localPageScripts",
+        "mutedSites", "autoPictureInPicture", "darkPages", "darkPageSites", "startPages", "linkRouting", "liveFolders", "feedFolders", "liveFolderDrafts", "sentTabs" };
     const std::set<std::string> notPerSite = { "version", "windows", "tabs", "selected", "bookmarks", "bookmarkTree", "readingList", "homeURL",
-        "showBookmarksBar", "verticalTabs", "verticalTabsCollapsed", "verticalTabsWidth", "extensionSidebarWidth", "addressInSidebar", "pins", "pinsJoined", "spaces", "spaceThemes", "spaceThemesLost", "spaceContainers", "compactMode", "showVpnButton", "spellingLanguage", "zoomTextOnly", "caretBrowsing", "reduceMotion", "increaseContrast",
+        "showBookmarksBar", "verticalTabs", "verticalTabsCollapsed", "verticalTabsWidth", "extensionSidebarWidth", "addressInSidebar", "pins", "pinsJoined", "spaces", "spaceThemes", "spaceThemesLost", "spaceHours", "readerLook", "lostSettings", "spaceContainers", "spaceLocks", "sidebarSide", "compactMode", "showVpnButton", "spellingLanguage", "zoomTextOnly", "caretBrowsing", "reduceMotion", "increaseContrast",
         "minimumFontSize", "overrideColors", "useWebsiteColors", "unloadWhenMemoryIsLow", "freezeHiddenTabs", "restoreSession", "recentTabOrder", "backgroundNotifications", "interfaceStyle",
         "startUnloaded", "closeWarnings", "blockNotificationRequests", "mouse", "memorySaver",
         "customEngines", "openTabFirst", "searchSuggestions", "searchEngine", "searchEngineFallback", "privateSearchEngine", "bangs", "bangsAI", "commandPicks", "shortcuts", "setupDone", "h264NoticeOff", "videoHelp", "userAgent", "unpinnedExtensions", "extensionActionAreas", "preventCrossSiteTracking", "httpsFirst", "contentBlocking",
@@ -146,7 +193,7 @@ int main()
         "spaceContainerSources", "containerProxies", "privateProxy", "mcp", "savePasswords", "suggestPasswords", "autoFill", "autoFillAddresses", "formHistory", "spellChecking", "autoplay",
         "webApps", "updates", "lockPrivateWindows", "lastClosedSessionID", "closePrivateWindows", "lockPrivateWindowsOnScreenSaver",
         "deviceAccess", "extensions", "fingerprintingBlendIn", "hardenedEverywhere", "hardenUnfamiliar", "httpsOnly", "preloadPages",
-        "recordDownloadOrigin", "downloadFolder", "askDownloadPlace", "askAfterCrash", "shiftContextMenu", "selectionSearchButton", "hideToolbarWhileScrolling", "pullToReload", "popUps", "smallWindowsAbove", "vpnNetworkLock", "trustLocalAuthorities", "vpnTimeZoneLookup", "webrtcIPPolicy", "services", "webFonts",
+        "recordDownloadOrigin", "downloadFolder", "askDownloadPlace", "askAfterCrash", "shiftContextMenu", "selectionSearchButton", "hideToolbarWhileScrolling", "pageMinimap", "pullToReload", "popUps", "smallWindowsAbove", "smallWindowHours", "newTabsFirst", "newTabsInGroup", "addedCommands", "vpnNetworkLock", "trustLocalAuthorities", "vpnTimeZoneLookup", "webrtcIPPolicy", "services", "webFonts",
         "newTabContainer", "temporaryContainers", "saves" };
     const auto directory = std::filesystem::temp_directory_path() / ("summit-forget-test-" + std::to_string(getpid()));
     std::filesystem::create_directories(directory);

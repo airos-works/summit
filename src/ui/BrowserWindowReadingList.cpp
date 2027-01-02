@@ -32,25 +32,6 @@
 
 namespace summit {
 namespace {
-// What the Reading List page's links must carry, as the Bookmarks page's do:
-// random, made once per run and shared by every window.
-const std::string& ReadingListSecret()
-{
-    static std::once_flag once;
-    static std::string secret;
-    std::call_once(once, [] {
-        uint8 bytes[16];
-        std::ifstream random("/dev/urandom", std::ios::binary);
-        if (!random.read(reinterpret_cast<char*>(bytes), sizeof bytes))
-            for (auto& byte : bytes) byte = uint8(std::rand() ^ system_time());
-        for (uint8 byte : bytes) {
-            secret += "0123456789abcdef"[byte >> 4];
-            secret += "0123456789abcdef"[byte & 15];
-        }
-    });
-    return secret;
-}
-
 std::string ShortTitle(const std::string& title, size_t length = 70)
 {
     if (title.size() <= length) return title;
@@ -358,6 +339,25 @@ void BrowserWindow::RefreshReadingListMenu()
         more->SetTarget(this);
         fReadingListMenu->AddItem(more);
     }
+}
+
+// What the links of the Reading List's and the archive's page must carry, as the Bookmarks page's do:
+// random, made once per run and shared by every window.
+const std::string& BrowserWindow::ReadingListSecret()
+{
+    static std::once_flag once;
+    static std::string secret;
+    std::call_once(once, [] {
+        uint8 bytes[16];
+        std::ifstream random("/dev/urandom", std::ios::binary);
+        if (!random.read(reinterpret_cast<char*>(bytes), sizeof bytes))
+            for (auto& byte : bytes) byte = uint8(std::rand() ^ system_time());
+        for (uint8 byte : bytes) {
+            secret += "0123456789abcdef"[byte >> 4];
+            secret += "0123456789abcdef"[byte & 15];
+        }
+    });
+    return secret;
 }
 
 bool BrowserWindow::ReadingListPageRequest(Tab& tab, const std::string& source, const std::string& url)

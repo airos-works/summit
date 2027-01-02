@@ -1,4 +1,5 @@
 #include "FuzzTargets.h"
+#include "../../windows/PendingPage.h"
 #include "core/Address.h"
 #include "core/BookmarkIO.h"
 #include "core/BrowserImportParts.h"
@@ -22,6 +23,9 @@
 #include "core/LiveFolders.h"
 #include "core/Mcp.h"
 #include "core/PageLinks.h"
+#include "core/PageTweaks.h"
+#include "core/PageWatch.h"
+#include "core/SidebarImport.h"
 #include "core/ReleaseSignature.h"
 #include "core/SafeBrowsing.h"
 #include "core/SyncVault.h"
@@ -63,6 +67,17 @@ void Bookmarks(std::string_view input)
     importing::ParseArdiaBookmarks(input, ardia);
 }
 
+void PageTweakFile(std::string_view input)
+{
+    const auto file = ReadPageTweakFile(input);
+    if (!file) return;
+    if (file->tweak.runScript || file->tweak.runInPrivate) Broken("a script of a file is not allowed to run");
+    const auto sheet = PageTweakStyleSheet(file->tweak);
+    if (sheet.find("url(") != sheet.npos || sheet.find("@import") != sheet.npos) Broken("a style sheet loads nothing");
+    const auto again = ReadPageTweakFile(WritePageTweakFile(file->host, file->tweak));
+    if (!again || again->tweak.tint != file->tweak.tint) Broken("what was read can be written");
+}
+
 void Sessions(std::string_view input)
 {
     std::vector<importing::Window> windows;
@@ -82,6 +97,13 @@ void FilterList(std::string_view input)
     contentblocker::ParseListInfo(input);
     contentblocker::PageExceptions(input);
     contentblocker::Convert({ input }, { });
+    contentblocker::HostIndex hosts;
+    hosts.Build({ { "list", input } });
+    hosts.ListFor("www.ads.example");
+    contentblocker::BlockedHosts({ input });
+    contentblocker::DocumentBlocks pages;
+    pages.Build({ { "list", input } });
+    pages.ListFor("https://ads.example/");
 }
 
 void CharacterReferences(std::string_view input)
@@ -190,12 +212,28 @@ void WebApp(std::string_view input)
     PlanWebApp(std::string(input));
 }
 
+void ArcSidebar(std::string_view input)
+{
+    for (const auto& sidebar : { importing::ParseSidebar(input), importing::ParseSidebarList(input) }) {
+        if (!sidebar) continue;
+        Profile profile;
+        profile.pinsKept = true;
+        const auto stored = importing::StoreSidebar(profile, *sidebar);
+        for (const auto& [id, pin] : profile.pins)
+            if (!pin.folder && !pin.url.starts_with("http://") && !pin.url.starts_with("https://")) Broken("a pin must be a web page");
+        importing::UndoSidebar(profile, stored);
+        if (!profile.pins.empty() || !profile.spaces.empty()) Broken("Undo must take out all of it");
+    }
+}
+
 void Calculator(std::string_view input)
 {
     if (auto value = Evaluate(input); value && !std::isfinite(*value))
         Broken("arithmetic result must be finite");
     if (auto text = Calculate(input); text && !Evaluate(*text))
         Broken("a displayed number must parse as a number");
+    if (const auto amount = pagewatch::ParseAmount(input); amount && !(std::isfinite(*amount) && *amount >= 0))
+        Broken("a price is a number");
     if (auto converted = ConvertUnits(input)) {
         auto space = converted->find(' ');
         if (space == converted->npos || space + 1 == converted->size() || !Evaluate(converted->substr(0, space)))
@@ -211,6 +249,8 @@ void PrintPaper(std::string_view input)
 
 void URLs(std::string_view input)
 {
+    if (auto bytes = linkprivacy::Base64Decode(input); bytes && linkprivacy::Base64Decode(Base64(*bytes)) != bytes)
+        Broken("decoded bytes must survive canonical base64 encoding");
     auto cleaned = linkprivacy::ForSharing(nullptr, input);
     if (linkprivacy::RemoveParameters(cleaned, { "utm_*", "fbclid" }) && !linkprivacy::HostOf(input).empty())
         Broken("a clean web link has no campaign or click identifiers");
@@ -298,6 +338,16 @@ void SourceMaps(std::string_view input)
     std::string error;
     devtools::ParseSourceMap(input, kBase, map, error);
 }
+
+void PendingPage(std::string_view input)
+{
+    const auto listed = SessionStateWithoutPendingPage(std::string(input));
+    if (listed.empty()) return;
+    if (!listed.ends_with("\xff\xff\xff\xff") || !input.starts_with(std::string_view(listed).substr(0, listed.size() - 4)))
+        Broken("a saved back list only loses its end");
+    if (SessionStateWithoutPendingPage(listed) != listed)
+        Broken("a saved back list without a page on its way stays as it is");
+}
 }
 
 const std::vector<Target>& Targets()
@@ -308,7 +358,8 @@ const std::vector<Target>& Targets()
         { "character-references", CharacterReferences }, { "feed-html", FeedHTML }, { "zip", Zip }, { "extension-manifest", ExtensionManifest }, { "icon", Icon },
         { "svg", Svg }, { "web-app", WebApp }, { "urls", URLs }, { "print-paper", PrintPaper }, { "mcp", McpRequest }, { "signed", Signed },
         { "sync-record", SyncRecord }, { "translation-models", Models }, { "format", Format }, { "source-map", SourceMaps },
-        { "updates", Updates }, { "live-folder", LiveFolder }, { "calculator", Calculator },
+        { "updates", Updates }, { "page-tweaks", PageTweakFile }, { "live-folder", LiveFolder }, { "arc-sidebar", ArcSidebar }, { "calculator", Calculator },
+        { "pending-page", PendingPage },
     };
     return targets;
 }

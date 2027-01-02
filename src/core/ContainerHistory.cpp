@@ -329,10 +329,10 @@ bool ContainerHistories::Merge(uint32_t container, Profile& profile, FormHistory
     return true;
 }
 
-bool ContainerHistories::Change(uint32_t container, const std::function<bool(Profile&)>& change)
+bool ContainerHistories::Change(uint32_t container, const std::function<bool(Profile&)>& change, bool removal)
 {
     if (!Has(container) || !change(Loaded(container).records)) return false;
-    SaveSoon(container, false);
+    SaveSoon(container, removal);
     return true;
 }
 
@@ -394,14 +394,22 @@ void ContainerHistories::Write(const std::filesystem::path& path, const Job& job
     // It may be lost: the container is there, so it is made again.
     std::filesystem::create_directories(path.parent_path());
     if (job.scrub) {
-        std::filesystem::remove(Previous(path), ignored);
+        // The file first, then the copy beside it gets the same: whenever
+        // this ends, one of them is whole.
         RemoveUnfinishedFiles(path, 0);
+        RemoveUnfinishedFiles(Previous(path), 0);
         try {
             WriteProfileFile(path, document.dump());
         } catch (const std::exception&) {
             // Deleting works on a full disk, and nothing is lost by it.
-            if (job.records.history.empty() && job.records.typedRedirects.empty() && job.other.empty()) std::filesystem::remove(path, ignored);
+            if (job.records.history.empty() && job.records.typedRedirects.empty() && job.other.empty())
+                for (const auto& file : { path, Previous(path) }) std::filesystem::remove(file, ignored);
             throw;
+        }
+        try {
+            WriteProfileFile(Previous(path), document.dump());
+        } catch (const std::exception&) {
+            std::filesystem::remove(Previous(path), ignored);
         }
         return;
     }
@@ -460,6 +468,25 @@ void ContainerHistories::Run()
             lock.lock();
         }
     }
+}
+
+std::string MissingContainerText(const std::string& name)
+{
+    return (name.empty() ? std::string("This tab's container is missing") : "This device has no container \u201c" + DisplayText(name, 60) + "\u201d")
+        + ": open the page without a container, or close the tab?";
+}
+
+std::string MissingContainersText(size_t missing, size_t pages)
+{
+    return (missing == pages ? pages == 1 ? std::string("This page is") : "All " + std::to_string(pages) + " pages are"
+                             : std::to_string(missing) + " of the " + std::to_string(pages) + (missing == 1 ? " pages is" : " pages are"))
+        + " in a container that this device doesn't have. Open " + (missing == 1 ? "it" : "them") + " without a container?";
+}
+
+std::string DeleteContainerText(bool ownHistory)
+{
+    return ownHistory ? "Its tabs close, and its cookies, website data and own history are deleted. Its downloads and the settings of its sites stay."
+        : "Its tabs close, and its cookies and website data are deleted. Its pages in the history, its downloads and the settings of its sites stay.";
 }
 
 } // namespace summit

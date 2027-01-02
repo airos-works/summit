@@ -1,6 +1,8 @@
 #include "Browser.h"
+#include "Containers.h"
 #include "Menu.h"
 #include "MenuLook.h"
+#include "core/SpaceLock.h"
 #include "core/TabOrganizer.h"
 
 // What a person does with spaces (#1033): the menus, making, renaming and
@@ -14,6 +16,12 @@ std::wstring nameOf(const SpaceEntry& entry) { return wide(DisplayText(entry.spa
 std::wstring itemOf(const SpaceEntry& entry)
 {
     return PopupMenu::plain((entry.space.icon.empty() ? L"" : wide(entry.space.icon) + L"  ") + nameOf(entry));
+}
+
+std::wstring hoursLabel(int hours)
+{
+    if (!hours) return L"Never";
+    return std::to_wstring(hours < 24 ? hours : hours / 24) + (hours < 24 ? L" hours" : hours == 24 ? L" day" : L" days");
 }
 
 HBITMAP dotOf(const std::string& color, int side, bool ticked = false)
@@ -101,8 +109,11 @@ void Window::newSpace(int64_t moving)
     std::string color;
     for (const char* each : { "blue", "green", "purple", "orange", "red", "cyan", "pink", "yellow", "grey" })
         if (color.empty() && std::ranges::none_of(app.spaces(), [&](const auto& entry) { return entry.space.color == each; })) color = each;
+    // Its new tabs open in the container of the tab on show.
+    const auto container = app.containers && tab() && !app.containers->temporary(tab()->container) ? app.containers->known(tab()->container) : 0;
     const auto made = AddSpace(app.profile.spaces, answer->first, color, answer->second);
     if (made.empty()) return showToast(L"The space could not be made.");
+    if (container) app.profile.spaceContainers[made] = container;
     app.refreshSpaces();
     app.schedule();
     if (auto* item = moving ? findTab(moving) : nullptr) moveTabToSpace(*item, made);
@@ -126,6 +137,7 @@ void Window::renameSpace(const std::string& id)
 void Window::deleteSpace(const std::string& id)
 {
     if (app.spaces().size() < 2 || !HasSpace(app.spaces(), id)) return;
+    if (!spacelock::MayShow(app.profile, id)) return unlockSpace(id, [id](Window& window) { window.deleteSpace(id); });
     const auto entry = ResolveSpace(app.spaces(), id);
     size_t held = 0;
     for (const auto& window : app.windows)
@@ -136,6 +148,8 @@ void Window::deleteSpace(const std::string& id)
         if (!askQuestion(hwnd, L"Delete space", L"Delete the space “" + nameOf(entry) + L"”? Its " + (held == 1 ? L"tab goes" : std::to_wstring(held) + L" tabs go")
                 + L" to “" + nameOf(first) + L"” and stay" + (held == 1 ? L"s" : L"") + L" open.", L"Delete")) return;
     }
+    if (!spacelock::MayShow(app.profile, id)) return; // shut while the question was there
+    spacelock::RemoveLock(app.profile, id);
     app.editSpace(id, [this](const std::string& key) { return RemoveSpace(app.profile.spaces, app.profile.spaceContainers, key); });
 }
 
@@ -155,13 +169,51 @@ void Window::spaceMenu(PopupMenu& menu, const std::string& id)
     for (const auto& each : GroupColors()) color(wide(each.label), each.name);
     colors.separator();
     color(L"&None", {});
+    if (app.containers) {
+        auto box = menu.sub(L"Co&ntainer for new tabs");
+        const auto now = app.containers->known(entry.container);
+        const auto choice = [&](const std::wstring& label, uint32_t container) {
+            box.add(label, [this, id, container] {
+                app.editSpace(id, [&](const std::string& key) {
+                    auto& all = app.profile.spaceContainers;
+                    const auto current = all.find(key);
+                    if ((current == all.end() ? 0 : current->second) == container) return false;
+                    if (container) all[key] = container;
+                    else all.erase(key);
+                    return true;
+                });
+            }, true, now == container, true);
+        };
+        choice(L"&No container", 0);
+        for (const auto& one : app.containers->all()) {
+            if (app.containers->temporary(one.id)) continue;
+            choice(PopupMenu::plain(wide(DisplayText(one.name, 60))), one.id);
+        }
+    }
     menu.add(L"&Theme…", [this, id] { themeSpace(id); });
+    // A time of its own for the tabs that are closed for not being used (#1361).
+    auto unused = menu.sub(L"Close tabs not &used for");
+    const auto after = [&](const std::wstring& label, int hours) {
+        unused.add(label, [this, id, hours] { app.editSpace(id, [&](const std::string& key) { return SetSpaceHours(app.profile.spaces, key, hours); }); }, true, entry.space.hours == hours, true);
+    };
+    after(L"&As in Settings (" + hoursLabel(CloseUnusedHours(app.profile.tabPreferences.closeUnusedHours)) + L")", -1);
+    unused.separator();
+    for (int hours : kCloseUnusedChoices) after(hoursLabel(hours), hours);
     menu.separator();
     const auto move = [this, id](int by) { return [this, id, by] { app.editSpace(id, [&](const std::string& key) { return MoveSpace(app.profile.spaces, key, by); }); }; };
     menu.add(L"Move &earlier", move(-1), all.front().id != entry.id);
     menu.add(L"Move &later", move(1), all.back().id != entry.id);
     menu.separator();
-    menu.add(L"&Delete space", [this, id] { deleteSpace(id); }, all.size() > 1);
+    const bool locked = !spacelock::MayShow(app.profile, entry.id);
+    if (!locked) menu.add(spacelock::HasLock(app.profile, entry.id) ? L"Loc&k this space" : L"Loc&k this space…", [this, id = entry.id] { lockSpace(id); });
+    else menu.add(L"Unloc&k…", [this, id = entry.id] { selectSpace(id); });
+    if (spacelock::HasLock(app.profile, entry.id)) menu.add(locked ? L"Take the lock o&ff…" : L"Take the lock o&ff", [this, id = entry.id] { removeSpaceLock(id); });
+    menu.separator();
+    if (pinsOn()) menu.add(L"Re&turn all pinned tabs to their pages", [this, id] { returnPins(id); }, !locked && !pinsAway(id).empty());
+    menu.add(L"Close &unpinned tabs", [this, id] { clearSpace(id); }, !locked && !clearable(id).empty());
+    menu.add(L"Cop&y links", [this, id = entry.id] { copySpaceLinks(id); }, !locked);
+    menu.separator();
+    menu.add(locked ? L"&Delete space…" : L"&Delete space", [this, id] { deleteSpace(id); }, all.size() > 1);
 }
 
 // Every space, and what can be done with them.
@@ -170,7 +222,7 @@ void Window::spacesMenu(PopupMenu& menu)
     const auto shown = activeSpace().id;
     const auto& all = app.spaces();
     for (const auto& entry : all) {
-        menu.add(itemOf(entry), [this, id = entry.id] { selectSpace(id); }, true, entry.id == shown, true);
+        menu.add(itemOf(entry) + (spacelock::MayShow(app.profile, entry.id) ? L"" : L" (locked)"), [this, id = entry.id] { selectSpace(id); }, true, entry.id == shown, true);
         menu.icon(dotOf(entry.space.color, px(16), entry.id == shown));
     }
     menu.separator();
@@ -178,21 +230,45 @@ void Window::spacesMenu(PopupMenu& menu)
     menu.add(keyed(L"&Previous space", "previous-space"), [this] { switchSpace(-1); }, all.size() > 1);
     menu.add(L"&New space…", [this] { newSpace(); }, all.size() < kMaxSpaces);
     menu.separator();
+    if (!app.profile.spaceLocks.open.empty()) menu.add(keyed(L"Loc&k all spaces that have a lock", "lock-spaces"), [this] { app.lockSpaces(); });
+    if (!spacelock::GoneSpaces(app.profile).empty()) menu.add(L"&Unlock the tabs of a deleted space…", [this] { unlockGone(); });
+    menu.add(L"E&xport spaces…", [this] { exportSpaces(); });
     auto current = menu.sub(L"&Current space");
     spaceMenu(current, shown);
+}
+
+// The page of a small window goes to one of them, in the main window.
+void Window::homeSpacesMenu(PopupMenu& menu)
+{
+    for (const auto& entry : app.spaces()) {
+        menu.add(itemOf(entry), [this, id = entry.id] {
+            if (auto& home = tabHome(); &home != this) app.moveToWindow(*tab(), home, &id);
+        });
+        menu.icon(dotOf(entry.space.color, px(16)));
+    }
 }
 
 // In a tab's menu.
 void Window::toSpaceMenu(PopupMenu& menu, Tab& target)
 {
     if (!spacesOn() || strip.Find(target.id)->pinned) return;
-    const auto own = spaceOf(target).id;
     auto list = menu.sub(L"Move tab to s&pace");
+    spaceChoices(list, target);
+}
+
+void Window::spaceChoices(PopupMenu& list, Tab& target)
+{
+    const auto* place = app.placeOfPin(target.pin);
+    const auto own = place ? place->space : spaceOf(target).id;
     for (const auto& entry : app.spaces()) {
         if (entry.id == own) continue;
-        list.add(itemOf(entry), [this, id = target.id, to = entry.id] { if (auto* item = findTab(id)) moveTabToSpace(*item, to); });
+        list.add(itemOf(entry), [this, id = target.id, pin = place ? target.pin : std::string(), to = entry.id] {
+            if (!pin.empty()) pinCommand({ .what = PinCommand::Do::Space, .pin = pin, .space = to });
+            else if (auto* item = findTab(id)) moveTabToSpace(*item, to);
+        });
         list.icon(dotOf(entry.space.color, px(16)));
     }
+    if (place) return;
     list.separator();
     list.add(L"&New space…", [this, id = target.id] { newSpace(id); }, app.spaces().size() < kMaxSpaces);
 }

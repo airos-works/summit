@@ -3,6 +3,8 @@
 // Window::pinCommand (Pins.cpp) does them.
 #include "Browser.h"
 
+#include "core/PlaceLinks.h"
+
 namespace summit::desktop {
 
 using Command = Window::PinCommand;
@@ -61,6 +63,20 @@ void Window::addPinPlaces(std::vector<PinMenuItem>& menu, const std::string& pin
         steps(menu);
 }
 
+void Window::addPinSpaces(std::vector<PinMenuItem>& menu, const std::string& pin) const
+{
+    const auto spaces = fBrowser->spaces();
+    const auto* place = fBrowser->placeOfPin(pin);
+    if (!place || spaces.size() < 2)
+        return;
+    Item to { .label = "Move to Space" };
+    for (const auto& entry : spaces)
+        if (entry.id != place->space)
+            to.items.push_back({ .label = summit::SpaceMark(entry.space) + "  " + entry.space.name,
+                .command = { .what = Command::Do::Space, .pin = pin, .space = entry.id } });
+    menu.push_back(std::move(to));
+}
+
 // For the menu of any tab, below Pin Tab: empty where the pins are not the
 // profile's, or the tab may be none of them (mayPin).
 std::vector<Window::PinMenuItem> Window::pinMenu(const Tab& tab) const
@@ -73,6 +89,8 @@ std::vector<Window::PinMenuItem> Window::pinMenu(const Tab& tab) const
     menu.push_back({ .label = favorite ? "Remove from Favorites" : "Add to Favorites",
         .command = { .what = favorite ? Command::Do::Unfavorite : Command::Do::Favorite, .pin = tab.fPinID, .tab = tab.fId } });
     addPinPlaces(menu, tab.fPinID, tab.fId);
+    if (place)
+        addPinSpaces(menu, tab.fPinID);
     return menu;
 }
 
@@ -85,6 +103,9 @@ std::vector<Window::PinMenuItem> Window::pinFolderMenu(const std::string& id) co
     const auto command = [&](Command::Do what) { return Command { .what = what, .pin = id }; };
     if (place->space != summit::kFavorites)
         menu.push_back({ .label = fClosedPins.contains(id) ? "Expand" : "Collapse", .command = command(Command::Do::Toggle) });
+    const bool pages = !summit::PinsIn(fBrowser->profile(), id).empty();
+    menu.push_back({ .label = "Open All", .command = command(Command::Do::OpenAll), .enabled = pages });
+    menu.push_back({ .label = "Copy Links", .command = command(Command::Do::Links), .enabled = pages });
     menu.push_back({ .label = "New Folder Inside…", .command = command(Command::Do::FolderInside), .enabled = place->depth + 1 < summit::kMaxPinDepth, .ask = Item::Ask::Name });
     menu.push_back({ .label = "Name Folder…", .command = command(Command::Do::Name), .ask = Item::Ask::Name, .value = pinFolderTitle(id) });
     menu.push_back({ .label = "Change Folder Icon…", .command = command(Command::Do::Icon), .ask = Item::Ask::Icon, .value = place->pin.icon });
@@ -103,17 +124,7 @@ std::vector<Window::PinMenuItem> Window::pinFolderMenu(const std::string& id) co
     const bool favorite = place->space == summit::kFavorites;
     menu.push_back({ .label = favorite ? "Remove from Favorites" : "Add to Favorites", .command = command(favorite ? Command::Do::Unfavorite : Command::Do::Favorite) });
     addPinPlaces(menu, id, 0);
-    if (const auto spaces = fBrowser->spaces(); spaces.size() > 1) {
-        Item to { .label = "Move to Space" };
-        for (const auto& entry : spaces) {
-            if (entry.id == place->space)
-                continue;
-            auto move = command(Command::Do::Space);
-            move.space = entry.id;
-            to.items.push_back({ .label = summit::SpaceMark(entry.space) + "  " + entry.space.name, .command = move });
-        }
-        menu.push_back(std::move(to));
-    }
+    addPinSpaces(menu, id);
     menu.push_back(Separator());
     menu.push_back({ .label = "Ungroup", .command = command(Command::Do::Ungroup) });
     menu.push_back({ .label = "Delete Folder", .command = command(Command::Do::Delete) });

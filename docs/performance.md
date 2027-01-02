@@ -1,5 +1,958 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 2 January 2027 — Speedometer 3.1 and page memory on Linux
+
+The mean Speedometer score rose from **8.300 to 8.404** (+1.25%).
+The updated engine scored higher in 46 of 50 pairs. The mean gain
+was 0.104 points, with a paired 95% confidence interval of 0.082 to
+0.125. The mean gain was 0.096 points when the original ran first
+and 0.111 when the updated engine ran first.
+
+| Engine commit | Mean score | Median | Lowest | Highest |
+| --- | ---: | ---: | ---: | ---: |
+| 0d1af3709 | 8.300 | 8.300 | 8.183 | 8.442 |
+| c6e7474d9 | 8.404 | 8.400 | 8.249 | 8.529 |
+
+The [scores and suite times](speedometer-3.1-wpe-scores-2027-01-02.csv)
+give each run's score and the mean time in milliseconds for each suite.
+Lower times are better. Mean times fell in 19 of 20 suites. TodoMVC-jQuery
+took 390.1 vs 389.3 ms, a difference smaller than its paired standard
+error of 1.4 ms. The suite comparisons are descriptive.
+
+The engines differ in UTF-16 JSON parsing, text width caching and HTML
+fragment parsing. The benchmark exercises the engine through the WPE
+runner. The separate browser measurements below cover history, session
+files and filter indexes.
+
+We used [Speedometer 3.1 at 1386415be](https://github.com/WebKit/Speedometer/tree/1386415be8fef2f6b6bbdbe1828872471c5d802a)
+and [the Linux measurement runner](../tools/pgo/linux.sh) in measure
+mode. The two Linux x86-64 WPE Release builds used WebKit 0a0eae469793
+without LTO or PGO, headless software rendering, a 1280 × 900 viewport
+and the same eight logical CPUs. Each pair used two fresh processes
+in succession, alternating which build ran first. All 100 results
+reported valid scores with tracing off, 20 suites and ten iterations.
+Intervals use Student's t distribution on the paired differences.
+These measurements describe this shared Linux host and build configuration.
+
+### Published Linux SDK
+
+The [nine SDK runs](speedometer-3.1-wpe-sdk-2027-01-02.csv) averaged
+**10.088** (median 10.082, range 9.989 to 10.157). All nine returned valid
+scores with the same runner, viewport, CPU set and workload as above.
+The [x86-64 build of c6e7474d9](https://github.com/airos-works/summit/actions/runs/53137950878)
+used ThinLTO and [the pinned Linux profile](../engine/pgo.json).
+We measured only the updated SDK, so these scores give a reference
+for that build. The paired comparison above measures the change.
+
+### Page process memory during Speedometer
+
+In a [separate 16-pair comparison](speedometer-3.1-wpe-memory-2027-01-02.csv)
+we enabled the benchmark marks and sampled Linux `smaps_rollup` every
+250 ms. We selected the page process by its mark PID and used the
+interval from the first to the last step of each iteration. The mean
+gives each iteration equal weight. The peak is the largest sample across
+the ten iterations. Shorter spikes may go unobserved.
+
+| MiB in the page process | Before | After | Paired change, 95% interval |
+| --- | ---: | ---: | ---: |
+| Mean private | 672.0 | 665.4 | −6.6 [−12.3, −0.9] |
+| Private, first iteration | 359.8 | 360.4 | +0.6 [−10.0, +11.3] |
+| Private, tenth iteration | 741.6 | 722.3 | −19.4 [−32.3, −6.4] |
+| Sampled peak private | 784.5 | 790.2 | +5.7 [−10.5, +21.8] |
+| Mean anonymous | 618.9 | 614.2 | −4.7 [−10.2, +0.7] |
+| Sampled peak anonymous | 730.8 | 738.4 | +7.6 [−8.5, +23.7] |
+
+Private memory sums `Private_Clean` and `Private_Dirty`. Anonymous
+memory overlaps with it. Mean private memory fell in 12 of 16 pairs
+and tenth-iteration private memory in 13 of 16. There was no clear
+change in the peak. These observations exclude other browser processes
+and depend on garbage collection timing and which pages Linux counted
+as shared. Intervals are per measurement, without adjustment for
+multiple comparisons.
+
+### JSON experiments excluded from the final build
+
+The [string benchmark](../tools/bench/pages/json-strings.html) separates
+distinct values from cache hits. We tried transferring newly allocated
+strings directly to JavaScriptCore. We also tested that change with a
+cache that remembered which of two entries was most recently used
+without swapping their text. The [regression test](../tests/engine/web/json-literals.html)
+holds parsed strings and property keys across further cache fills.
+
+On the benchmark page the combination cut mean main-thread CPU from
+17.21 to 15.36 ms for distinct ASCII titles and from 5.67 to 4.97 ms
+for two alternating labels in 24 pairs. Each browser contributed its
+median of nine batches. Both experiments matched the original shell
+on 40,000 generated inputs. A separate check retained 57,344 strings
+across garbage collections.
+
+We left both experiments out. In 24 full Speedometer pairs the combined
+build scored 8.333 vs 8.426 for its control, losing 20 pairs (paired
+standard error 0.019 points). The transfer alone scored 8.343 vs
+8.381 in 20 pairs (paired standard error 0.020). Its observed difference
+was smaller and inconclusive. Both comparisons used c6e7474d9 as the
+control.
+
+## 1 January 2027 — Parsing alternating HTML rows
+
+The fragment parser can try two slots when repeated attribute lists
+compete for the same cache location. It keeps eight slots in total and
+still checks the complete source through the closing `>`. After a
+successful attribute it can consume that delimiter directly. The
+[web test](../tests/engine/web/repeated-fragment-attributes.html)
+compares alternating rows to the full HTML parser. A separate run of
+2,400 generated fragments also matched, including input states.
+
+The [benchmark](../tools/bench/pages/fragment-attributes.html) now
+changes both ends on each assignment to `innerHTML`. Changing only
+the start let WebCore clone a matching suffix and skip parsing most
+rows. Both builds used the corrected page. A local copy marked each
+batch for main-thread CPU timing.
+
+These are mean per-browser medians in milliseconds, nine batches per
+browser, 48 alternating pairs of fresh Linux WPE browsers on x86-64.
+The last column is the standard error of the paired differences.
+
+| Fragment | Before | After | Paired SE |
+| --- | ---: | ---: | ---: |
+| Repeated attributes | 15.47 | 13.89 | 0.24 |
+| Repeated attributes with Unicode | 17.77 | 15.58 | 0.12 |
+| Same class prefix | 16.13 | 12.59 | 0.08 |
+| Alternating rows with entities | 12.28 | 8.68 | 0.06 |
+| Mixed repeating and unique | 16.64 | 14.15 | 0.05 |
+| Varied tags | 17.58 | 16.08 | 0.05 |
+| Checkboxes | 17.40 | 17.03 | 0.25 |
+| Unique attributes | 20.12 | 20.17 | 0.08 |
+| No attributes | 15.34 | 15.50 | 0.22 |
+| Short fragment | 27.04 | 26.48 | 0.32 |
+
+In 24 pairs of instrumented Speedometer 3.1 runs limited to TodoMVC-jQuery,
+average main-thread CPU per iteration was 326.51 vs 325.37 ms over ten
+iterations. The paired standard error of 1.94 ms exceeds the difference.
+The gains on the fragment page did not translate into a clear gain
+for the full jQuery workload.
+
+## 1 January 2027 — Host indexes for filter lists
+
+The indexes for explaining a block and blocking a whole page now
+store an eight-byte host digest and a two-byte list number in ten
+bytes. They read and write the digest with `memcpy` so it need not
+be aligned. Host and pattern scans use byte tables for their different
+sets of delimiters. List order, host matching and exceptions are unchanged.
+
+On Linux x86-64 the nine bundled text files produced 117,304 distinct
+host and list pairs. The second case in the table uses the
+[core memory probe](../tools/bench/core-memory.cpp) with 240,000 hosts,
+60,000 of them on two lists. Counts cover ordinary C++ allocations
+during `HostIndex::Build`, excluding input storage.
+
+| Input | Peak bytes before | After | Retained before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Bundled | 3,974,528 | 2,484,272 | 1,877,376 | 1,173,552 |
+| 300,000 pairs | 13,188,672 | 8,242,944 | 4,800,064 | 3,000,064 |
+
+In 32 alternating pairs on one CPU (GCC 15.2, -O2), median thread CPU
+to build the bundled index fell from 32.01 to 29.90 ms. A shuffled
+batch of 100,000 subdomain hits and 100,000 misses took 91.98 vs
+91.90 ms. The larger index took 59.94 vs 55.26 ms to build and 119.82
+vs 113.78 ms for the same number of lookups.
+
+Separate comparisons covered the bundled lists, 500 generated list
+sets, the 16-bit list boundary and 300,000 page lookups against
+generated rules and exceptions. The answers matched the earlier build.
+
+## 1 January 2027 — Text widths across changes of font size
+
+Adding new text already checked WebCore's break cache budget. Changing
+the font of existing text could append width lists indefinitely without
+passing that check. Summit now counts just the changed list, schedules
+the cache's ten-second eviction timer above 500,000 estimated bytes and
+stops admitting widths that would take the estimate past 2,500,000.
+These thresholds refer to the cache's estimate of content, which
+excludes spare capacity and allocator overhead.
+
+The [size sweep](../tools/bench/pages/text-width-sizes.html) rebuilds
+128 labels at 384 sizes and revisits every fourth size in reverse. The
+page checks the height on each return. In 24 alternating pairs of fresh
+Linux WPE browsers we measured from the first size through the last
+return. Private memory grew by 36,327 KiB before and 28,848 KiB after
+the change. The difference had a paired standard error of 121 KiB.
+All 24 pairs used less private memory. Anonymous memory grew by 5,166
+KiB less on average. The measurements use the same method as the
+single-font test below.
+
+The tradeoff was fewer width hits on the return trip. At the last
+100-hit reporting interval, `SUMMIT_TEXT_BREAK_STATS=1` counted 12,276
+width hits before and 4,849 after, with 61,300 break cache hits in
+both. Mean main-thread CPU time was 2,942 vs 2,853 ms (paired standard
+error 71 ms), an inconclusive difference. The single-font test kept
+all 3,000 width hits in every run of 24 pairs. The web tests and the
+size sweep also passed with `SUMMIT_VERIFY_TEXT_WIDTH_CACHE=1`.
+
+## 1 January 2027 — Saving sessions and history
+
+The profile writer reserves space for larger saves using the size of
+the session data that fits the budget and an estimate for the history.
+It checks the file limit against the actual encoded bytes as before.
+It reuses one output buffer and JSON serializer across history rows.
+Base64 now fills four output bytes per complete group and handles the
+last one or two input bytes separately.
+
+These measurements cover `Profile::Serialize` alone on Linux x86-64
+with GCC 15.2 at -O2. Peak counts ordinary C++ allocation requests
+above the live profile, using the same counters as `summit_core_memory`.
+CPU times are the mean of 24 process medians per build. We alternated
+build order on one CPU and took three samples after one warm-up.
+The history cases have 2,000 URLs with 60 earlier visits apiece.
+The largest sessions reach the 4 MiB limit on saved back/forward lists.
+
+| Tabs | List per tab | History | Peak bytes before | After | CPU ms before | After |
+| ---: | ---: | :--- | ---: | ---: | ---: | ---: |
+| 100 | 4 KiB | No | 2,123,197 | 1,234,512 | 5.12 | 4.32 |
+| 100 | 256 KiB | No | 17,481,673 | 11,632,732 | 47.81 | 38.01 |
+| 100 | 256 KiB | Yes | 17,481,673 | 13,416,319 | 61.66 | 50.80 |
+| 10 | None | Yes | 2,950,083 | 1,823,069 | 14.59 | 12.81 |
+| 10,000 | None | No | 9,557,849 | 9,353,561 | 28.83 | 20.20 |
+| 0 | None | No | 38,181 | 38,181 | 0.237 | 0.246 |
+
+A separate byte comparison with the old writer matched on all 1,200
+generated profiles, including binary lists, invalid UTF-8, closed tabs
+and history with visit times, transitions and referrers.
+
+## 1 January 2027 — Memory for cached text widths
+
+WebCore can reuse line breaks for a passage set in different fonts.
+For each font it stores the widths with a key describing the font.
+The first set used to allocate space for 16 of these keys and width
+lists. Summit now reserves one slot on first use. Additional fonts
+keep the usual vector growth policy.
+
+The [text width page](../tools/bench/pages/text-width-cache.html)
+lays out 3,000 labels, replaces their text nodes with identical text
+and then removes the list. Each step has a performance mark. On Linux
+we used the page process ID from `SUMMIT_MARK_CPU_TRACE=1` to sample
+`Private_Clean` plus `Private_Dirty` in that process's `smaps_rollup`.
+These are mean increases over the warmed-up page, in KiB, across 32
+alternating pairs of fresh headless WPE browsers. The last column gives
+the standard error of the paired differences.
+
+| Mark | Before | After | Paired SE |
+| --- | ---: | ---: | ---: |
+| loaded | 21,733 | 21,593 | 419 |
+| reused | 37,493 | 31,845 | 210 |
+| removed | 38,537 | 32,913 | 193 |
+
+The second layout used less private memory in all 32 pairs. All 64
+runs reported 3,000 width hits with `SUMMIT_TEXT_BREAK_STATS=1`.
+One test cycled 160 labels through 100 font sizes and back. Across
+24 pairs, final private memory differed by less than 0.3 MiB and
+page-thread CPU by less than 1%. The [geometry test](../tests/engine/web/paragraph-measurement.html)
+also revisits 24 font sizes in reverse order.
+
+Speedometer 3.1 averaged 8.246 before and 8.278 after in 16 alternating
+pairs against 438aeae7a. The paired standard error was 0.031 points.
+This comparison shows no clear change in the score. Both Linux x86-64
+Release builds ran without LTO or PGO, with software rendering, ten
+iterations and all suites in a 1280 × 900 viewport, with tracing off.
+
+## 1 January 2027 — Strings in UTF-16 JSON
+
+When JavaScriptCore recognizes a repeated property name, it can now
+read a UTF-16 string with its usual lexer and resume at the delimiter
+without fetching a second token. The parser also skips a space after
+the colon on this path. The Latin-1 cache and reviver paths are unchanged.
+A trial that also changed Latin-1 made repeated short strings slower
+and was dropped.
+
+The [regression page](../tests/engine/web/json-literals.html) covers
+escaped text, mixed string lengths, delimiters and malformed values.
+In a separate comparison with the previous JavaScriptCore shell, all
+40,000 generated cases agreed, including 26,916 syntax errors.
+
+On the [JSON page](../tools/bench/pages/json-literals.html), a local
+copy marked each batch of 100,000 records for page-thread CPU timing.
+Each cell gives the mean of the browser medians over 40 pairs of fresh
+headless Linux x86-64 WPE browsers, alternating which version ran first.
+The last column is the standard error of the paired differences.
+
+| Records | Before (ms) | After (ms) | Paired SE (ms) |
+| --- | ---: | ---: | ---: |
+| Japanese titles | 19.19 | 19.26 | 0.16 |
+| Japanese titles, indented | 24.53 | 23.42 | 0.60 |
+| Escaped text | 30.44 | 29.87 | 0.20 |
+| Long text | 76.43 | 76.83 | 1.25 |
+| Latin-1 titles | 21.69 | 21.53 | 0.34 |
+| Numbers | 10.79 | 10.87 | 0.11 |
+
+Indented Japanese titles used less CPU in 33 pairs, escaped text in 36.
+
+Full Speedometer 3.1 averaged **8.280 before and 8.372 after** over 24
+alternating pairs. The changed build scored higher in 17 pairs. The
+paired mean difference was +0.092 with a 95% t interval of +0.022 to
++0.161. The two JavaScript TodoMVC suites changed little, and several
+other suites also moved, so the score alone cannot isolate a parser gain.
+
+Both engines started with the same Summit WebKit patch as 290c1c7ad.
+These were Release development builds without LTO or PGO, using software
+rendering on CPUs 12–19 of a shared server. Each score used a new browser,
+1280 × 900, all 20 suites and ten iterations without diagnostics.
+
+## 1 January 2027 — Restoring a session
+
+Summit can drop the profile file's input buffer as soon as it has
+parsed the JSON. It sizes the buffer from the file when possible and
+reserves space for the page records within each list's existing limit.
+The Base64 decoder counts valid symbols first, so each restored tab
+keeps a string sized for its back and forward list. Padding and line
+breaks do not count toward the size.
+
+The [core allocation probe](../tools/bench/core-memory.cpp) loads two
+100-tab files in this order. The second reaches the 4 MiB limit on
+saved lists after 16 tabs. The table compares ordinary C++ allocations
+in bytes above the prepared inputs, including the restored session,
+on Linux x86-64 with GCC 15.2 and libstdc++. The first load also pays
+for one-time setup. These counts exclude allocator overhead and WebKit.
+
+| List per tab before saving | Peak before | Peak after | Retained before | Retained after |
+| --- | ---: | ---: | ---: | ---: |
+| 4 KiB | 2,525,240 | 1,228,520 | 821,445 | 454,533 |
+| 256 KiB | 22,225,276 | 12,309,548 | 7,906,742 | 4,228,214 |
+
+Another run added 2,000 history entries with 60 earlier visits each to
+the larger session. Peak requests fell from 26,967,825 to 17,069,776
+bytes. Saving the restored profile reproduced the original file.
+
+## 1 January 2027 — Whole-page blocking rules
+
+The [document index](../src/core/ContentBlocker.cpp) now keeps each
+anchored pattern beside its 64-bit host digest. On Linux x86-64 this
+takes 24 bytes per rule, down from 32 with a separate index and its
+padding. Free patterns also no longer need an index. Rules keyed on
+the first path segment continue the host digest with that segment,
+saving a temporary string on both insertion and lookup.
+
+With 230,000 anchored patterns, 150 free patterns and 3,300 whole
+hosts, the [allocation probe](../tools/bench/core-memory.cpp) measured
+11,149,635 bytes retained, down from 12,990,235. Peak requests fell
+from 20,854,652 to 19,732,833 bytes. These counts exclude the input
+lists and allocator overhead.
+
+In 16 alternating pairs on one Linux x86-64 CPU with GCC 15.2 at
+`-O2`, building that index took 12% less thread CPU. Looking up
+100,000 matching addresses and 100,000 misses took 7% less including
+address construction (median paired changes). The before and after
+indexes returned identical list names for another 300,000 lookups
+across 100 generated sets of rules and exceptions.
+
+## 1 January 2027 — Moving through History
+
+The History page shows 100 visits at a time. From page two onward it
+used to collect every matching visit before choosing the requested rows.
+It now keeps the newest visits through that page, discarding the older
+half of the candidates whenever it has twice as many as it needs.
+The search also reuses a buffer for the title and address, and keeps
+at most 257 minute comparisons for a clock search.
+
+The [core allocation probe](../tools/bench/core-memory.cpp) uses 2,000
+addresses with 60 earlier visits each. These are peak bytes requested
+through ordinary C++ allocations above the prepared history, including
+the result, on Linux x86-64 with GCC and libstdc++. The comparison
+used the same probe against the previous and revised selectors.
+The clock search used UTC and had no matches.
+
+| Page | Search | Before | After |
+| --- | --- | ---: | ---: |
+| 1 | All | 35,678 | 38,078 |
+| 1 | 04:00 | 105,011 | 9,110 |
+| 2 | All | 2,961,388 | 42,988 |
+| 2 | article | 4,608,088 | 43,061 |
+| 21 | All | 2,961,278 | 134,078 |
+| 21 | article | 4,608,088 | 288,161 |
+
+The first page trades 2,400 bytes for fewer heap updates. Requests
+close to the end can still need all the matches. In 31 alternating
+pairs of calls to the selectors compiled with GCC at `-O2`, page two
+used 91% less thread CPU for all visits and 94% less for `article`
+(median paired changes). The first page used 21% less for all visits.
+With only one visit per address in chronological order
+(newest last), page three took 126 instead of 109 microseconds.
+A separate comparison of 30,000 randomized selections found the same
+totals, offsets, rows and container assignments.
+
+## 1 January 2027 — Shared GPU frames on the Framework Desktop
+
+The Radeon 8060S can use the [shared GPU frame path](hidpi.md#shared-gpu-frames-on-iris-xe-and-radeon-8060s)
+on composited air/OS. Zink on RADV GFX1151 keeps the usual merging and
+row widening for damage. In a preliminary test, forcing two narrow reads
+on this driver took 0.64 ms against 0.48 ms for one wider read. Summit
+still sends the original damage to the UI.
+
+The [per-run measurements](radeon-8060s-shared-frames-2027-01-01.csv)
+compare the WebKit library from Summit `af4184598` with the same engine
+rebuilt with Radeon support. The browser and WebProcesses loaded private
+libraries checked by path and hash. The desktop ran air/OS 5104 with
+Vulkan at 60 Hz and 175% scale. Summit drew 1962 × 938 device pixels.
+
+Mean readback time in milliseconds per frame
+
+| Workload | Main | With Radeon support |
+| --- | ---: | ---: |
+| Scripted scrolling | 0.547 | 0.435 |
+| 720p VP8 | 0.543 | 0.423 |
+| One small update | 0.347 | 0.363 |
+| Two separated updates | 0.457 | 0.427 |
+
+Each launch used a separate profile with the same cached lists and
+dictionaries and no saved session. Workloads matched the X12 tests below.
+Each ran twice per library, reversing order in the second pair. After six
+seconds of warmup, the probe sampled the published display buffer for
+eight seconds. The table averages the last three two-second pixel reports
+per run, weighted by frames within each run, then averages the two runs.
+
+Readback took 20% less time for scrolling and 22% less for video.
+Presentation rates stayed near 60 and 30 frames per second respectively.
+During scrolling, app_server CPU time fell from 626 to 503 ms and
+WebProcess CPU time from 1364 to 1179 ms per eight seconds. During
+video, those times fell from 380 to 332 ms and 1128 to 1019 ms, while
+the browser used 684 ms, up from 644 ms. With just two runs per case,
+the small differences on partial updates are inconclusive.
+
+Only scrolling and video triggered imports. Both buffers verified their
+first GPU write in every such run. The one- and two-patch pages stayed
+on ordinary reads into shared memory. These measurements cover readback
+and CPU time. They do not establish lower input latency or power use.
+
+Across 26,011 samples the marker and background matched the expected
+colors. Separate checks covered 14 resizes, switching tabs, minimizing,
+restoring and disabling shared targets. Both engines stopped presenting
+when fully covered and resumed when uncovered. The driver test passed
+108 frames including checks for damage, buffer lifetime and fallback.
+
+### Raspberry Pi 4 check
+
+The ARM64 build already uses Mesa's V3D shared targets. The x86_64
+changes leave this path unchanged. With `__x86_64__` undefined, the
+patched AcceleratedSurface.cpp matched the source from `fe322ee`
+apart from whitespace.
+
+The [Pi runs](rpi4-shared-frames-2027-01-01.csv) used the air/OS
+ARM64 release of Summit `fe322ee` (20261231.0011) on air/OS 4629.
+The private browser and web process both loaded the matching WebKit.
+Mesa came from the board’s non-packaged libraries. The view was
+1072 × 652 device pixels at 200% scale on a 1080 × 1080 display.
+The reference strip was moved into the visible part of the page.
+
+| Mean readback time per frame | `SUMMIT_SHARED_TARGETS=0` | Default V3D |
+| --- | ---: | ---: |
+| Scripted scrolling | 5.90 ms | 2.61 ms |
+| 720p VP8 | 7.13 ms | 3.40 ms |
+
+The two pairs per workload reversed order and used the same timing
+and averaging method as on the Radeon. Reading the display on the Pi
+affected throughput, so the probe checked the moving marker and the
+reference color immediately after each timed interval. All 144 samples
+matched. The comparison measures the benefit of the existing Pi path.
+
+## 1 January 2027 — Shared GPU frames on the X12
+
+Summit can now let Iris write into the bitmap that the UI reads on a
+composited air/OS desktop. See [Shared GPU frames](hidpi.md#shared-gpu-frames-on-iris-xe-and-radeon-8060s)
+for the driver check, memory limits and fallback. WebKit still does
+page composition. The UI gives changed regions to app_server as before.
+
+Mean readback time in milliseconds per frame in the first 16 X12 runs at 150% scale
+
+| Workload | Ordinary | Shared GPU path |
+| --- | ---: | ---: |
+| Scripted scrolling | 0.93 | 0.62 |
+| 720p VP8 | 0.98 | 0.66 |
+| One small update | 0.69 | 0.69 |
+| Two separated updates | 1.03 | 0.58 |
+
+The X12 ran air/OS 5087 with Iris Xe (TGL GT2), a Vulkan desktop
+at 60 Hz and a 1682 × 804 device pixel view. The browser was the
+x86_64 release from Summit `fe322ee19`, with its library search path
+set to a private copy of the matching WebKit build. Only
+AcceleratedSurface.cpp was recompiled. Both the browser and its
+WebProcesses loaded the test library. `SUMMIT_PINNED_FRAMES=0`
+selected the control in the same binary. `SUMMIT_PRESENT_STATS=1`
+and `SUMMIT_SWAPCHAIN_TRACE=1` were on in both.
+
+Each run used a fresh launch with a warmed test profile, which could
+restore earlier test tabs in the background. There were two pairs per
+workload, reversing order for the second pair. After six seconds of
+warmup the probe sampled the published display buffer for eight seconds.
+The table averages the last three two-second pixel read or copy reports
+per run, weighted by frame count within a run, then averages the two
+runs. The pages scrolled eight CSS pixels per animation frame, looped a
+local 720p VP8 video, or toggled one or two patches every 50 ms.
+For the separated patches, Iris read 0.04 instead of 0.47 megapixels
+per update. Neither patch workload reached the import threshold.
+
+All 26,015 samples across 16 trials passed the marker and fixed background
+color checks. The scroll marker switched 119–120 times per run and the
+video marker 239–240 times. The server logged Vulkan bitmap copies at
+the view's device size. The scrolling runs used 594 → 352 ms of app_server
+CPU per eight seconds. Browser UI CPU rose from 470 to 497 ms. WebProcess
+CPU varied between launches. The tests show lower readback time at
+similar frame counts. Input latency and power were not measured.
+
+The [per-run measurements](x12-shared-frames-2027-01-01.csv) include
+18 more trials with separate profiles and no saved sessions. The
+candidate and final builds used the same Iris path. The final build
+limits the new path to Iris Xe TGL GT2. The final scrolling pair
+measured 0.93 → 0.62 ms, with 480 presents each, and video measured
+0.97 → 0.65 ms. A single patch took 0.68 ms either way. In three
+final pairs with separated patches the control ranged from 1.00 to
+1.84 ms and separate reads from 0.61 to 1.10 ms. One pair favored
+the control by 0.10 ms. The average fell from 1.29 to 0.79 ms.
+The marker and background checks passed in all 55,269 samples across
+the 34 trials.
+
+The X12 also resized a scrolling window 14 times. At sizes 1, 6 and 14
+the probe saw 15 marker changes per second and correct colors. Switching
+between tabs and disabling shared targets also passed. After scrolling,
+two separate patches stayed synchronized across 1,623 samples before and
+after restoring the window. While minimized, Summit sent no frames during
+a two-second check. Repeating this on the final binary gave one
+mismatch in 1,616 samples across the two patch locations. A recheck
+2 ms later matched. The probe reads those pixels sequentially.
+
+The [offscreen test](../tools/test-engine-pinned-frames.py) checks every
+pixel of 108 frames, including disjoint changes, retirement with a live UI
+clone and readback after disabling the GPU buffer. It also checks delayed
+import, a buffer that fails the write-through check, GL pack state,
+invalid geometry and the lifetime budget. It passed with Iris. The same
+test with `--expect-unsupported` verified that Zink on Intel declined
+the import.
+
+## 31 December 2026 — Measuring items in nested grids
+
+The Modern's product cards center each title inside several grids with
+`grid-template-columns: minmax(0, 1fr)`. A carousel's scrollability check
+forced layout as soon as the cards appeared. Each grid asked repeatedly
+for its children's minimum and maximum width contributions. WebKit
+computes both together, but clearing the temporary grid area also clears
+the renderer's cached widths. Each request repeated the work below it.
+
+Summit keeps the pair for each item across the two intrinsic column
+sizing passes of one grid. The cache expires when the grid's intrinsic
+width calculation returns. Items with an imposed or definite block size
+and grids that require row sizing still use the original measurement path.
+
+In an air/OS x86_64 VM, the [three-card regression test](../tests/engine/web/nested-grid-intrinsic-widths.html)
+took 27.38 seconds on the released engine and 0.35 seconds with the fix.
+It checks text changes, wrapping, size constraints and aspect ratio.
+On the [Metsa Sideboard page](https://themodern.com.au/products/metsa-sideboard),
+showing the ten recommendations after hiding them and flushing layout
+took 36.32 seconds before and 238 and 246 ms in two runs after. The
+section measured 1121 × 515 CSS pixels in all three runs. These timings
+exclude fetching the cards. A comparison of 572 CSS Grid testharness
+pages in the VM found identical results for all 8,965 subtests, including
+67 existing failures.
+
+## 30 December 2026 — Creating elements and JavaScript wrappers
+
+A profile of repeated `createElement("div")` calls put 20% of main-thread
+samples in native construction. Across the element and wrapper cases,
+registering wrappers accounted for 8% and finalizing them for 5%.
+Each new wrapper uses a weak handle. Allocating that handle also asks
+JavaScriptCore whether to advance its next young-generation collection.
+
+Summit uses the HTML tag table directly for canonical built-in names.
+For short 8-bit names beginning with an uppercase letter, including
+names read back from `tagName`, it lowercases up to 16 characters on
+the stack for the lookup. WebKit's element factory still selects the
+implementation according to document settings. Misses, explicit
+custom-element registries and non-HTML documents follow the original
+creation steps.
+
+JavaScriptCore still counts every allocation and performs incremental
+marking. After scheduling the Eden timer, it tests a larger byte count
+just below twice the current count. With the same collection statistics,
+more bytes can only increase the CPU share up to the existing cap.
+If even that larger count cannot bring the timer forward, the intervening
+allocations can skip recalculating the delay. The limit resets on
+cancellation and when collection statistics change. Debug builds check
+the original scheduling condition on each skipped calculation.
+
+We alternated fresh processes on both sockets of a Linux x86-64 host,
+pinning both sides of each pair to the same CPU. The incremental WPE
+builds used the same development tree with the DOM changes from
+`ef67a0ba5`. The [element and wrapper page](../tools/bench/pages/element-wrappers.html)
+creates or visits 4,000 nodes. The first traversal of parsed markup
+creates wrappers on demand. The cached traversal holds the previous
+wrappers alive. The last seven cases come from the
+[document construction page](../tools/bench/pages/document-construction.html).
+Each process discarded one warmup and timed nine runs with temporary
+performance marks. The pages show elapsed time. The table gives mean
+per-process medians for main-thread CPU in milliseconds and the standard
+error of paired differences.
+
+| Work | Before | After | Change | Paired SE | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Create div elements | 1.778 | 1.535 | −13.66% | 0.029 | 102/128 |
+| Create twelve kinds of elements | 2.167 | 1.898 | −12.39% | 0.034 | 98/128 |
+| Create from uppercase names | 2.330 | 1.761 | −24.42% | 0.035 | 126/128 |
+| Create and append to a detached parent | 3.282 | 2.991 | −8.86% | 0.052 | 91/128 |
+| Create and append to a connected parent | 3.721 | 3.427 | −7.93% | 0.051 | 88/128 |
+| First traversal of div elements | 0.561 | 0.480 | −14.48% | 0.010 | 110/128 |
+| First traversal of mixed elements | 0.848 | 0.760 | −10.44% | 0.014 | 99/128 |
+| Repeat traversal with live wrappers | 0.163 | 0.164 | +0.23% | 0.002 | 65/128 |
+| First traversal in a separate HTML document | 1.331 | 1.244 | −6.54% | 0.020 | 81/128 |
+| Create text nodes | 1.264 | 1.215 | −3.84% | 0.021 | 73/128 |
+| Parse 1,250 articles | 6.645 | 6.733 | +1.32% | 0.068 | 87/192 |
+| Parse 1,250 table rows | 5.677 | 5.807 | +2.29% | 0.060 | 89/192 |
+| Build 1,250 detached entries | 2.436 | 2.318 | −4.85% | 0.032 | 122/192 |
+| Build 1,250 connected entries | 2.934 | 2.914 | −0.66% | 0.047 | 96/192 |
+| Build 1,250 entries in a fragment | 3.058 | 2.963 | −3.13% | 0.038 | 120/192 |
+| Clone 1,250 entries | 1.155 | 1.140 | −1.33% | 0.016 | 98/192 |
+| Parse ten articles | 0.145 | 0.141 | −2.54% | 0.003 | 100/192 |
+
+The mixed document workload used 1.3% more CPU for articles and 2.3%
+more for table rows. The row result varied from +0.1% to +6.4% across
+three groups of 64 pairs. When we ran just the two parse cases with
+15 timings per process, articles went from 6.624 to 6.584 ms and rows
+from 5.748 to 5.737 ms across 128 pairs. Both isolated differences were
+smaller than one standard error. We saw the clearest gains in element
+creation and first access from JavaScript.
+
+To isolate the timer change we compared builds with the same direct
+tag lookup. Across 48 pairs it cut first traversal CPU by 18.4% for
+identical elements and 12.2% for mixed elements. Repeated access with
+wrappers already cached was within 0.003 ms. In another 48 pairs with
+the timer change present on both sides, folding short names on the
+stack cut CPU for uppercase names by 22.0%.
+
+In the page-world observer from the [wrapper workload](../tools/bench/pages/wrappers.html),
+the combined build went from 2.116 to 1.997 ms over 48 pairs. We timed
+the callback that examines 1,000 list items and their descendants.
+This test used the page's own JavaScript environment without extensions.
+
+The [regression page](../tests/engine/web/element-wrapper-creation.html)
+checks constructor identity, name validation, XML and XHTML, iframe
+realms, adoption and wrapper reuse after removal. Separate comparisons
+of 164 names, three spellings, five option combinations and five
+documents produced matching results. We also checked retained wrappers
+through repeated subtree replacement under both full and Eden collection
+pressure with concurrent collection enabled and disabled.
+
+A standalone check compiled the original and revised timer calculations
+with simulated heap statistics. They agreed on every scheduling decision
+over 16,777,216 allocations, including collections, cancellations and
+changes in the estimated fraction of memory reclaimed. These measurements
+do not establish a BrowserBench score or results on other ports.
+
+## 30 December 2026 — DOM insertion and text nodes
+
+In a profile of 2,000 insertions with an observer on another subtree,
+creating and destroying child-list accumulators accounted for 17% of
+main-thread samples. Summit now checks which observers need a single
+insertion record and queues it directly. Nested operations still use
+the existing accumulator so replacements stay together. For grouped
+additions the record already holds the last node, so there is no need
+to allocate a weak reference to each node.
+
+Editing, moving or removing a text node used to search for adjacent
+elements. Appending a run of text nodes could walk the entire run on
+every append. Character data changes now skip those searches and the
+corresponding sibling style checks. The parent still checks whether it
+gained or lost its `:empty` state, including inside `:has()`.
+
+The HTML tree builder also keeps 16 short strings per parse, with a
+maximum of 32 UTF-16 code units each. It checks the full text before
+reusing immutable storage. Each DOM text node keeps its own identity.
+An initial version checked every short string. That cost 5.7% on
+unique labels in a mixed workload and 3.9% when measured separately.
+After 16 consecutive misses the parser now skips the next 112 short
+strings and then resumes checking.
+
+In a separate memory comparison we parsed three
+documents with 80,000 paragraphs each, keeping the documents alive.
+We sampled the web process's private dirty memory before and after
+each parse. Across ten pairs the median increases were 22.2 and
+19.8 MiB for a repeated English label, 21.8 and 22.0 MiB for unique
+labels, and 23.5 and 19.3 MiB for a repeated Japanese label. These
+figures include allocator and process noise.
+
+We compared incremental Linux x86-64 WPE builds with the previous
+tokenizer from `cc52a0602` on the same development tree. Fresh
+processes alternated order within each series, with both sides of a
+pair pinned to the same logical CPU. Temporary marks on the
+[adjacent text page](../tools/bench/pages/text-siblings.html), the
+[DOM construction page](../tools/bench/pages/node-construction.html)
+and [document construction page](../tools/bench/pages/document-construction.html)
+recorded main-thread CPU. The pages show elapsed time. The table gives
+mean per-process medians in milliseconds and the standard error of
+paired differences. Each process discarded one warmup, then measured
+five times for adjacent nodes and nine times for the other cases.
+The insertion cases after the adjacent node tests use 2,000 entries.
+Only the first one runs without a child-list observer.
+The next four cases parse 2,000 paragraphs.
+
+| Work | Before | After | Change | Paired SE | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Append 1,000 text nodes | 3.179 | 0.201 | −93.68% | 0.067 | 36/36 |
+| Append 2,000 text nodes | 13.047 | 0.354 | −97.28% | 0.178 | 36/36 |
+| Append 4,000 text nodes | 56.504 | 0.557 | −99.02% | 0.809 | 36/36 |
+| Insert 4,000 text nodes at the start | 56.577 | 0.690 | −98.78% | 0.733 | 36/36 |
+| Edit 4,000 text nodes | 121.594 | 0.749 | −99.38% | 1.312 | 36/36 |
+| Remove 4,000 text nodes | 59.230 | 0.824 | −98.61% | 0.711 | 36/36 |
+| Parse 4,000 alternating text and comment nodes | 1.092 | 1.128 | +3.32% | 0.037 | 18/36 |
+| 2,000 entries without observers | 2.186 | 2.172 | −0.65% | 0.052 | 67/128 |
+| Observer on a separate subtree | 3.208 | 2.268 | −29.31% | 0.069 | 115/128 |
+| Observer on the parent | 5.088 | 3.512 | −30.97% | 0.084 | 122/128 |
+| Set text after attaching each entry | 7.557 | 5.020 | −33.57% | 0.118 | 123/128 |
+| Insert a fragment into an observed parent | 3.895 | 2.842 | −27.03% | 0.071 | 118/128 |
+| Set innerHTML on an observed parent | 1.827 | 1.719 | −5.91% | 0.037 | 86/128 |
+| 2,000 indented paragraphs | 3.908 | 4.014 | +2.72% | 0.085 | 53/128 |
+| Unique labels | 2.992 | 3.020 | +0.93% | 0.072 | 68/128 |
+| Repeated labels | 2.358 | 2.445 | +3.70% | 0.079 | 66/128 |
+| Repeated multilingual labels | 2.711 | 2.617 | −3.49% | 0.080 | 77/128 |
+| Parse 1,250 articles | 7.723 | 7.521 | −2.61% | 0.218 | 37/64 |
+| Parse 1,250 table rows | 6.491 | 6.235 | −3.95% | 0.158 | 45/64 |
+| Build 1,250 detached entries | 2.640 | 2.712 | +2.70% | 0.095 | 35/64 |
+| Build 1,250 connected entries | 3.291 | 3.345 | +1.64% | 0.103 | 31/64 |
+| Build 1,250 entries in a fragment | 3.391 | 3.384 | −0.20% | 0.119 | 33/64 |
+| Clone 1,250 entries | 1.256 | 1.217 | −3.09% | 0.046 | 35/64 |
+| Parse ten articles | 0.150 | 0.155 | +2.80% | 0.006 | 30/64 |
+
+The biggest savings came from long runs of adjacent text and insertions
+into documents with child-list observers. For 4,000 text nodes, every
+pair was faster for inserting, editing and removing nodes. Parsing the
+same number of alternating text and comment nodes did not show the
+same gains. Host load and memory placement varied between runs.
+
+The mixed workload used 2.7% more CPU for indented paragraphs and
+3.7% more for repeated labels. When we ran just the four paragraph
+cases for 48 pairs with 15 timings each, those differences were
+−0.9% and +0.7%. In a separate 64-pair run with 25 timings each,
+unique labels went from 2.683 to 2.650 ms. These small differences
+are within two standard errors of zero. The memory measurements
+provide clearer evidence of a benefit for repeated labels.
+
+[Observer and node identity tests](../tests/engine/web/node-insertion.html)
+cover record boundaries, transient observers, replacements, shadow
+trees and text with identical lengths and endpoints.
+[Style tests](../tests/engine/web/text-sibling-styles.html) check parent
+emptiness and element sibling relationships. In a separate run of
+20,000 mixed DOM operations, the engines agreed on hashes of observer
+records, sampled computed styles and serialized markup.
+The development builds also agreed on DOM hashes for 4,000 generated
+HTML inputs and 8,192 comment cases. These are local measurements.
+We did not measure a BrowserBench score or run the other ports.
+
+## 30 December 2026 — HTML tokenization and DOM construction
+
+In a sample of full document parses, the tokenizer accounted for 20% of
+main-thread samples. On long multilingual text, tokenization and advancing
+the UTF-16 input together accounted for 77%. On the page with many character
+references, the two entity table searches accounted for 14%. These shares
+describe the inputs below.
+
+Summit now scans runs of ordinary UTF-16 text and quoted attribute values
+using WebKit's SIMD helpers. For Latin text, the tokenizer checks a short
+prefix before starting the vector loop. The preprocessor still handles line
+breaks, NULs and substring boundaries. The document and fragment parsers
+decode six complete markup escapes directly. Partial references and omitted
+semicolons still use the full HTML entity rules. Complete single-line
+comments in an 8-bit substring can reuse the fragment parser's comment
+scanner. Other comments still go through the regular tokenizer.
+
+For elements with up to eight attributes, the parser now checks the names
+already on the token for duplicates. This avoids maintaining a second
+sorted vector. The first occurrence still wins. Longer lists retain the
+sorted lookup. We dropped an experiment that skipped setup for elements
+without attributes. We also dropped batching tag and attribute names
+after the combined trial slowed down table and template parsing.
+
+We compared incremental Linux x86-64 WPE builds on the same development
+tree with the previous fragment parser from `d3d3dfc46`. We alternated
+the order of fresh browser processes pinned to the same logical CPU in
+each pair and ran on both processor sockets. Temporary performance marks
+surrounded the measured regions of the
+[tokenization page](../tools/bench/pages/tokenization.html).
+The table shows mean main-thread CPU in milliseconds across per-browser
+medians, with the standard error of the paired differences. The page
+itself shows elapsed time. Each browser discarded one warmup and ran
+nine timed parses. The last seven cases used 13 timings each on a
+separate page. The 1,250-entry cases used the markup from
+[document construction](../tools/bench/pages/document-construction.html).
+The other five used `innerHTML` with a leading text node and either a
+700-row table or 1,800 `div` elements each containing a `span`.
+Shared host load and memory placement vary, so small differences can
+be noise.
+
+| Work | Before | After | Change | Paired SE | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1,200 short subtrees | 5.626 | 5.714 | +1.57% | 0.126 | 63/144 |
+| 1,000 articles | 6.282 | 6.392 | +1.74% | 0.145 | 69/144 |
+| 1,200 elements with four attributes | 5.024 | 4.939 | −1.69% | 0.110 | 74/144 |
+| 1,200 multilingual sections | 5.283 | 4.562 | −13.64% | 0.120 | 117/144 |
+| 490,000 Latin characters | 1.458 | 1.018 | −30.21% | 0.050 | 139/144 |
+| 14,000 multilingual sentences | 5.536 | 1.062 | −80.81% | 0.130 | 144/144 |
+| 1,400 spans with character references | 5.574 | 4.118 | −26.11% | 0.128 | 125/144 |
+| 1,300 sections with comments | 4.012 | 3.783 | −5.70% | 0.093 | 88/144 |
+| 1,000 mixed-case subtrees | 6.341 | 5.753 | −9.27% | 0.140 | 101/144 |
+| 700 rows in an article | 2.001 | 1.978 | −1.14% | 0.047 | 70/144 |
+| 700 rows in a div | 1.986 | 2.017 | +1.54% | 0.047 | 73/144 |
+| 1,250 articles with class attributes | 8.444 | 8.437 | −0.08% | 0.193 | 81/144 |
+| 1,250 table rows | 7.234 | 7.231 | −0.05% | 0.137 | 78/144 |
+| 1,800 subtrees in a template | 4.268 | 4.386 | +2.76% | 0.110 | 62/144 |
+| 1,800 subtrees in a fieldset | 5.359 | 5.537 | +3.33% | 0.120 | 64/144 |
+| 1,800 subtrees in an article | 1.854 | 1.898 | +2.39% | 0.053 | 68/144 |
+
+The largest improvements were in long text and character references.
+The full article and table documents were essentially flat. Short
+subtrees, articles and some fragment cases took 1.6–3.3% more CPU in
+this run, all within two standard errors of zero. We repeated the
+tokenization page with fresh copies of both libraries on each socket
+and two concurrent browsers to check sensitivity to host load.
+
+| Repeat | Before | After | Change | Paired SE | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1,200 short subtrees | 4.554 | 4.696 | +3.13% | 0.182 | 31/64 |
+| 1,000 articles | 5.257 | 5.228 | −0.55% | 0.178 | 30/64 |
+| 1,200 elements with four attributes | 4.193 | 4.032 | −3.84% | 0.133 | 40/64 |
+| 1,200 multilingual sections | 4.461 | 3.783 | −15.19% | 0.153 | 49/64 |
+| 490,000 Latin characters | 1.304 | 0.835 | −35.95% | 0.030 | 64/64 |
+| 14,000 multilingual sentences | 4.651 | 0.887 | −80.92% | 0.127 | 64/64 |
+| 1,400 spans with character references | 4.733 | 3.243 | −31.49% | 0.155 | 59/64 |
+| 1,300 sections with comments | 3.427 | 3.155 | −7.94% | 0.120 | 45/64 |
+| 1,000 mixed-case subtrees | 5.321 | 4.865 | −8.57% | 0.176 | 43/64 |
+
+The [regression page](../tests/engine/web/tokenizer-runs.html) covers
+both input widths, character references, duplicate attributes, comments
+and input split across writes. The development engines agreed on serialized
+DOM hashes for 4,000 generated inputs and 8,192 comment cases. We also
+checked all 2,231 entries in WebKit's entity table in text and both quote
+styles in documents and fragments. The comparison measures local parser
+work. It does not establish a BrowserBench score or results on other ports.
+
+## 30 December 2026 — HTML fragments and DOM construction
+
+The shared fast fragment parser now handles 12 more flow containers,
+eight more phrasing elements, the six heading levels and simple comments.
+It uses the element factory to preserve interfaces such as
+`HTMLQuoteElement`. Nested buttons need the tree builder because the
+second button can implicitly close the first. Tables, malformed comments
+and unsupported markup also go through the general parser. For a simple
+closing tag at the end of a fragment, the parser checks up to 16 name
+characters against its list of supported tags. It accepts mixed case
+and skips up to 16 trailing whitespace characters. This avoids building
+the preceding nodes twice when the last tag needs the general parser.
+Unsupported markup earlier in a fragment can still require a second pass.
+
+The fast parser now shares its child loop between tags with the same
+nesting rules. The Linux WPE library contained 18 compiled copies of the
+loop, down from 32. According to `nm -S`, the combined size of
+`HTMLFastPathParser` functions fell from 100,638 to 83,653 bytes.
+The fast parser builds a detached tree directly.
+
+In the general parser, a token often queues just one task. We take
+that task out before running it. This avoids moving and iterating the
+whole queue and leaves an empty queue for reentrant parser calls.
+Multiple tasks still run in their original order. We dropped experiments
+that skipped style and render-blocker checks or inserted short text
+nodes directly. Neither delivered consistent gains on ordinary documents.
+
+We compared two Linux x86-64 WPE development builds on a shared host.
+Both used the same engine base through `58cd1bf75`. We alternated the
+order of fresh browsers, keeping both runs in each pair on the same
+logical CPU. We ran each case on both processor sockets. We added
+temporary performance marks around the timed regions of the
+[flow fragments](../tools/bench/pages/flow-fragments.html),
+[HTML insertion](../tools/bench/pages/html-insertion.html) and
+[document construction](../tools/bench/pages/document-construction.html)
+pages. The table gives mean main-thread CPU in milliseconds across
+per-browser medians and the standard error of paired differences.
+We discarded one warmup and used nine measurements per browser, or
+13 for HTML insertion, separate table and template runs and isolated
+document parsing. The late table and fieldset follow 800 divs in an
+article. The isolated runs used `DOMParser` without first constructing
+a source tree for cloning. The pages themselves display elapsed time.
+Some library pages were on a different socket from the CPU that ran
+the tests. The repeat below used fresh libraries on a single socket
+to control for memory placement.
+
+| Work | Before | After | Change | Paired SE | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 600 items in an article | 3.637 | 1.322 | −63.64% | 0.087 | 96/96 |
+| 600 items in a section | 3.616 | 1.262 | −65.11% | 0.098 | 96/96 |
+| Same section with a trailing comment | 3.565 | 1.231 | −65.45% | 0.093 | 96/96 |
+| Short aside | 0.064 | 0.045 | −28.54% | 0.001 | 86/96 |
+| 800 navigation links | 4.207 | 1.909 | −54.61% | 0.093 | 96/96 |
+| 900 multilingual paragraphs | 2.861 | 1.266 | −55.76% | 0.078 | 96/96 |
+| 600 nested sections | 3.041 | 1.224 | −59.74% | 0.071 | 96/96 |
+| 450 articles with linked headings | 4.408 | 1.671 | −62.10% | 0.127 | 96/96 |
+| 600 items in a div | 1.397 | 1.353 | −3.14% | 0.043 | 49/96 |
+| 700 table rows in an article | 2.415 | 2.433 | +0.76% | 0.073 | 49/96 |
+| Late table | 2.492 | 2.509 | +0.68% | 0.094 | 40/72 |
+| Late fieldset | 2.471 | 2.536 | +2.62% | 0.088 | 36/72 |
+| Late SVG | 2.522 | 2.526 | +0.15% | 0.098 | 33/72 |
+| Late form | 2.495 | 2.549 | +2.15% | 0.102 | 34/72 |
+| Insert 2,600 subtrees into a section | 8.210 | 3.158 | −61.53% | 0.241 | 72/72 |
+| Replace 2,600 subtrees in a section | 25.316 | 19.899 | −21.40% | 0.658 | 62/72 |
+| Insert into a detached div | 2.570 | 2.329 | −9.38% | 0.102 | 47/72 |
+| Insert into a template | 6.819 | 6.957 | +2.02% | 0.249 | 30/72 |
+| Parse a document with 1,250 articles | 9.791 | 9.894 | +1.05% | 0.223 | 53/108 |
+| Parse a document with 1,250 table rows | 8.290 | 8.249 | −0.49% | 0.196 | 60/108 |
+| Parse a document with ten articles | 0.203 | 0.191 | −5.87% | 0.005 | 65/108 |
+| Build detached nodes | 3.543 | 3.580 | +1.03% | 0.103 | 56/108 |
+| Build connected nodes | 4.466 | 4.473 | +0.17% | 0.114 | 52/108 |
+| Build and attach a fragment | 4.611 | 4.750 | +3.02% | 0.131 | 42/108 |
+| Deep clone | 1.616 | 1.643 | +1.65% | 0.049 | 51/108 |
+| Separate table run in an article | 2.455 | 2.449 | −0.24% | 0.064 | 59/108 |
+| Separate table run in a div | 2.339 | 2.451 | +4.82% | 0.071 | 44/108 |
+| One table row in an article | 0.054 | 0.055 | +2.10% | 0.001 | 42/108 |
+| Table after 30 paragraphs | 2.052 | 2.151 | +4.85% | 0.062 | 52/108 |
+| Separate template run | 5.075 | 5.204 | +2.54% | 0.153 | 51/108 |
+| Document with articles, parsed in isolation | 10.059 | 10.035 | −0.24% | 0.229 | 57/108 |
+| Document with rows, parsed in isolation | 8.729 | 8.590 | −1.60% | 0.180 | 57/108 |
+| Table in an article after document parsing | 2.377 | 2.390 | +0.58% | 0.073 | 54/108 |
+| Table in a div after document parsing | 2.393 | 2.377 | −0.69% | 0.062 | 59/108 |
+| Template after document parsing | 4.928 | 5.266 | +6.86% | 0.149 | 50/108 |
+| Article after document parsing | 5.519 | 2.172 | −60.65% | 0.130 | 108/108 |
+
+We stopped our other benchmarks for the repeat. The browser parsed
+the documents first, then fragments, with one warmup and 13 measurements
+per case. Both table fragments used 700 rows. The template and article
+cases used 1,800 nested div and span pairs.
+
+| Repeat | Before | After | Change | Paired SE | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| One socket, document with articles | 7.200 | 7.225 | +0.36% | 0.191 | 42/84 |
+| One socket, document with rows | 6.371 | 5.956 | −6.51% | 0.185 | 54/84 |
+| One socket, table in an article | 1.708 | 1.643 | −3.82% | 0.053 | 49/84 |
+| One socket, table in a div | 1.726 | 1.665 | −3.55% | 0.056 | 44/84 |
+| One socket, template | 3.537 | 3.415 | −3.45% | 0.122 | 42/84 |
+| One socket, article | 3.908 | 1.503 | −61.55% | 0.138 | 84/84 |
+
+The largest savings were in fragments that previously required the
+general parser. Replacing existing content also includes removal and
+therefore saved less than inserting into an empty section. We saw no
+clear improvement for whole documents or manual node construction.
+Template insertion varied from 6.9% more CPU after document parsing
+to 3.5% less in the repeat. Parsing a document with rows took 6.5%
+less CPU in the repeat and changed little in the first run. Treat
+those cases as inconclusive.
+
+To isolate the end-tag check, we also compared against the same code
+without that check. With 800 divs before the final element, it saved
+27.7% for a table, 25.9% for a fieldset, 22.4% for SVG and 24.4%
+for a form across 72 pairs. The comparison with the starting engine
+above shows the overall effect. These percentages cover different
+comparisons and cannot be added.
+
+We used a form ancestor to force the general parser, then compared
+the resulting DOM tree with one built without the form. All 207,213
+generated comparisons matched, including malformed nesting, heading
+names, both string widths and comment endings.
+The nested `document.write()` test checked insertion order and custom
+element callbacks. An offline comparison of 355 web-platform test pages
+had the same results on all 5,956 comparable checks. Those include
+2,779 existing failures. Another 21 pages were incomplete.
+
 ## 30 December 2026 — Page loads and interactions across six local pages
 
 We measured the [local browser pages](../tools/pgo/pages/) in fresh
@@ -181,7 +1134,7 @@ wide canvases should move with protection on. With
 `SUMMIT_CANVAS_READ_RULE=0` disables the move entirely.
 
 The Detachable ran the
-[canvas workload](https://github.com/airos-works/summit/blob/issue-475-remote-canvas/engine/experiments/475-remote-canvas/cost.html)
+[canvas workload](../engine/experiments/475-remote-canvas/cost.html)
 with `?readall&stress` (12 reads per frame) and `?readwrite&stress`
 (eight read, edit and write cycles). Each read follows 50 fills on an
 800 × 480 canvas. Both compositor settings used the ordinary canvas on

@@ -160,6 +160,8 @@ std::optional<std::string> Pages::page(const std::string& url)
             summit::BookmarkPageToken(fToken), query->second);
     if (url == summit::kReadingListPage)
         return summit::RenderReadingListPage(profile.readingList, std::time(nullptr), NoIcon, fToken);
+    if (url == summit::kArchivePage)
+        return summit::RenderArchivePage(summit::SelectArchivePage(profile), std::time(nullptr), NoIcon, fToken);
     if (const std::string prefix = std::string(kSourcePage) + "?id="; url.rfind(prefix, 0) == 0)
         return sourcePage(url.substr(prefix.size()));
     return std::nullopt;
@@ -247,7 +249,8 @@ bool Pages::pageLink(Tab& tab, const std::string& target)
         return target.size() > length && !g_ascii_strncasecmp(target.c_str(), scheme, length) && target[length] == ':';
     };
     const bool bookmarks = hasScheme(summit::kBookmarksPageScheme);
-    if (!bookmarks && !hasScheme(summit::kReadingListPageScheme))
+    const bool archived = hasScheme(summit::kArchivePageScheme);
+    if (!bookmarks && !archived && !hasScheme(summit::kReadingListPageScheme))
         return false;
     // Only from the page the link belongs to (the page navigating is the
     // view's current one), with this run's token; anything else is ignored.
@@ -258,12 +261,35 @@ bool Pages::pageLink(Tab& tab, const std::string& target)
         auto link = summit::ParseBookmarkPageLink(target);
         if (link && link->token == summit::BookmarkPageToken(fToken) && IsBookmarksPage(source))
             bookmarkLink(tab, *link);
+    } else if (archived) {
+        auto link = summit::ParseArchivePageLink(target);
+        if (link && link->token == summit::BookmarkPageToken(fToken) && source == summit::kArchivePage && !tab.unrecorded())
+            archiveLink(tab, *link);
     } else {
         auto link = summit::ParseReadingListPageLink(target);
         if (link && link->token == fToken && !strcmp(source.c_str(), summit::kReadingListPage))
             readingListLink(tab, *link);
     }
     return true;
+}
+
+void Pages::archiveLink(Tab& tab, const summit::ArchivePageLink& link)
+{
+    if (link.action == "open")
+        fBrowser.reopenCleaned(tab.window(), link.id);
+    else if (link.action == "remove") {
+        if (fBrowser.profile().TakeCleanedTab(link.id)) {
+            fBrowser.saveProfile();
+            refresh(summit::kArchivePage);
+        }
+    } else if (link.action == "clear" && tab.window().delegate())
+        tab.window().delegate()->confirm("Clear Recently Cleaned?", "The list forgets its tabs. Their pages stay in the history.", "Clear",
+            [this](bool accepted) {
+                if (accepted && fBrowser.profile().ClearCleanedTabs()) {
+                    fBrowser.saveProfile();
+                    refresh(summit::kArchivePage);
+                }
+            });
 }
 
 void Pages::bookmarkLink(Tab& tab, const summit::BookmarkPageLink& link)
@@ -369,6 +395,8 @@ void Pages::bookmarkLink(Tab& tab, const summit::BookmarkPageLink& link)
 
 void Pages::show(Window& window, const char* page)
 {
+    if (window.isPrivate() && !strcmp(page, summit::kArchivePage))
+        return;
     for (auto& tab : window.tabs()) {
         if (!Shows(*tab, page))
             continue;

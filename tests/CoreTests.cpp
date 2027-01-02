@@ -1063,6 +1063,12 @@ int main()
         CHECK(!RasterizeSvg("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>", 32, vector) && vector.Empty());
         CHECK(!RasterizeSvg("<svg", 32, vector) && !RasterizeSvg(svg, 0, vector));
         CHECK(!RasterizeSvg("<svg viewBox=\"0 0 16 16\"><path d=\"M1 1h1e30v1e30z\"/></svg>", 32, vector) && vector.Empty());
+        // Dashes are expanded even beyond the viewport. Keep ordinary gaps,
+        // but discard the whole icon if expansion exhausts its budget.
+        CHECK(RasterizeSvg(R"(<svg viewBox="0 0 32 32"><path d="M0 8h32" stroke="red" stroke-width="2" stroke-dasharray="4"/></svg>)", 32, vector));
+        CHECK(at(2, 8)[3] == 255 && at(6, 8)[3] == 0);
+        CHECK(!RasterizeSvg(R"(<svg viewBox="0 0 32 32"><rect width="8" height="8"/><path d="M8 0v5000" stroke="red" stroke-dasharray="1"/></svg>)", 32, vector));
+        CHECK(vector.Empty() && vector.rgba.empty());
         // Damaged input must not crash.
         for (size_t cut = 0; cut < svg.size(); cut += 7) RasterizeSvg(svg.substr(0, cut), 16, vector);
     }
@@ -1945,6 +1951,72 @@ int main()
         CHECK(!Profile::Backups(file).empty());
         for (const auto& copy : Profile::Backups(file))
             CHECK(Profile::Load(copy, error).history.empty() && error.empty());
+        // What is in memory only is in no file, and stays in the profile.
+        {
+            ProfileWriter writer;
+            writer.BeforeWriting([](Profile& copy) { copy.homeURL = "https://kept.example/"; });
+            writer.Schedule(profile, file);
+            CHECK(writer.Flush().empty() && profile.homeURL == "https://final.example/");
+            CHECK(Profile::Load(file, error).homeURL == "https://kept.example/" && error.empty());
+        }
+    }
+
+    // A page that the person removed leaves the copy beside the file with the
+    // same save, and one of the two is whole at every step of it.
+    {
+        static std::filesystem::path file;
+        static int steps = 0, whole = 0;
+        file = std::filesystem::path(created) / "removal" / "profile.json";
+        const auto previous = file.parent_path() / "profile.json.1";
+        const auto has = [&](const std::filesystem::path& path) {
+            const auto copy = Profile::Load(path, error);
+            CHECK(error.empty() && copy.bookmarks.OnBar("https://kept.example/"));
+            return std::any_of(copy.history.begin(), copy.history.end(), [](const auto& page) { return page.url == "https://page.example/"; });
+        };
+        Profile profile;
+        profile.AddBookmark({"https://kept.example/", "Kept"}, true);
+        CHECK(profile.Visit({"https://page.example/", "Page"}, 100) && profile.Save(file, error) && profile.Save(file, error));
+        CHECK(has(file) && has(previous));
+        ProfileWriter writer;
+        CHECK(profile.RemoveSuggestion("https://page.example/"));
+        writer.Schedule(profile, file);
+        CHECK(writer.Flush().empty() && !has(file) && has(previous)); // as any other save
+        profile.Visit({"https://page.example/", "Page"}, 200);
+        writer.Schedule(profile, file);
+        CHECK(writer.Flush().empty() && has(file));
+        CHECK(profile.RemoveSuggestion("https://page.example/"));
+        gWriteStepForTests = [] {
+            std::string first, second;
+            Profile::Load(file, first);
+            Profile::Load(std::filesystem::path(file) += ".1", second);
+            ++steps;
+            whole += (first.empty() && std::filesystem::exists(file)) || (second.empty() && std::filesystem::exists(std::filesystem::path(file) += ".1"));
+        };
+        writer.Schedule(profile, file, true);
+        writer.Schedule(profile, file); // a later one that takes its place
+        CHECK(writer.Flush().empty());
+        gWriteStepForTests = nullptr;
+#ifndef _WIN32
+        CHECK(steps > 6);
+#endif
+        CHECK(whole == steps && !has(file) && !has(previous));
+        // The daily copy stays as it was.
+        const auto copies = Profile::Backups(file);
+        CHECK(copies.size() == 2 && has(copies.back()));
+        // While saving fails nothing is lost, and the removal is not forgotten.
+        profile.Visit({"https://page.example/", "Page"}, 300);
+        writer.Schedule(profile, file);
+        CHECK(writer.Flush().empty() && has(file));
+        CHECK(profile.RemoveSuggestion("https://page.example/"));
+        const auto aside = std::filesystem::path(created) / "removal-aside";
+        std::filesystem::rename(file.parent_path(), aside);
+        std::ofstream(file.parent_path()) << "not a folder";
+        writer.Schedule(profile, file, true);
+        CHECK(!writer.Flush().empty());
+        std::filesystem::remove(file.parent_path());
+        std::filesystem::rename(aside, file.parent_path());
+        writer.Schedule(profile, file);
+        CHECK(writer.Flush().empty() && !has(file) && !has(previous));
     }
 
     // #837: a failed save is tried again by itself, told once, and at once by
@@ -2278,6 +2350,7 @@ int main()
         CHECK(page.find("summit-reading-list:open?token=ab12&amp;id=" + first) != std::string::npos);
         CHECK(page.find("Saved Copy") != std::string::npos && page.find("2 unread") != std::string::npos);
         CHECK(ResolveAddress("summit:reading-list").url == "summit:reading-list");
+        CHECK(ResolveAddress("summit:archive").url == "summit:archive");
         }
         {
         // Form history (#149): what is kept, ranking, limits, removal, the file.

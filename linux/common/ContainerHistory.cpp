@@ -43,6 +43,19 @@ bool Browser::changeHistory(const Tab& tab, const std::function<bool(summit::Pro
     return true;
 }
 
+bool Browser::removePage(const Tab& tab, const std::string& url)
+{
+    const auto removal = [url](summit::Profile& records) { return records.RemoveSuggestion(url); };
+    if (tab.unrecorded())
+        return false;
+    if (fContainerHistories && fContainerHistories->Has(tab.fContainer))
+        return fContainerHistories->Change(tab.fContainer, removal, true);
+    if (!removal(fProfile))
+        return false;
+    saveProfile(true);
+    return true;
+}
+
 summit::FormHistory& Browser::formHistoryOf(const Tab& tab)
 {
     auto* own = !tab.fPrivate && fContainerHistories ? fContainerHistories->Forms(tab.fContainer) : nullptr;
@@ -126,10 +139,9 @@ std::string Count(size_t count, const char* one, const char* many)
 
 std::string Browser::ownHistoryText(uint32_t container) const
 {
-    constexpr const char* kLocal = "Not synced, and neither are this container's open tabs.";
     if (!hasOwnHistory(container))
-        return std::string("The pages visited here, their suggestions and what is typed into forms are kept apart. Begins empty. ") + kLocal;
-    return Count(fContainerHistories->Find(container)->history.size(), "page", "pages") + ", kept apart from the shared history. " + kLocal;
+        return std::string("The pages visited here, their suggestions and what is typed into forms are kept apart. Begins empty. ") + summit::kOwnHistoryShared;
+    return Count(fContainerHistories->Find(container)->history.size(), "page", "pages") + ", kept apart from the shared history. " + summit::kOwnHistoryShared;
 }
 
 std::string Browser::endOwnHistoryText(uint32_t container) const
@@ -157,8 +169,7 @@ std::string Browser::endOwnHistoryText(uint32_t container) const
 
 std::string Browser::deleteContainerText(uint32_t container) const
 {
-    return hasOwnHistory(container) ? "Its tabs close, and its cookies, website data and own history are deleted."
-                                    : "Its tabs close, and its cookies and website data are deleted.";
+    return summit::DeleteContainerText(hasOwnHistory(container));
 }
 
 std::vector<std::pair<std::optional<uint32_t>, std::string>> Browser::clearHistoryChoices() const

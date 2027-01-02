@@ -92,7 +92,7 @@ void BrowserWindow::installChrome()
             double y = 0;
             gdk_event_get_position(event, &x, &y);
             const auto shown = self->fModel->chromeShown();
-            self->fChromePressed = (shown.top && y <= use.top) || (shown.side && x <= use.side);
+            self->fChromePressed = (shown.top && y <= use.top) || (shown.side && (Browser::shared().sidebarOnRight() ? gtk_widget_get_width(self->fWindow) - x : x) <= use.side);
         }
         return FALSE;
     }), this);

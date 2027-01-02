@@ -71,20 +71,23 @@ public:
     void refresh();
 
 private:
-    enum Part { Pin = 1, Mute };
+    enum Part { Pin = 1, Mute, Play, Time };
     static LRESULT CALLBACK procedure(HWND, UINT, WPARAM, LPARAM);
     LRESULT handle(UINT, WPARAM, LPARAM);
     void layout();
     void paint();
     void paintButton(const DRAWITEMSTRUCT&);
     std::wstring state(const Tab&) const;
+    static bool plays(const Tab&);
+    void backToPage();
     int px(int value) const { return MulDiv(value, fWindow.dpi, 96); }
 
     Window& fWindow;
     HWND fHwnd = nullptr, fPin = nullptr, fMute = nullptr;
+    HWND fPlay = nullptr, fTime = nullptr; // what it plays (#1367)
     int64_t fTab = 0;
     bool fFocus = false;
-    RECT fPicture {}, fState {};
+    RECT fPicture {}, fState {}, fClock {};
 };
 
 // The window's tabs while Ctrl+Tab is held (#714). It never has the focus.

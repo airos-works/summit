@@ -10,12 +10,14 @@
 #include "MouseGestures.h"
 #include "PageRecord.h"
 #include "PageTweaks.h"
+#include "ReaderLook.h"
 #include "Protocol.h"
 #include <chrono>
 #include "ReadingList.h"
 #include "SiteSearch.h"
 #include "Pins.h"
 #include "Spaces.h"
+#include "TabHygiene.h"
 #include "SyncTabs.h"
 #include <atomic>
 #include <cstdint>
@@ -65,7 +67,8 @@ struct WindowSession {
     // The folders among the profile's pins that this window shows closed.
     std::vector<std::string> closedPins;
     // When each tab was last used (#633, TabHygiene.h TabUseNow), seconds
-    // since the epoch; parallel to tabs, possibly shorter (0: unknown).
+    // since the epoch; parallel to tabs, possibly shorter (0: unknown, or
+    // the site of its https page had not answered yet, TabHygiene.h RecordOf).
     std::vector<int64_t> lastUsed;
     // Each tab's container (Firefox's contextualIdentities), 0 for none;
     // parallel to tabs, possibly shorter (older sessions).
@@ -126,6 +129,9 @@ struct WindowSession {
     bool onlyPins = false;
     bool HasFrame() const { return frame[2] > frame[0] && frame[3] > frame[1]; }
 };
+// Forget This Site: the tabs of the site load again without being a visit, also
+// when they are restored at the next start (PageRecord::byForgetting).
+void MarkForgotten(WindowSession&, const std::string& site);
 // A server certificate the user chose to trust for a host although it failed
 // verification: typically a router or NAS with a self-signed certificate.
 struct TrustedCertificate {
@@ -357,6 +363,10 @@ struct TypedRedirect {
     bool operator==(const TypedRedirect&) const = default;
 };
 
+// Names an entry of Profile::recentlyCleaned for the archive's page: made of
+// its time and address, 16 hex digits.
+std::string ArchiveID(const PageRecord&);
+
 struct Profile {
     // Open windows, front to back as they were created. Older builds only
     // read "tabs" and "selected", which hold the first window.
@@ -393,6 +403,8 @@ struct Profile {
     // The width of the panel an extension shows beside the page (#1086), in
     // points; 0 for the usual one.
     int extensionSidebarWidth = 0;
+    // The side of the vertical tabs (#1378): "left" or "right". Synced.
+    std::string sidebarSide = "left";
     // The address field at the top of the sidebar, and not in the toolbar
     // (#1036). Only with vertical tabs that are not collapsed.
     bool addressInSidebar = false;
@@ -402,7 +414,20 @@ struct Profile {
     // Its file was last written by a version that doesn't keep the spaces'
     // themes: what it lacks of them was not removed here. Until the next sync.
     bool spaceThemesLost = false;
+    // The same for the synced settings of January 2027 and later (kLaterSettings
+    // in Profile.cpp): those that the file lacked. They come from the other
+    // devices at the next sync, and aren't sent to them.
+    std::set<std::string> lostSettings;
     SpaceContainers spaceContainers;
+    // The spaces with a lock (#1377, SpaceLock.h), and when it falls shut.
+    // This device's: not synced.
+    struct SpaceLocks {
+        std::set<std::string> spaces;
+        int minutes = 15;
+        bool withScreen = true;
+        // Those that are unlocked now, and when they were used last. Never saved.
+        std::map<std::string, int64_t> open;
+    } spaceLocks;
     // Pinned tabs, their folders and the favourites (#1030, Pins.h), the same
     // in every window. pinsKept: the profile has its own (MakePins() was here);
     // until then the windows' pinned tabs are all there is. pinsJoined: they
@@ -411,6 +436,13 @@ struct Profile {
     // not as deleted.
     PinMap pins;
     bool pinsKept = false, pinsJoined = false;
+    // The pins that the person opened without the container they name, because
+    // this device has none of that name: pin id -> that name (ContainerOfPin).
+    // Of this device alone: others can have the container.
+    std::map<std::string, std::string> pinsWithoutContainer;
+    // Names that containers had on this device before they were renamed, for
+    // the pins that still say them: name -> number (NoteContainerNames).
+    std::map<std::string, uint32_t> earlierContainerNames;
     // Compact Mode (#630) for new windows: the last window's choice.
     bool compactMode = false;
     // The toolbar's VPN button (#333): shown unless the user hid it.
@@ -436,6 +468,8 @@ struct Profile {
     // Page Tweaks (#637, PageTweaks.h), by host; hosts without any are not
     // listed. Synced.
     std::map<std::string, PageTweak> pageTweaks;
+    // How Reader shows articles (#1366). Synced.
+    ReaderLook readerLook;
     // Preferences › Browsing: unload long-unseen background tabs when memory
     // is low (#116).
     bool unloadWhenMemoryIsLow = true;
@@ -464,6 +498,8 @@ struct Profile {
     // away while the page is scrolled down (#732, ScrollChrome.h).
     bool selectionSearchButton = false;
     bool hideToolbarWhileScrolling = false;
+    // Experimental desktop page overview. Opt in separately on each device.
+    bool pageMinimap = false;
     // Pulling a page down at its top loads it again (PullToReload.h; Android).
     bool pullToReload = true;
     // Windows a page opens with a size of its own (window.open): "tabs",
@@ -474,6 +510,9 @@ struct Profile {
     // New small windows (#716) stay above other programs' windows (#841),
     // where a program can ask for that. Synced.
     bool smallWindowsAbove = false;
+    // Small windows not used for this many hours close (#1371, TabHygiene.h
+    // SmallWindowHours); 0: never. Synced.
+    int smallWindowHours = 0;
     // Automatic Picture in Picture (#719, AutoPictureInPicture.h) and the
     // sites it is off for.
     autopip::Settings autoPictureInPicture;
@@ -537,6 +576,18 @@ struct Profile {
         int closeUnusedHours = 0;
         bool shareAcrossWindows = false;
         bool newTabsNextToCurrent = false;
+        // At the top, below the pins (#1372). Older versions know only the one
+        // above, which wins when it is set there: use the two functions.
+        bool newTabsFirst = false;
+        // A new tab joins the group of the tab on show.
+        bool newTabsInGroup = false;
+        enum class Place { End, Next, Top };
+        Place NewTabPlace() const { return newTabsNextToCurrent ? Place::Next : newTabsFirst ? Place::Top : Place::End; }
+        void SetNewTabPlace(Place place)
+        {
+            newTabsNextToCurrent = place == Place::Next;
+            newTabsFirst = place == Place::Top;
+        }
         bool returnToOpener = false;
         std::string linkPreviewClick = "shift";
         // A link or address already open goes to its tab (#731,
@@ -548,11 +599,25 @@ struct Profile {
         bool switcherCards = true;
         bool operator==(const TabPreferences&) const = default;
     } tabPreferences;
-    // Recently Cleaned (#633): tabs "Close tabs not used for" closed, oldest
-    // first, at most kMaxRecentlyCleaned; each one's visited is when.
+    // Recently Cleaned (#633), the archive (#1355): tabs "Close tabs not used
+    // for" closed, oldest first, at most kMaxRecentlyCleaned and a MiB. Each
+    // one's visited is when, and its closedPlace has the space and the container
+    // it was in and nothing else. spacelock::MayShow says which may be listed. In the file
+    // the latest 100 are as older versions know them, and all in archivedTabs;
+    // archivedContainers has the containers, which those carry along.
     std::vector<PageRecord> recentlyCleaned;
-    static constexpr size_t kMaxRecentlyCleaned = 100;
-    void RecordCleanedTabs(std::vector<PageRecord> tabs, int64_t now);
+    static constexpr size_t kMaxRecentlyCleaned = 2000;
+    // Every way that closes tabs for the person (unused, a cleared space, small
+    // windows) brings them here. Only those with TabRecord::Allowed are taken.
+    void RecordCleanedTabs(std::vector<CleanedTab> tabs, int64_t now);
+    // One by its ArchiveID, taken out (to open or remove it).
+    std::optional<PageRecord> TakeCleanedTab(std::string_view id);
+    // "Clear": all but those of locked spaces. How many went.
+    size_t ClearCleanedTabs();
+    // Containers that are gone: their closed tabs and windows and cleaned tabs
+    // go, which would otherwise open again outside them, and their proxies; the
+    // spaces that opened new tabs in them open them in none. Whether any did.
+    bool ForgetContainers(const std::function<bool(uint32_t container)>& gone);
     // Push messages (#148) arrive only while Summit runs: closing the last
     // window leaves it running without windows while a site may notify.
     // File › Quit still quits.
@@ -584,6 +649,15 @@ struct Profile {
     // Where typed addresses led (#722, AddressField.h), newest first. Part of
     // the history: forgotten with it, never synced, not in private windows.
     std::vector<TypedRedirect> typedRedirects;
+    // Sites that the address field never offers or completes (#1365): hosts
+    // without "www.", each with its subdomains, synced. Give it to MatchAddress
+    // and AddTypedRedirects. NeverSuggest takes an address or a host; false
+    // when nothing changed.
+    std::set<std::string> neverSuggest;
+    bool NeverSuggest(std::string_view address);
+    // Shift+Delete on a row of the history: the page goes from the history and
+    // from what was typed for it. Bookmarks and open tabs stay.
+    bool RemoveSuggestion(const std::string& url);
     // What a TypedRedirectWatch returned; false when nothing changed. now:
     // seconds since the epoch.
     bool RememberTypedRedirect(TypedRedirect, int64_t now);
@@ -677,7 +751,7 @@ struct Profile {
     // connection while typing. Off in private windows and with the
     // blocker set to strict, whatever this says.
     bool preloadPages = true;
-    // Let websites ask to use USB, HID and Bluetooth devices (#470):
+    // Let websites ask to use USB, serial, HID and Bluetooth devices (#470):
     // navigator.usb, .hid and .bluetooth. Never in private or Tor windows.
     bool deviceAccess = true;
     // WebRTC IP handling policy (#339), Chrome's names:
@@ -922,6 +996,11 @@ struct Profile {
     // them (#425). A copy that cannot be read is deleted, and so are the
     // damaged copies LoadOrRestore() set aside.
     static void ScrubBackups(const std::filesystem::path& path, const std::function<void(Profile&)>& removal);
+    // After one page was removed from the history, or a container deleted:
+    // as Save(), and then path.1 gets the same content, in place of the file
+    // that still had it. One of the two is whole at every moment. The daily
+    // copies keep it until they go.
+    bool SaveRemoval(const std::filesystem::path& path, std::string& error, int64_t now = std::time(nullptr)) const;
     // For a copy, when the history since then (0: all of it) is cleared: a
     // copy of another day also names the tabs that were open on that day. If
     // one of them was used since, or it is not known when, the copy gets
@@ -977,7 +1056,8 @@ struct Profile {
     // how many visits went. What came after the second until stays.
     size_t ForgetVisitsSince(int64_t since, int64_t until = INT64_MAX);
     // Forgets the pages of a site (registrable domain, #328 Forget This
-    // Site); returns how many pages went.
+    // Site); returns how many pages went. The site's tabs in windows are
+    // marked as in MarkForgotten.
     size_t ForgetSiteHistory(const std::string& site);
     // Forget This Site (#328, #426): every record the profile keeps about a
     // site (registrable domain) besides its history: protection choices,

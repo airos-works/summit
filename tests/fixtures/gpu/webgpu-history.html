@@ -1,0 +1,148 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Drawing WebGPU pictures</title>
+<style>
+body { margin: 0; background: #264; color: white; }
+canvas { display: block; width: 193px; height: 101px; }
+#pictures { background: black; display: grid; grid-template-columns: repeat(6, 130px); }
+#pictures canvas { width: 130px; height: 80px; }
+</style>
+<canvas width="193" height="101"></canvas>
+<div id="pictures"></div>
+<button hidden>Check retained pictures</button>
+<pre></pre>
+<script>
+// Keep older frames alive while the canvas is presented, resized and
+// reconfigured. Repeat with a worker or with synchronous reads.
+async function draw(options, page, transferred) {
+    const result = { checks: 0, images: 0, lost: 0, errors: [] };
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    const canvas = transferred || (page ? document.querySelector('canvas') : new OffscreenCanvas(193, 101));
+    let device, context, gl;
+    if (options.gl) {
+        gl = canvas.getContext(options.webgl1 ? 'webgl' : 'webgl2', {
+            preserveDrawingBuffer: true, premultipliedAlpha: !options.straight, alpha: !options.opaque
+        });
+        if (!gl)
+            throw new Error('No WebGL context');
+        canvas.addEventListener('webglcontextlost', event => {
+            event.preventDefault();
+            ++result.lost;
+        });
+    } else {
+        const adapter = await navigator.gpu.requestAdapter();
+        if (!adapter)
+            throw new Error('No WebGPU adapter');
+        device = await adapter.requestDevice();
+        device.addEventListener('uncapturederror', event => result.errors.push(event.error.message));
+        device.lost.then(() => ++result.lost);
+        context = canvas.getContext('webgpu');
+    }
+    const sample = new OffscreenCanvas(3, 3).getContext('2d', { willReadFrequently: true });
+    const retained = [];
+    function check(source, color, id) {
+        sample.clearRect(0, 0, 3, 3);
+        sample.drawImage(source, 0, 0, 3, 3);
+        const bytes = sample.getImageData(0, 0, 3, 3).data;
+        for (let i = 0; i < bytes.length; i += 4) {
+            ++result.checks;
+            const pixel = bytes.subarray(i, i + 4);
+            if (pixel.some((value, channel) => value !== color[channel]) && result.errors.length < 6)
+                result.errors.push(id + ' pixel ' + (i / 4) + ' expected ' + color + ' got ' + pixel);
+        }
+    }
+    for (let batch = 0; batch < 6; ++batch) {
+        const format = ['bgra8unorm', 'rgba8unorm', 'rgba16float'][batch % 3];
+        canvas.width = batch < 3 ? 193 : 257;
+        canvas.height = batch < 3 ? 101 : 127;
+        if (context)
+            context.configure({ device, format, alphaMode: batch % 2 ? 'opaque' : 'premultiplied' });
+        for (let n = 0; n < 12; ++n) {
+            const id = 12 * batch + n;
+            const color = [(id * 43 + 21) % 256, (id * 37 + 61) % 256, (id * 89 + 82) % 256, 255];
+            const opaque = gl ? options.opaque : batch % 2;
+            const input = color.slice();
+            if (options.translucent) {
+                // Multiples of three round-trip through 1/3 and 2/3
+                // alpha exactly. Also write alpha into opaque contexts.
+                const alpha = 85 * (1 + id % 3);
+                input[3] = alpha;
+                if (!opaque)
+                    color[3] = alpha;
+                for (let c = 0; c < 3; ++c) {
+                    color[c] -= color[c] % 3;
+                    input[c] = gl && options.straight ? color[c] : color[c] * color[3] / 255;
+                }
+            }
+            if (gl) {
+                gl.clearColor(...input.map(value => value / 255));
+                gl.clear(gl.COLOR_BUFFER_BIT);
+                if (gl.getError() !== gl.NO_ERROR)
+                    throw new Error('Failed to draw WebGL frame ' + id);
+            } else {
+                const encoder = device.createCommandEncoder();
+                encoder.beginRenderPass({ colorAttachments: [{
+                    view: context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store',
+                    clearValue: input.map(value => value / 255)
+                }] }).end();
+                device.queue.submit([encoder.finish()]);
+            }
+            if ((page || transferred) && !options.immediate) {
+                await frame();
+                await frame();
+            }
+            check(canvas, color, 'live ' + id);
+            if (n === 0 || n === 5 || n === 10) {
+                const image = await createImageBitmap(canvas);
+                retained.push({ id, color, image });
+                ++result.images;
+            }
+        }
+        if (context)
+            context.unconfigure();
+    }
+    if (page && options.hold) {
+        const button = document.querySelector('button');
+        button.hidden = false;
+        window.historyResult = result;
+        document.title = 'Holding pictures';
+        await new Promise(resolve => { button.onclick = resolve; });
+        button.hidden = true;
+    }
+    for (const { id, color, image } of retained) {
+        check(image, color, 'retained ' + id);
+        if (page) {
+            const output = document.createElement('canvas');
+            output.width = 130;
+            output.height = 80;
+            output.getContext('2d').drawImage(image, 0, 0, 130, 80);
+            document.querySelector('#pictures').append(output);
+        }
+        image.close();
+    }
+    return result;
+}
+function done(result) {
+    window.historyResult = result;
+    document.querySelector('pre').textContent = JSON.stringify(result, null, 2);
+    document.title = result.checks === 810 && result.images === 18 && !result.errors.length ? 'PASS' : 'FAIL';
+}
+const params = new URLSearchParams(location.search);
+const options = Object.fromEntries(['gl', 'webgl1', 'straight', 'opaque', 'translucent', 'hold', 'immediate'].map(key => [key, params.has(key)]));
+if (params.has('worker')) {
+    const script = `onmessage = ({data}) => (${draw.toString()})(data.options, false, data.canvas)
+        .then(result => postMessage(result), error => postMessage({ errors: [String(error)] }))`;
+    const url = URL.createObjectURL(new Blob([script], { type: 'text/javascript' }));
+    const worker = new Worker(url);
+    worker.onmessage = event => {
+        done(event.data);
+        worker.terminate();
+        URL.revokeObjectURL(url);
+    };
+    worker.onerror = event => done({ errors: [event.message] });
+    const canvas = options.gl ? document.querySelector('canvas').transferControlToOffscreen() : null;
+    worker.postMessage({ options, canvas }, canvas ? [canvas] : []);
+} else
+    draw(options, true)
+        .then(done, error => done({ errors: [String(error)] }));
+</script>

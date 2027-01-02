@@ -120,7 +120,7 @@ object KeyboardShortcuts {
     val key = placed(event)
     val shortcut = shortcuts.firstOrNull { it.keyCode == key && it.modifiers == modifiers } ?: return false
     val current = browser.selected
-    if (current != null && current.private && browser.privateLocked) return false
+    if (current != null && browser.hides(current)) return false
     if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
       if (shortcut.pageFirst && current != null && browser.pageHasFocus() &&
           browser.pageKeys.offer(current, WebView.characterOf(event)) { shortcut.run(browser) }) {

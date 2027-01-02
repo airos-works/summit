@@ -109,6 +109,7 @@ QGroupBox* webAppsGroup(QWidget* parent);
 QGroupBox* translationGroup(QWidget* parent);
 // Since Last Visit (docs/since-last-visit.md).
 QGroupBox* sinceLastVisitGroup(QWidget* parent);
+QGroupBox* watchedPagesGroup(QWidget* parent);
 // Preferences › General › Energy (#626, #640): Energy Saver's mode, unloading
 // unused tabs, sites kept awake and busy-tab warnings (Preferences.cpp).
 QGroupBox* energyGroup(QWidget* parent);
@@ -321,6 +322,8 @@ public:
         std::function<void(bool, bool)> answer) override;
     void notice(const std::string&) override;
     void searchSuggestionsArrived(const std::vector<summit::Suggestion>&) override;
+    void askPageWatch(summit::desktop::Tab&) override;
+    void confirmChoice(const std::string& title, const std::string& text, const std::string& button, std::function<void()> yes) override;
     void actionNotice(const std::string&, std::vector<summit::desktop::WindowDelegate::NoticeAction>) override;
     void offerUndo(const std::string&, std::function<void()> undo) override;
     void offerUndoClose(const std::string&) override;
@@ -395,6 +398,7 @@ public:
     // Shortcuts lists those).
     // Whether the page gets this press first; the caller lets it through.
     bool offerKey(const QKeyEvent&);
+    void runShiftedEqual(const std::string& command) { runCommandById(command); } // see ExtensionShortcutFilter
     bool hasShortcutCommand(std::string_view id) const { return shortcutAction(id); }
     // Website colours, Page Tweaks, media and call cards (BrowserWindowLook.cpp).
     void websiteColorChanged() override;
@@ -554,6 +558,21 @@ private:
     void showPinPanel(QToolButton* anchor, const std::string& folder);
     bool pinTileEvent(QObject*, QEvent*);
     bool pinDropEvent(QObject*, QEvent*);
+    static std::string draggedPin(const QMimeData*);
+    void showPinFolder(const std::string& id) override;
+    QMenu* m_mainWindowSpaces = nullptr;
+    QActionGroup* m_sidebarSides = nullptr;
+    void askSpace(); // Move Tab to Space, as a command
+    void renamePin(const std::string& id);
+    // A name edited in its row (#1359): a field at place() in a widget. done:
+    // with what was typed, when it was changed.
+    void editName(QWidget* in, std::function<QRect()> place, const std::string& value, const std::string& own, const QString& says,
+        std::function<void(const std::string&)> done);
+    void endName(bool keep);
+    void placeNameSoon();
+    struct NameEdit;
+    struct NameEditDeleter { void operator()(NameEdit*) const; };
+    std::unique_ptr<NameEdit, NameEditDeleter> m_name;
     summit::desktop::Tab* draggedPinTab(const QMimeData*);
     std::optional<summit::desktop::Window::PinCommand> pinDropAt(QWidget* over, QPoint point, const std::string& pin, const summit::desktop::Tab*, bool show);
     void markPinDrop(const QRect& line, const std::string& into);
@@ -598,6 +617,9 @@ private:
     QDeadlineTimer m_revealing; // the rows may still get their places
     void updateTab(summit::desktop::Tab&);
     std::string updateSuggestions(const QString& text, bool complete);
+    void fillReaderMenu(QMenu*); // how its articles look (#1366)
+    void removeSuggestionRow(const QListWidgetItem&);
+    void showSuggestionMenu(const QListWidgetItem&, const QPoint& place);
     void acceptSuggestion();
     void hideSuggestions();
     void placeSuggestions();
@@ -711,6 +733,7 @@ private:
     void editSpaceTheme(const std::string& id); // SpaceThemes.cpp
     QWidget* m_spaceFoot = nullptr;
     QWidget* m_spaceMarks = nullptr;
+    std::string m_spaceShape; // what the marks were last made for
     QMenu* m_spacesMenu = nullptr;
     QAction* m_nextSpace = nullptr;
     QAction* m_previousSpace = nullptr;

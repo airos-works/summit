@@ -196,7 +196,7 @@ open class MainActivity : ComponentActivity() {
 
   private fun cycleTabs(event: KeyEvent): Boolean {
     val current = browser.selected
-    if (current == null || (current.private && browser.privateLocked)) {
+    if (current == null || browser.hides(current)) {
       cycleOrder = longArrayOf()
       return false
     }
@@ -241,7 +241,10 @@ open class MainActivity : ComponentActivity() {
 
   override fun onUserInteraction() {
     super.onUserInteraction()
-    if (::browser.isInitialized) browser.lastInput = android.os.SystemClock.uptimeMillis()
+    if (::browser.isInitialized) {
+      browser.lastInput = android.os.SystemClock.uptimeMillis()
+      browser.spaceLocks.used()
+    }
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -345,7 +348,7 @@ open class MainActivity : ComponentActivity() {
     browser.leftForResult = false
     if (app == null) {
       val opensPage = savedInstanceState == null && intent?.action in
-        setOf(Intent.ACTION_VIEW, Intent.ACTION_WEB_SEARCH, Intent.ACTION_SEND) + HomeScreen.actions
+        setOf(Intent.ACTION_VIEW, Intent.ACTION_WEB_SEARCH, Intent.ACTION_SEND, Intent.ACTION_PROCESS_TEXT) + HomeScreen.actions
       browser.restoreSession(openHome = !opensPage)
       if (savedInstanceState == null) handleIntent(intent)
     }
@@ -457,13 +460,14 @@ open class MainActivity : ComponentActivity() {
 
   /**
    * Private tabs on screen (#479): the window is secure (no screenshots or screen recording, a blank picture in Recents),
-   * as Chrome, Firefox and Brave do, unless Settings allows screenshots of private tabs.
+   * as Chrome, Firefox and Brave do, unless Settings allows screenshots of private tabs. Of a space with a lock (#1377)
+   * Recents has no picture.
    */
-  private fun setPrivateShown(shown: Boolean) {
+  private fun setPrivateShown(shown: Boolean, guarded: Boolean) {
     val secure = shown && !works.airos.summit.browser.AndroidSettings.flag(this, works.airos.summit.browser.AndroidSettings.PRIVATE_SCREENSHOTS)
     if (secure) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-    setRecentsScreenshotEnabled(!secure)
+    setRecentsScreenshotEnabled(!secure && !guarded)
   }
 
   /** Pages in fullscreen (video, games) get the whole screen, system bars included. */
@@ -535,10 +539,17 @@ open class MainActivity : ComponentActivity() {
       intent.removeExtra(works.airos.summit.browser.CallService.SHOW_TAB)
       return browser.callMicrophone.showTab()
     }
+    if (intent.action == works.airos.summit.browser.PageWatch.SHOW) {
+      intent.getStringExtra(works.airos.summit.browser.PageWatch.KEY)?.let(browser.pageWatch::open)
+      intent.removeExtra(works.airos.summit.browser.PageWatch.KEY)
+      return
+    }
     if (intent.action in HomeScreen.actions) return browser.openEmptyTab(private = intent.action == HomeScreen.NEW_PRIVATE_TAB)
     val text = when (intent.action) {
       Intent.ACTION_VIEW -> intent.dataString
       Intent.ACTION_WEB_SEARCH -> intent.getStringExtra(SearchManager.QUERY)
+      // Selected in another app (#1374).
+      Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.trim()
       Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let(::sharedAddress)
       else -> null
     } ?: return

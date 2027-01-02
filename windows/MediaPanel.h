@@ -9,7 +9,7 @@ namespace summit::win {
 void systemMediaChanged();
 bool systemMediaAwake(const Tab&);
 void endSystemMedia();
-
+std::wstring clockText(double seconds);
 
 // Media Controls (docs/browser-ui.md): what plays, or was paused, in the
 // tabs of a window. The player of a tab is found and driven by the shared

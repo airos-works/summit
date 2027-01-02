@@ -1,0 +1,66 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<style>
+main { width: 540px; font: 16px/24px sans-serif; overflow-wrap: anywhere }
+section { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center }
+aside { width: max-content }
+i { display: inline-block; width: 40px; height: 10px }
+</style>
+<main><aside></aside></main>
+<script>
+"use strict";
+const main = document.querySelector("main");
+const reference = document.querySelector("aside");
+function check(actual, expected, message) {
+    if (actual !== expected)
+        throw new Error(message + " expected " + expected + " got " + actual);
+}
+try {
+    // Each level used to repeat both intrinsic sizing passes of its child
+    // for every contribution query. Six levels already time out on a few cards.
+    for (let i = 0; i < 3; ++i) {
+        let parent = main;
+        for (let level = 0; level < 6; ++level)
+            parent = parent.appendChild(document.createElement("section"));
+        parent.appendChild(document.createElement("div")).textContent = "Sideboard in walnut " + i;
+    }
+    for (const item of main.querySelectorAll("div")) {
+        reference.textContent = item.textContent;
+        check(item.offsetWidth, reference.offsetWidth, "centered title");
+        check(item.offsetHeight, 24, "single line");
+    }
+
+    const title = main.querySelector("div");
+    title.textContent = reference.textContent = "Oak";
+    check(title.offsetWidth, reference.offsetWidth, "changed text");
+    title.style.minWidth = "150px";
+    check(title.offsetWidth, 150, "minimum width");
+    title.style.minWidth = "";
+    title.textContent = reference.textContent = "Sideboard in walnut";
+    main.style.width = "60px";
+    check(title.offsetWidth, 60, "narrow grid");
+    if (title.offsetHeight <= 24)
+        throw new Error("title did not wrap");
+    main.style.width = "540px";
+    check(title.offsetWidth, reference.offsetWidth, "restored width");
+
+    const grid = document.body.appendChild(document.createElement("section"));
+    grid.style.gridTemplateColumns = "minmax(min-content, max-content)";
+    grid.innerHTML = "<div><i></i><wbr><i></i></div>";
+    grid.style.width = "min-content";
+    check(grid.offsetWidth, 40, "minimum contribution");
+    grid.style.width = "max-content";
+    check(grid.offsetWidth, 80, "maximum contribution");
+
+    // A definite row can determine the inline size through an aspect ratio.
+    grid.innerHTML = '<div style="height:100%; aspect-ratio:2"></div>';
+    grid.style.gridTemplateRows = "30px";
+    check(grid.offsetWidth, 60, "first row size");
+    grid.style.gridTemplateRows = "50px";
+    check(grid.offsetWidth, 100, "changed row size");
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>

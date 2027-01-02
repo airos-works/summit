@@ -59,6 +59,17 @@ Evaluate evaluateInWorld()
 
 bool ownWorlds() { return evaluateInWorld(); }
 
+void askHidden(WKPageRef page, const wchar_t* world, std::string_view expression, std::function<void(std::optional<std::string>)> done)
+{
+    using Done = std::function<void(std::optional<std::string>)>;
+    const auto evaluate = evaluateInWorld();
+    if (!evaluate || !page) return done(std::nullopt);
+    evaluate(page, wkString(world).get(), wkString(wide(expression)).get(), new Done(std::move(done)), [](WKTypeRef result, WKErrorRef error, void* data) {
+        const std::unique_ptr<Done> done(static_cast<Done*>(data));
+        (*done)(error || !result || WKGetTypeID(result) != WKStringGetTypeID() ? std::nullopt : std::optional(utf8(string(static_cast<WKStringRef>(result)))));
+    });
+}
+
 void askWorld(Tab& tab, const wchar_t* world, std::string_view expression, PageAnswer done)
 {
     const auto evaluate = evaluateInWorld();

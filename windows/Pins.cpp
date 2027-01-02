@@ -1,5 +1,7 @@
 #include "Browser.h"
+#include "Containers.h"
 #include "MainThread.h"
+#include "core/SpaceLock.h"
 #include "core/Pins.h"
 #include "core/TabOrganizer.h"
 #include <algorithm>
@@ -18,7 +20,7 @@ namespace summit::win {
 void Application::loadPins()
 {
     if (!PinsWanted()) return;
-    LoadPins(profile, {});
+    LoadPins(profile, [this](uint32_t id) { return containerName(id); });
     pinsShown = profile.pins;
     placedShown = placedPins();
 }
@@ -35,7 +37,7 @@ void Application::lightPins()
 
 void Application::fitPins()
 {
-    if (PinsWanted() && profile.pinsKept) WindowsForSaving(profile.windows, profile.pins, spaces(), {});
+    if (PinsWanted() && profile.pinsKept) WindowsForSaving(profile.windows, profile.pins, spaces(), [this](const std::string& name) { return containerNumber(name); });
 }
 
 const std::vector<PlacedPin>& Application::placedPins() const
@@ -64,7 +66,7 @@ void Application::openStartPins(Window& window)
     for (const auto& pin : std::exchange(startPins, {}))
         if (auto* made = window.usePin(pin)) {
             if (std::exchange(show, false)) window.selectTab(made->id);
-            else if (!(profile.restoreSession && profile.startUnloaded) && made->unloaded()) made->load();
+            else if (!(profile.restoreSession && profile.startUnloaded) && made->unloaded() && !made->lockedAway()) made->load();
         }
 }
 
@@ -73,6 +75,7 @@ void Application::pinsChanged()
     if (!PinsWanted()) return;
     placed.reset();
     pinSpaces.reset();
+    if (containers) containers->findAgain();
     if (profile.pins == pinsShown && placedPins() == placedShown) return;
     pinsShown = profile.pins;
     placedShown = placedPins();
@@ -141,7 +144,7 @@ std::vector<int64_t> Window::listedKeys() const
     std::vector<int64_t> keys;
     if (pinsOn())
         for (const auto& each : app.placedPins())
-            if ((each.space == kFavorites || each.space == activeSpace().id) && !each.pin.folder) keys.push_back(pinKey(each.id));
+            if ((each.space == kFavorites || each.space == activeSpace().id) && !each.pin.folder && spacelock::MayShow(app.profile, each)) keys.push_back(pinKey(each.id));
     for (const auto* item : stripTabs())
         if (std::ranges::find(keys, item->id) == keys.end()) keys.push_back(item->id);
     return keys;
@@ -235,7 +238,7 @@ void Window::tidyPins()
             if (window->hwnd != hwnd) continue;
             window->tidyingPins = false;
             GUITHREADINFO state { sizeof(state) };
-            const bool busy = window->drag.key || !IsWindowEnabled(hwnd)
+            const bool busy = window->drag.key || window->rowName || !IsWindowEnabled(hwnd)
                 || (GetGUIThreadInfo(GetCurrentThreadId(), &state) && state.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE));
             if (busy || window->closing || window->tabs.empty()) return;
             std::vector<int64_t> unused;
@@ -274,6 +277,8 @@ Tab* Window::makePinTab(const std::string& id)
     pinNumbers.erase(id);
     auto& added = tabs.emplace_back(std::make_unique<Tab>(*this, PageRecord { pin.url, pin.pageTitle.empty() ? PinLabel(pin) : pin.pageTitle }, number));
     added->pin = id;
+    added->container = app.containerOfPin(id);
+    added->placed = true;
     added->pinTarget = pin.url;
     added->pinTitle = pin.title;
     strip.Insert(number, strip.PinnedCount());
@@ -331,6 +336,7 @@ std::vector<Window::PinRow> Window::pinRowsOf(const std::string& space, const st
     }
     std::vector<PinRow> rows;
     for (const auto& each : PinRows(placed, space, closed, selected)) {
+        if (!spacelock::MayShow(app.profile, each)) continue;
         const auto& pin = each.pin;
         PinRow row;
         row.id = each.id;
@@ -341,6 +347,7 @@ std::vector<Window::PinRow> Window::pinRowsOf(const std::string& space, const st
         row.icon = pin.icon;
         row.color = pin.color;
         row.url = pin.url;
+        row.container = app.containerOfPin(each.id);
         row.title = wide(PinLabel(pin));
         if (const auto found = open.find(each.id); found != open.end()) {
             row.tab = found->second;
@@ -434,11 +441,16 @@ bool Window::pinTab(Tab& target, bool on, const std::string& where)
         showToast(L"A tab off the record can’t be pinned.");
         return false;
     }
+    if (target.containerMissing()) {
+        showToast(L"A tab whose container is missing can’t be pinned.");
+        return false;
+    }
     Pin pin;
     pin.url = target.record.url;
     if (target.httpStatus < 400) pin.pageTitle = target.record.title;
     // (An agent or an extension may pin one that is not on show.)
     pin.space = !where.empty() ? where : inSpace(target, activeSpace().id) ? activeSpace().id : spaceOf(target).id;
+    pin.container = app.containerName(target.container);
     std::string made;
     auto tried = app.profile.pins;
     if (AddPin(tried, app.spaces(), pin).empty()) {
@@ -497,7 +509,7 @@ std::string Window::pinOfClosed(const ClosedPlace& place) const
 {
     std::set<std::string> open;
     for (const auto& item : tabs) if (!item->pin.empty()) open.insert(item->pin);
-    return PinOfClosed(app.profile.pins, app.spaces(), place, {}, open);
+    return PinOfClosed(app.profile.pins, app.spaces(), place, [this](uint32_t number) { return app.containerName(number); }, open);
 }
 
 // False: nothing changed.
@@ -521,6 +533,8 @@ bool Window::pinCommand(const PinCommand& command)
         if (pin.empty() || !(target = usePin(pin))) return false;
         const auto id = target->id;
         pinTab(*target, false);
+        // The drag may have come from the sidebar of another space (#1360).
+        if (auto* moved = findTab(id)) moved->space = here;
         const auto* before = strip.Find(command.beforeTab);
         strip.Drop(id, before ? strip.Index(before->id) : strip.tabs.size(), before ? before->group : 0);
         follow();

@@ -2,8 +2,10 @@
 // Arc's sidebar file (#827, #1039): its spaces, favorites, pinned tabs in
 // their folders and open tabs, as Summit's own. The file is
 // StorableSidebar.json, which Arc keeps on Macs and on Windows; the user can
-// bring it from another computer. No toolkit types.
+// bring it from another computer. Or the list of links that Arc exports for
+// people (#1364), "Arc Data Export.md". No toolkit types.
 #include "Pins.h"
+#include "SpaceTheme.h"
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -27,6 +29,7 @@ struct SidebarSpace {
     std::string id, name;
     std::string icon;    // an emoji, or empty
     std::string color;   // one of the names that Space::color has, or empty
+    std::optional<SpaceTheme> theme; // its gradient
     std::string profile; // the folder of Arc's profile: "Default", "Profile 1"
     std::vector<SidebarNode> pinned, open;
     size_t left = 0; // things in it that are no page: notes, easels
@@ -40,17 +43,24 @@ struct Sidebar {
     std::vector<SidebarSpace> spaces;                  // in Arc's order
     std::vector<SidebarNode> loose; // open tabs for the space on show (ChooseSidebar)
     size_t over = 0; // entries behind the last one that is read
+    // From the list of links: everything is in `pinned`, and the window says
+    // kListNote and offers SidebarChoice::asOpen.
+    bool list = false;
     size_t deep = 0; // folders in too many others: what they hold is in the one around them
 };
 constexpr const char* kSidebarFile = "StorableSidebar.json";
+constexpr const char* kSidebarList = "Arc Data Export.md";
+constexpr const char* kListNote = "This file doesn’t tell favorites, pinned tabs and open tabs apart. They come as pinned tabs, unless you choose open tabs.";
 // Where to find the file, for the window that asks for it.
 constexpr const char* kSidebarPlaceOnMac = "On a Mac: Library/Application Support/Arc in your home folder";
 constexpr const char* kSidebarPlaceOnWindows = "On Windows: %LOCALAPPDATA%\\Packages, a folder that starts with TheBrowserCompany.Arc, then LocalCache\\Local\\Arc";
 constexpr uintmax_t kMaxSidebarFile = 32 * 1024 * 1024;
 
-// Nothing when it is no such file. ReadSidebarFile may run on any thread.
+// Nothing when it is no such file; `error` then says why, in a sentence.
+// ReadSidebarFile takes either file and may run on any thread.
 std::optional<Sidebar> ParseSidebar(std::string_view text);
-std::optional<Sidebar> ReadSidebarFile(const std::filesystem::path& file);
+std::optional<Sidebar> ParseSidebarList(std::string_view markdown, std::string* error = nullptr);
+std::optional<Sidebar> ReadSidebarFile(const std::filesystem::path& file, std::string* error = nullptr);
 
 // What the user can choose from, before anything is stored.
 struct SidebarContents {
@@ -77,9 +87,17 @@ SidebarContents ListSidebar(const Sidebar& sidebar, const SpaceMap& mine);
 struct SidebarChoice {
     std::set<std::string> profiles; // Arc's, by their folder
     bool favorites = true, spaces = true, open = true;
+    bool asOpen = false; // Sidebar::list: open tabs instead of pinned ones, without the folders
 };
 // Only that. Open tabs without the spaces go into the space on show.
 Sidebar ChooseSidebar(const Sidebar& sidebar, const SidebarChoice& choice);
+
+// Arc's profiles after the first that spaces here would be new for. When the
+// person wants it, the front end makes a container for each and gives them to
+// StoreSidebar. Only new spaces get one: a space of the user's own keeps its
+// sign-ins. Favorites belong to no space and get none.
+std::vector<std::string> ProfilesForContainers(const Sidebar& sidebar, const SpaceMap& mine);
+using ProfileContainers = std::map<std::string, uint32_t>;
 
 struct StoredSidebar {
     SpaceMap spaces; // what was added, for Undo
@@ -104,7 +122,7 @@ constexpr size_t kMaxSidebarTabs = 500; // open tabs of one import
 using OpenAddresses = std::set<std::pair<std::string, std::string>>;
 OpenAddresses TabsOpenIn(const Profile& profile);
 StoredSidebar StoreSidebar(Profile& profile, const Sidebar& sidebar, const OpenAddresses& open = {}, const std::string& shown = {},
-    size_t room = kMaxSidebarTabs);
+    size_t room = kMaxSidebarTabs, const ProfileContainers& containers = {});
 // Takes the spaces and pins out again, except those changed or used since.
 bool UndoSidebar(Profile& profile, const StoredSidebar& stored);
 }

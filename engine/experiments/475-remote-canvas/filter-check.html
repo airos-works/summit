@@ -1,0 +1,115 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Checking canvas reads</title>
+<pre></pre>
+<script>
+// Leave canvas protection enabled. The two canvases have the same
+// origin and salt. Compare with a local reference, or use ?peer for
+// two accelerated canvases. The first read grows the mapping when
+// needed and the second canvas can reuse it with the same input.
+function check(create, alpha, peer) {
+    const errors = [];
+    let checks = 0, pixels = 0, changed = 0;
+    function compare(what, a, b) {
+        ++checks;
+        pixels += a.length / 4;
+        let wrong = 0;
+        let first = -1;
+        for (let i = 0; i < a.length; ++i) {
+            if (a[i] !== b[i]) {
+                ++wrong;
+                if (first === -1)
+                    first = i;
+            }
+        }
+        if (wrong && errors.length < 8)
+            errors.push([what, wrong, first, a[first], b[first]]);
+    }
+    const retained = [];
+    for (const [w, h] of [[769, 395], [1171, 547], [557, 331]]) {
+        const reference = create(w, h).getContext('2d', { willReadFrequently: !peer });
+        const remote = create(w, h).getContext('2d');
+        const source = create(w, h);
+        const brush = source.getContext('2d', { willReadFrequently: true });
+        const original = brush.createImageData(w, h);
+        // CPU and GPU Skia can round in opposite directions when a
+        // colour lies half way between two premultiplied byte values.
+        // Keep the local comparison clear of ties for alpha 252..255.
+        // Two accelerated canvases can use all 256 channel values.
+        function channel(n) {
+            return peer ? n & 255 : [8, 80, 144, 224][(n >> 5) & 3] + (n & 23);
+        }
+        for (let i = 0, n = 1357; i < original.data.length; i += 4) {
+            n = (Math.imul(n, 1664525) + 1013904223) >>> 0;
+            original.data[i] = channel(n >> 24);
+            original.data[i + 1] = channel(n >> 16);
+            original.data[i + 2] = channel(n >> 8);
+            original.data[i + 3] = alpha && (n & 4) ? 0 : 255;
+        }
+        brush.putImageData(original, 0, 0);
+        for (const ctx of [reference, remote])
+            ctx.fillStyle = ctx.createPattern(source, 'repeat');
+        const full = [0, 0, w, h];
+        for (const [label, dirty, read] of [
+            ['full', full, full],
+            ['part', [19, 31, 451, 223], [3, 17, 493, 243]],
+            ['edge', [-12, h - 180, w, 220], [-9, h - 200, w + 32, 233]],
+            ['point', full, [w - 4, h - 7, 1, 1]],
+            ['again', full, full]
+        ]) {
+            for (const ctx of [reference, remote]) {
+                // Start partial draws from the original alpha values.
+                // Applying noise repeatedly to their antialiased bounds
+                // could otherwise introduce new rounding ties.
+                if (dirty !== full)
+                    ctx.putImageData(original, 0, 0);
+                ctx.clearRect(...dirty);
+                ctx.fillRect(...dirty);
+            }
+            const expected = reference.getImageData(...read).data;
+            const first = remote.getImageData(...read);
+            compare(label, first.data, expected);
+            if (label === 'full') {
+                for (let i = 0; i < first.data.length; i += 4) {
+                    if (first.data[i + 3] && first.data[i] !== original.data[i])
+                        ++changed;
+                }
+            }
+            retained.push(first);
+            first.data.fill(7);
+            compare('private', remote.getImageData(...read).data, expected);
+        }
+        for (const ctx of [reference, remote]) {
+            ctx.clearRect(0, 0, w, h);
+            ctx.putImageData(original, 0, 0);
+            ctx.fillRect(3, 6, 485, 251);
+        }
+        compare('put', remote.getImageData(...full).data, reference.getImageData(...full).data);
+    }
+    for (const image of retained)
+        compare('retained', image.data, new Uint8ClampedArray(image.data.length).fill(7));
+    return { checks, pixels, changed, errors };
+}
+function done(result) {
+    window.filterResult = result;
+    document.querySelector('pre').textContent = JSON.stringify(result, null, 2);
+    document.title = result.checks === 48 && !result.errors.length ? 'PASS' : 'FAIL';
+}
+const options = new URLSearchParams(location.search);
+const alpha = options.has('alpha');
+const peer = options.has('peer');
+if (options.has('worker')) {
+    const code = check.toString() + ';postMessage(check((w,h) => new OffscreenCanvas(w,h),' + alpha + ',' + peer + '));';
+    const url = URL.createObjectURL(new Blob([code], {type:'text/javascript'}));
+    const worker = new Worker(url);
+    worker.onmessage = event => { done(event.data); worker.terminate(); };
+    worker.onerror = event => done({error: event.message});
+    URL.revokeObjectURL(url);
+} else {
+    try {
+        done(check((width, height) => Object.assign(document.createElement('canvas'), {width, height}), alpha, peer));
+    } catch (e) {
+        done({error: String(e)});
+    }
+}
+</script>

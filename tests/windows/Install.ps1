@@ -211,6 +211,17 @@ try {
         }
     }
     & "$PSScriptRoot\FirstSetup.ps1" -Summit "$install\Summit.exe"
+    . "$PSScriptRoot\Windows.ps1"
+    $browser = $null
+    try {
+        & python (Join-Path $PSScriptRoot '..\browser\webcheck.py') --windows "$install\Summit.exe"
+        $websiteStatus = $LASTEXITCODE
+        $browser = Wait-ForBrowser "$install\Summit.exe"
+        if ($websiteStatus -ne 0) { throw 'Website checks failed.' }
+        Close-Browser 'the website checks'
+    } finally {
+        if ($browser -and !$browser.HasExited) { $browser.Kill() }
+    }
     & "$PSScriptRoot\Upload.ps1" -Summit "$install\Summit.exe" -Server $server -Log $log
 } finally {
     $env:PATH = $path

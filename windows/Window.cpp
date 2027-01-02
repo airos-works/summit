@@ -20,8 +20,10 @@
 #include "DownloadPanel.h"
 #include "TabCards.h"
 #include "Palette.h"
+#include "core/SpaceLock.h"
 #include "core/OwnConnections.h"
 #include "core/Shortcuts.h"
+#include "Containers.h"
 #include "Extensions.h"
 #include "ExtensionSidebar.h"
 #include "ExtensionCommands.h"
@@ -45,6 +47,7 @@
 #include "SignIn.h"
 #include "core/PageAddress.h"
 #include "MainThread.h"
+#include "PageWatches.h"
 #include <WebKit/WKFindOptions.h>
 #include <WebKit/WKInspector.h>
 
@@ -193,16 +196,32 @@ bool Window::create(const WindowSession* session)
         std::vector<int64_t> ids;
         for (size_t i = 0; i < session->tabs.size(); ++i) {
             auto& added = tabs.emplace_back(std::make_unique<Tab>(*this, session->tabs[i]));
+            if (std::exchange(added->record.byForgetting, false)) added->quiet.Begin();
             if (spacesOn()) {
                 // One that came to the session just now, or was closed in a
                 // space that is gone: into the one on show.
                 const bool known = i < session->tabSpaces.size() && !added->record.closedPlace;
-                added->space = known ? SpaceAfterChange(list, spaceAt(i)) : HasSpace(list, spaceAt(i)) ? spaceAt(i) : shown;
+                added->space = known ? spacelock::HasLock(app.profile, spaceAt(i)) ? spaceAt(i) : SpaceAfterChange(list, spaceAt(i)) : HasSpace(list, spaceAt(i)) ? spaceAt(i) : shown;
                 if (i < session->pinned && i < session->pinIDs.size()) added->pin = session->pinIDs[i];
             }
             added->pinTarget = session->PinTarget(i);
             added->pinTitle = session->PinTitle(i);
             if (i < session->lastUsed.size() && session->lastUsed[i] > 0) added->lastUsed = session->lastUsed[i];
+            // Without a last use and a title (session()): its site had not answered.
+            if ((i < session->lastUsed.size() && session->lastUsed[i] > 0) || !added->record.title.empty() || added->record.closedPlace)
+                added->answeredURL = added->record.url;
+            if (!privateMode) {
+                const auto& place = added->record.closedPlace;
+                const auto id = place ? place->container : i < session->containers.size() ? session->containers[i] : 0;
+                // Kept where there are no containers: its page does not come with other cookies (withoutContainer).
+                // Also where it is missing from the list (containerMissing).
+                added->container = id;
+                // (An older version opened a pin without its container.)
+                if (app.containers) added->container = app.containers->ofPinTab(*added);
+                if (app.containers && !app.containers->find(id) && !added->containerMissing()) added->container = 0;
+                // A page that comes back is not moved by a site's rule.
+                added->placed = place || !added->record.sessionState.empty();
+            }
             ids.push_back(added->id);
         }
         strip.Load(*session, ids);
@@ -217,7 +236,18 @@ bool Window::create(const WindowSession* session)
         tabs.front()->space = newTabSpace();
         strip.Insert(tabs.front()->id, 0);
     }
-    const auto start = session ? std::min(session->selected, tabs.size() - 1) : 0;
+    auto start = session ? std::min(session->selected, tabs.size() - 1) : 0;
+    if (spacesOn() && !spacelock::MayShow(app.profile, activeSpace().id)) space = app.openSpace();
+    if (tabs[start]->lockedAway() || !inSpace(*tabs[start], activeSpace().id)) {
+        // Each start begins locked (#1377): another space, without its page loaded.
+        const auto other = std::ranges::find_if(tabs, [&](const auto& item) { return !item->lockedAway() && inSpace(*item, activeSpace().id); });
+        start = size_t(other - tabs.begin());
+        if (other == tabs.end()) {
+            tabs.push_back(std::make_unique<Tab>(*this, PageRecord {}));
+            tabs.back()->space = activeSpace().id;
+            strip.Insert(tabs.back()->id, start);
+        }
+    }
     if (app.profile.tabPreferences.shareAcrossWindows && !privateMode && !tor && !compact && webApp.empty()) {
         active = start;
         app.share(*this, !session);
@@ -244,8 +274,13 @@ WindowSession Window::session() const
         // A pin that went off the record is at its own page again.
         if (value.url.empty() && !item->pin.empty() && pinsOn()) value.url = item->pinTarget;
         if (value.url.empty()) value.url = "summit:home";
+        // create() reads these as: its site has not answered.
+        const bool waits = owner && !owner->unrecorded() && owner->answeredPage().url != owner->record.url;
+        if (waits) value.title.clear();
+        value.byForgetting = owner && !owner->unrecorded() && owner->quiet.Quiet();
         result.tabs.push_back(std::move(value));
-        result.lastUsed.push_back(item->lastUsed);
+        result.lastUsed.push_back(waits ? 0 : item->lastUsed);
+        result.containers.push_back(item->container);
         if (result.pinTargets.size() < result.pinned) {
             result.pinTargets.push_back(item->unrecorded() && !privateMode ? std::string() : item->pinTarget);
             result.pinTitles.push_back(item->pinTitle);
@@ -292,7 +327,16 @@ void Window::insertTab(std::unique_ptr<Tab> created, Tab* opener)
         index = strip.Index(opener->id) + 1;
         group = strip.Find(opener->id)->group;
         while (index < tabs.size() && tabs[index]->opener == opener->id && (tabs[index]->space == created->space || strip.Find(tabs[index]->id)->pinned)) ++index;
-    } else if (app.profile.tabPreferences.newTabsNextToCurrent && tab()) index = active + 1;
+    } else if (tab()) {
+        using Place = Profile::TabPreferences::Place;
+        const auto place = app.profile.tabPreferences.NewTabPlace();
+        // In the group of the tab on show, at that end of it (#1372).
+        const auto* entry = app.profile.tabPreferences.newTabsInGroup && spaceOf(*tab()).id == ResolveSpace(app.spaces(), created->space).id ? strip.Find(tab()->id) : nullptr;
+        if (entry && !entry->pinned && (group = entry->group))
+            index = place == Place::Next ? active + 1 : strip.Index(place == Place::Top ? strip.Members(group).front() : strip.Members(group).back()) + (place == Place::End);
+        else if (place == Place::Next) index = active + 1;
+        else if (place == Place::Top) index = 0; // below the pins
+    }
     // Not between the tabs of a split view.
     while (index > 0 && index < tabs.size() && tilingOf(tabs[index]->id) && tilingOf(tabs[index]->id) == tilingOf(tabs[index - 1]->id)) ++index;
     auto* added = created.get();
@@ -309,11 +353,14 @@ void Window::insertTab(std::unique_ptr<Tab> created, Tab* opener)
     app.publish(*this);
 }
 
-Tab* Window::open(PageRecord data, bool activate, WKPageConfigurationRef config, Tab* opener)
+Tab* Window::open(PageRecord data, bool activate, WKPageConfigurationRef config, Tab* opener, std::optional<uint32_t> container)
 {
+    const bool back = !!data.closedPlace;
+    if (!container) container = back ? data.closedPlace->container : opener ? opener->container : 0;
+    if (privateMode) container = 0;
     if (compact && !tabs.empty()) {
         if (auto& home = tabHome(); &home != this) {
-            auto* opened = home.open(std::move(data), activate, config, opener);
+            auto* opened = home.open(std::move(data), activate, config, opener, container);
             if (activate) {
                 if (IsIconic(home.hwnd)) ShowWindow(home.hwnd, SW_RESTORE);
                 SetForegroundWindow(home.hwnd);
@@ -323,6 +370,14 @@ Tab* Window::open(PageRecord data, bool activate, WKPageConfigurationRef config,
     }
     auto created = std::make_unique<Tab>(*this, std::move(data));
     auto* added = created.get();
+    if (*container) {
+        added->container = *container;
+        if (app.containers && !app.containers->find(*container) && !added->containerMissing()) added->container = 0;
+    }
+    added->placed = back;
+    // A closed tab, or a copy of another.
+    if (added->record.closedPlace) added->answeredURL = added->record.url;
+    else if (opener && !added->record.sessionState.empty()) added->answeredURL = opener->answeredURL;
     insertTab(std::move(created), opener);
     if (opener) added->joinVisit(*opener, added->record.url, config);
     if (config) added->create(config);
@@ -336,7 +391,7 @@ Tab* Window::open(PageRecord data, bool activate, WKPageConfigurationRef config,
         if (opener && !config) added->load();
         layout();
         invalidate();
-        if (tabsAway()) showToast(L"Opened in the background: " + wide(DisplayText(added->record.title.empty() ? added->record.url : added->record.title, 80)));
+        if (tabsAway() && !added->lockedAway()) showToast(L"Opened in the background: " + wide(DisplayText(added->record.title.empty() ? added->record.url : added->record.title, 80)));
     }
     dropBlank();
     if (!privateMode) app.schedule();
@@ -364,6 +419,13 @@ void Window::questionOver()
 void Window::select(size_t index)
 {
     if (index >= tabs.size()) return;
+    if (tabs[index]->lockedAway()) {
+        const auto* pin = app.placeOfPin(tabs[index]->pin);
+        const auto to = pin ? pin->space : tabs[index]->space;
+        return showToast(L"That tab is in the space “" + wide(DisplayText(ResolveSpace(app.spaces(), to).space.name, 60)) + L"”, which is locked.", L"Unlock", [this, key = tabs[index]->id, to] {
+            unlockSpace(to, [key](Window& window) { window.selectTab(key); });
+        });
+    }
     dismiss();
     if (tab() && index != active) {
         finishSwipe(false);
@@ -445,6 +507,7 @@ void Window::navigate(std::string url)
 {
     dismiss();
     closeFind();
+    if (url == kArchivePage && privateMode) return showToast(L"Recently cleaned tabs are in ordinary windows.");
     if (url == "summit:history") { showHistory(); return; }
     if (url.starts_with("summit:") && url != "summit:home" && !BookmarkPages::is(url) && !pagesource::is(url)) {
         showMessage(hwnd, L"This Summit page is unavailable on Windows.", L"Summit", MB_ICONINFORMATION);
@@ -456,6 +519,7 @@ void Window::navigate(std::string url)
     showSite();
     palette->leaveSite();
     app.typedWatch.Closed(tab()->id);
+    tab()->quiet.Starts(true);
     tab()->navigate(std::move(url));
     if (tab()->child) tab()->focus();
     chrome();
@@ -661,7 +725,7 @@ void Window::command(unsigned id)
     if (compact)
         switch (id) {
         // For the tabs of the browser window.
-        case UndoClose: case TabList: case VerticalTabs: case SidebarCollapse: case TidyTabs:
+        case UndoClose: case TabList: case VerticalTabs: case SidebarCollapse: case SidebarSide: case TidyTabs:
         case SortBySite: case SortByTitle: case MergeWindows: case UndoTabs: case RedoTabs: case NewLiveFolder:
             if (auto& home = tabHome(); &home != this) {
                 SetForegroundWindow(home.hwnd);
@@ -685,12 +749,14 @@ void Window::command(unsigned id)
             if (instead && tab()->child && !tab()->failed) tab()->focus();
         } else if (page && WKPageCanGoBack(page)) {
             tab()->loadStart = LoadStart::Person;
+            tab()->quiet.Starts(true);
             WKPageGoBack(page);
         }
         break;
     case Forward:
         if (page && WKPageCanGoForward(page)) {
             tab()->loadStart = LoadStart::Person;
+            tab()->quiet.Starts(true);
             WKPageGoForward(page);
         }
         break;
@@ -731,13 +797,13 @@ void Window::command(unsigned id)
     case NewBookmarkFolder: makeBookmarkFolder(*this); break;
     case BookmarksBar: app.showBookmarksBar(!profile.showBookmarksBar); break;
     case BarMore: openBarEntry(id, false); break;
-    case NewTab: open(); break;
+    case NewTab: open({}, true, nullptr, nullptr, app.containers && !privateMode ? app.containers->forNewTab(*this) : 0); break;
     case CloseTab: closeByUser(tab()); break;
     case UndoClose:
         // Just closed: back to its place, group and split view.
         if (changes.CanUndo() && (changes.UndoName() == "Close tab" || changes.UndoName() == "Close group")) undoTabs(false);
         else if (!privateMode) {
-            if (auto closed = profile.TakeClosedSession({})) reopenSession(std::move(*closed));
+            if (auto closed = app.closedID().empty() ? std::nullopt : profile.TakeClosedSession(app.closedID())) reopenSession(std::move(*closed));
         }
         break;
     case NewWindow: app.open(false); break;
@@ -752,6 +818,20 @@ void Window::command(unsigned id)
     case NextTab: step(1); break;
     case PreviousTab: step(-1); break;
     case NewSpace: newSpace(); break;
+    case LockSpace: lockSpace(activeSpace().id); break;
+    case CopySpaceLinks: copySpaceLinks(activeSpace().id); break;
+    case ExportSpaces: exportSpaces(); break;
+    case WatchPage:
+        // The menu's or the page's own message ends first.
+        if (app.pageWatches) onMain([key = tab()->id] {
+            for (const auto& window : Application::shared->windows)
+                if (auto* item = window->findTab(key); item && !window->closing) return Application::shared->pageWatches->edit(*item);
+        });
+        break;
+    case LockSpaces:
+        if (profile.spaceLocks.spaces.empty()) showToast(L"No space has a lock. Lock this space… in the menu of a space gives it one.");
+        else app.lockSpaces();
+        break;
     case NextSpace: switchSpace(1); break;
     case PreviousSpace: switchSpace(-1); break;
     case DuplicateTab: if (!tab()->record.url.empty()) duplicate(*tab()); break;
@@ -775,6 +855,7 @@ void Window::command(unsigned id)
     case UnloadOtherTabs: unloadOthers(*tab()); break;
     case MediaMenu: toggleMedia(); break;
     case VerticalTabs: setVertical(!profile.verticalTabs); break;
+    case SidebarSide: setSideOnRight(profile.sidebarSide != "right"); break;
     case SidebarCollapse:
         profile.verticalTabsCollapsed = !profile.verticalTabsCollapsed;
         for (auto& window : app.windows) {
@@ -851,8 +932,8 @@ void Window::command(unsigned id)
     case Downloads: toggleDownloads(); break;
     case ClearHistory:
         if (const auto chosen = askWhatToClear(hwnd)) {
-            const bool saved = app.forgetHistory(chosen->since);
-            app.forgetForms(chosen->since);
+            const bool saved = app.forgetHistory(chosen->since, chosen->container);
+            app.forgetForms(chosen->since, chosen->container);
             app.bookmarkPages->reload(kPrivacyReportPage);
             if (chosen->downloads) app.downloads->clear();
             app.tools->changed();
@@ -954,7 +1035,7 @@ void Window::command(unsigned id)
             else if (app.busyTabs) app.busyTabs->command(chosen);
             break;
         }
-        if (cleanedCommand(id) || (app.sinceLastVisit && app.sinceLastVisit->command(id, tab()))) break;
+        if (cleanedCommand(id) || containerCommand(id) || (app.sinceLastVisit && app.sinceLastVisit->command(id, tab()))) break;
         if (id >= CloseUnused && id < CloseUnused + std::size(kCloseUnusedChoices)) {
             profile.tabPreferences.closeUnusedHours = kCloseUnusedChoices[id - CloseUnused];
             for (auto& window : app.windows) window->scheduleCleanUp();
@@ -983,6 +1064,7 @@ bool Window::handle(MSG& msg)
 {
     if (!tab() || closing) return false;
     if (app.sync && app.sync->handle(msg)) return true;
+    if (rowName && msg.hwnd == rowName) return rowNameKey(msg);
     if (lift) barsPointer(msg);
     if (msg.message == WM_MOUSEMOVE || msg.message == WM_NCMOUSEMOVE) modesPointer();
     if (searchButton && msg.hwnd != searchButton) {
@@ -1007,7 +1089,11 @@ bool Window::handle(MSG& msg)
                 }
     const bool typing = msg.message == WM_KEYDOWN && (msg.hwnd == address || msg.hwnd == find) && GetKeyState(VK_CONTROL) >= 0
         && msg.wParam != VK_RETURN && (msg.wParam < VK_F1 || msg.wParam > VK_F24);
-    if (msg.message == WM_LBUTTONUP || msg.message == WM_MBUTTONUP || fingerUp || (msg.message == WM_KEYDOWN && !typing)) lastInput = GetTickCount64();
+    if (msg.message == WM_LBUTTONUP || msg.message == WM_MBUTTONUP || fingerUp || (msg.message == WM_KEYDOWN && !typing)) {
+        lastInput = GetTickCount64();
+        for (const auto& item : tabs)
+            if (item->quiet.Quiet() && item->child && (msg.hwnd == item->child || IsChild(item->child, msg.hwnd)) && GetKeyState(VK_CONTROL) >= 0) item->quiet.Used();
+    }
     if (cycleKey(msg) || mouseKey(msg)) return true;
     if (previewKey(msg)) return true;
     if (preview.frame && GetAncestor(msg.hwnd, GA_ROOT) == preview.frame && msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN) return false;
@@ -1143,6 +1229,9 @@ bool Window::handle(MSG& msg)
         case VK_DOWN: case VK_UP: case VK_NEXT: case VK_PRIOR:
             if (msg.hwnd == address && palette->move(key)) return true;
             break;
+        case VK_DELETE:
+            if (msg.hwnd == address && shift && palette->removePage()) return true;
+            break;
         case VK_BACK:
             if (msg.hwnd == address && palette->backspace()) return true;
             break;
@@ -1267,6 +1356,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (w == WTS_SESSION_LOCK || w == WTS_SESSION_UNLOCK) {
             app.sessionLocked = w == WTS_SESSION_LOCK;
             if (app.sessionLocked && app.profile.lockPrivateWindowsOnScreenSaver) app.lockPrivateWindows();
+            if (app.sessionLocked && app.profile.spaceLocks.withScreen) app.lockSpaces();
             app.checkCoverage();
         }
         return 0;
@@ -1328,7 +1418,8 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         }
         if (w == joinTimer) {
             KillTimer(hwnd, joinTimer);
-            if (drag.moving) dropPlace(drag.now, true);
+            if (drag.moving && drag.mark) showMarkedSpace();
+            else if (drag.moving) dropPlace(drag.now, true);
             invalidate();
         }
         if (w == dragScrollTimer) dragScroll(true);
@@ -1383,6 +1474,10 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (w) questionOver();
         break;
     case WM_ACTIVATE:
+        if (compact) {
+            usedAt = TabUseNow();
+            onMain([] { if (Application::shared && !Application::shared->ending) Application::shared->watchSmallWindows(); });
+        }
         if (!LOWORD(w)) {
             finishSwipe(false);
             dismiss();
@@ -1443,7 +1538,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             }
             return 0;
         }
-        if (focusKey && !focusInStrip && reinterpret_cast<HWND>(w) == hwnd && (barContextMenu({}, true) || spaceContextMenu({}, true))) return 0;
+        if (focusKey && !focusInStrip && reinterpret_cast<HWND>(w) == hwnd && (barContextMenu({}, true) || spaceContextMenu({}, true) || containerButtonMenu(unsigned(focusKey)))) return 0;
         if ((focusKey == Back || focusKey == Forward) && !focusInStrip && reinterpret_cast<HWND>(w) == hwnd) {
             stepsMenu(unsigned(focusKey));
             return 0;
@@ -1566,7 +1661,14 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (msg == WM_LBUTTONUP && splitMouse(msg, point)) return 0;
         if (barMouse(msg, point)) return 0;
         if (stripMouse(msg, point)) return 0;
-        if (msg == WM_RBUTTONUP && (barContextMenu(point, false) || spaceContextMenu(point, false))) return 0;
+        if (msg == WM_RBUTTONUP && (barContextMenu(point, false) || spaceContextMenu(point, false) || containerButtonMenu(hit(point)))) return 0;
+        if (msg == WM_RBUTTONUP && hit(point) == OpenInMainWindow && webApp.empty() && !privateMode && app.spaces().size() > 1) {
+            PopupMenu menu;
+            homeSpacesMenu(menu);
+            ClientToScreen(hwnd, &point);
+            menu.show(hwnd, point);
+            return 0;
+        }
         // A pane without a page has no window of its own.
         if (const auto* shown = shownTiling(); shown && PtInRect(&pageRect, point))
             for (auto id : shown->Tabs())
@@ -1586,6 +1688,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         // Caption commands require a press on the same button. A client
         // drag ending over Close must never close the window.
         if (id == CloseFrame || id == ZoomFrame || id == MinimizeFrame) return 0;
+        if ((msg == WM_MBUTTONUP || (msg == WM_LBUTTONUP && w & MK_CONTROL)) && openBeside(id, w & MK_SHIFT)) return 0;
         if (msg == WM_LBUTTONUP && id) command(commandOf(id));
         else if (id == ReaderView) {
             ClientToScreen(hwnd, &point);
@@ -1649,9 +1752,10 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             // cleared goes at the next start.
             if (app.profile.clearOnQuit.contains("history")) app.forgetHistory();
             if (app.profile.clearFormsOnQuit) app.forgetForms();
-            else if (app.sync) app.sync->forms().Flush();
+            else app.flushForms();
             if (app.profile.clearOnQuit.contains("downloads")) app.downloads->clearForQuit();
             app.writer.Flush();
+            if (app.ownHistories) app.ownHistories->Flush();
         }
         return 0;
     case WM_QUERYENDSESSION:
@@ -1675,6 +1779,11 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (!retain && !privateMode && std::ranges::any_of(app.windows, [this](auto& other) { return other.get() != this && !other->privateMode && !other->closing; })) {
             auto closed = session().tabs;
             for (size_t i = 0; i < closed.size() && i < tabs.size(); ++i) {
+                const auto* owner = tabs[i]->mirror ? app.findTab(tabs[i]->id) : tabs[i].get();
+                auto page = owner ? owner->answeredPage() : PageRecord {};
+                closed[i].url = std::move(page.url);
+                closed[i].title = std::move(page.title);
+                closed[i].sessionState = std::move(page.sessionState);
                 auto place = *closedPlace(*tabs[i]);
                 place.selected = i == active;
                 closed[i].closedPlace = std::make_shared<const ClosedPlace>(std::move(place));
@@ -1682,6 +1791,8 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             std::erase_if(closed, [](const auto& page) { return page.url.empty() || page.url == "summit:home"; });
             const bool several = closed.size() > 1;
             app.profile.RecordClosedSession(std::move(closed), several, several ? 0 : 512);
+            if (app.containers)
+                for (const auto& tab : tabs) app.containers->tabClosed(tab->container);
         }
         app.sharedTabs.Leave(id);
         closing = true;

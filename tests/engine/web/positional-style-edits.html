@@ -27,6 +27,21 @@ function check(root) {
         }
     }
     verify();
+
+    // Rebuild and reorder previously styled nodes while detached. Check both
+    // light DOM and shadow DOM after the subtree is connected again.
+    parent.remove();
+    const saved = parent.firstElementChild;
+    parent.innerHTML = "<i><b></b></i><!-- gap -->".repeat(23);
+    parent.append(saved);
+    root.append(parent);
+    verify();
+    parent.remove();
+    parent.prepend(saved);
+    parent.firstElementChild.after(document.createComment("gap"));
+    root.append(parent);
+    verify();
+
     const fragment = document.createDocumentFragment();
     for (let i = 0; i < 11; ++i)
         fragment.append(i % 2 ? parent.firstElementChild : parent.lastElementChild);

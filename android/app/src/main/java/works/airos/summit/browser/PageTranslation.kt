@@ -115,7 +115,7 @@ internal class PageTranslation(private val context: Context, private val browser
   private var background = false
 
   fun eligible(tab: Tab) = !tab.tor && !tab.extensionPage && !tab.loading && !tab.crashed && tab.live &&
-    tab.progress == 100 && !(tab.private && browser.privateLocked) && !tab.awaitingResponse && !browser.askingOffTheRecord(tab) &&
+    tab.progress == 100 && !browser.hides(tab) && !tab.awaitingResponse && !browser.askingOffTheRecord(tab) &&
     (tab.url.startsWith("http://") || tab.url.startsWith("https://"))
 
   private fun privately(tab: Tab) = tab.private || tab.visit != null

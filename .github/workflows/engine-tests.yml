@@ -14,6 +14,8 @@ on:
       - 'tests/Engine*'
       - 'tests/ProtectedSamplesTests.cpp'
       - 'tests/engine/**'
+      - 'tests/test_gpu_display.py'
+      - 'tools/haiku-vm/test-gpu-display.py'
       - 'tests/fuzz/*'
       - 'tools/bench/*-fixture.py'
       - 'tools/bench/test-*-parser.py'

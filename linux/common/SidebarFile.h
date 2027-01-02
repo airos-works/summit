@@ -22,7 +22,8 @@ public:
     static std::string label();      // its row in the list of browsers
     static std::string about();      // what to do; then
     static std::string places();     // where the file is, on two lines
-    static constexpr const char* kNoSidebar = "This is no sidebar file of Arc’s, or there is nothing in it. Nothing was changed.";
+    // Why it is none, when good() says no: a sentence or two.
+    std::string problem() const;
     static constexpr const char* kParts[] = { "Favorites", "Spaces with their pinned tabs and folders", "Open tabs, loaded when you select them" };
 
     // Reads it in a thread of its own; read comes on the main loop.
@@ -35,7 +36,14 @@ public:
     struct Choice {
         std::vector<bool> profiles;
         std::array<bool, 3> parts { true, true, true }; // as kParts
+        std::array<bool, 2> options { false, false }; // as kOptions
     };
+    // Below the parts, off at first. The first is for the list of links, which
+    // doesn't tell pinned tabs from open ones; the other for a file with
+    // several profiles (#1364).
+    static constexpr const char* kOptions[] = { "As open tabs instead of pinned tabs, without the folders", "A container for each profile after the first" };
+    static constexpr const char* kContainersNote = "Its spaces keep their sign-ins apart.";
+    bool hasOption(size_t option, const Choice&) const;
     std::string partLabel(size_t part, const Choice&) const; // with its number
     size_t count(size_t part, const Choice&) const;
     // What would come over, a line for each thing.
@@ -47,7 +55,7 @@ public:
     void store(const Choice&, uint64_t window);
     bool stored() const { return fMark; }
     const std::string& said() const { return fSaid; }
-    const std::vector<std::string>& notes() const { return fDone.notes; }
+    const std::vector<std::string>& notes() const { return fNotes; }
     bool canUndo() const { return fMark && !fDone.Summary().empty(); }
     uint64_t opened() const { return fOpened; } // that new window
     // Takes back what is still as it was imported, and says so. The file can
@@ -58,6 +66,9 @@ private:
     summit::importing::Sidebar chosen(const Choice&) const;
     std::optional<summit::importing::Sidebar> fSidebar;
     std::vector<std::string> fProfiles; // Arc's folders
+    std::string fProblem;
+    std::vector<std::string> fNotes;
+    summit::importing::ProfileContainers fContainers; // made for this import
     summit::importing::StoredSidebar fDone;
     uint64_t fMark = 0, fOpened = 0;
     std::string fSaid;

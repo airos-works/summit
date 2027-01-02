@@ -17,9 +17,20 @@ platform has what is in each issue.
 | Questions before closing (#729) | `CloseQuestions.h` | `closeWarnings` | yes |
 | A form that would be sent again (#912) | `FormResend.h`: `BeforeFormIsSentAgain`, `AskToSendFormAgain`, `FormNotSent` | - | - |
 | Muted sites, notification requests (#730) | `SiteDefaults.h` | `mutedSites`, `blockNotificationRequests` | yes |
+| Where a new tab opens (#1372) | `TabPreferences::NewTabPlace`, `SetNewTabPlace`, `newTabsInGroup` | `tabPreferences.newTabsNextToCurrent`, `newTabsFirst`, `newTabsInGroup` | no |
+| Small windows that close by themselves (#1371) | `TabHygiene.h`: `SmallWindowsToClose`, `NextSmallWindowClose` | `smallWindowHours` | yes |
+| Close the unpinned tabs of a space (#1356) | `TabHygiene.h`: `TabsToClear` | - | - |
+| A pinned tab that has left its page (#1357) | `Pins.h`: `LeftPin` | - | - |
+| The side of the vertical tabs (#1378) | - | `sidebarSide`: `left`, `right` | yes |
+| Locked spaces (#1377) | `SpaceLock.h` ([spaces.md](spaces.md#locked-spaces-1377)) | `spaceLocks` | no |
 | Memory Saver (#735) | `MemorySaver.h` | `memorySaver` | no |
 
 `Profile::ForgetSite` removes a site from the muted sites, the start pages, the link rules and the rewritten hosts.
+
+Settings that an older version doesn't know stay in the file while it uses the profile, as top-level names of their own.
+It would drop them inside a name that it knows. So `newTabsFirst` isn't in `tabPreferences`, and keys, gestures and
+buttons for commands of January 2027 are also in `addedCommands`. If the older version gave the gesture or the button to
+something else, that stays. `tests/OlderVersionTests.cpp` checks it.
 
 ## Sharing tabs between windows (#1037)
 

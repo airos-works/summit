@@ -128,7 +128,8 @@ void Window::chromePointerMoved(double x, double y, double width, double height)
         showScrolledChrome();
     if (!fReveal.hides())
         return;
-    fReveal.pointerMoved(x, y, width, height, Now());
+    // Its rules are for a sidebar on the left.
+    fReveal.pointerMoved(fBrowser->sidebarOnRight() ? width - x : x, y, width, height, Now());
     timeChrome();
 }
 

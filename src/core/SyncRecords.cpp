@@ -49,6 +49,7 @@ void VisitPreferences(A& from, B& to, Visitor visit)
     FIELD(showBookmarksBar);
     FIELD(verticalTabs);
     FIELD(verticalTabsCollapsed);
+    FIELD(sidebarSide);
     FIELD(addressInSidebar);
     FIELD(spaces);
     FIELD(showVpnButton);
@@ -65,6 +66,7 @@ void VisitPreferences(A& from, B& to, Visitor visit)
     FIELD(pullToReload);
     FIELD(popUps);
     FIELD(smallWindowsAbove);
+    FIELD(smallWindowHours);
     FIELD(autoPictureInPicture);
     FIELD(darkPages);
     FIELD(spellingLanguage);
@@ -88,6 +90,8 @@ void VisitPreferences(A& from, B& to, Visitor visit)
     FIELD(autoplay);
     FIELD(savePasswords);
     FIELD(passwordNever);
+    FIELD(neverSuggest);
+    FIELD(readerLook);
     FIELD(autoFill);
     FIELD(formHistory);
     FIELD(spellChecking);
@@ -125,9 +129,10 @@ Setting SettingKind(std::string_view field)
 {
     // Spaces (#629): one record per space, by its id.
     if (field == "siteShields" || field == "siteZoom" || field == "spaces" || field == "pageTweaks"
-        || field == "customEngines" || field == "pins" || field == "spaceThemes") return Setting::Values;
+        || field == "customEngines" || field == "pins" || field == "spaceThemes" || field == "spaceHours"
+        || field == "pageTweakLooks") return Setting::Values;
     if (field == "passwordNever" || field == "crossSiteCookieSites" || field == "contentBlockingOff"
-        || field == "fingerprintingOff" || field == "translationSites") return Setting::Sites;
+        || field == "fingerprintingOff" || field == "translationSites" || field == "neverSuggest") return Setting::Sites;
     // "Always open this site in" (#683): the container by its name, as its
     // identifier is this device's own.
     if (field == "containerRules") return Setting::Rules;
@@ -202,6 +207,7 @@ void CopyPreferences(const Profile& from, Profile& to)
     to.pinsKept = from.pinsKept;
     to.pinsJoined = from.pinsJoined;
     to.spaceThemesLost = from.spaceThemesLost;
+    to.lostSettings = from.lostSettings;
     const auto previous = std::move(to.pageTweaks);
     VisitPreferences(from, to, [](const char*, auto& src, auto& dst) { dst = src; });
     for (auto& [host, tweak] : to.pageTweaks) {
@@ -217,7 +223,7 @@ bool EqualPreferences(const Profile& a, const Profile& b)
     bool equal = a.translation == b.translation && a.network.gpc == b.network.gpc && a.network.partition == b.network.partition;
     equal &= a.hardenedEverywhere == b.hardenedEverywhere && a.hardenUnfamiliar == b.hardenUnfamiliar;
     equal &= a.pinsKept == b.pinsKept && a.pinsJoined == b.pinsJoined && a.pins == b.pins;
-    equal &= a.spaceThemesLost == b.spaceThemesLost;
+    equal &= a.spaceThemesLost == b.spaceThemesLost && a.lostSettings == b.lostSettings;
     VisitPreferences(a, b, [&](const char*, auto& lhs, auto& rhs) { equal &= lhs == rhs; });
     return equal;
 }
@@ -331,6 +337,8 @@ Rows Collect(const Snapshot& source, uint32_t categories, Checkpoint& state)
         });
         // In memory they are the spaces' (#1035).
         CollectSetting(rows, "spaceThemes", data.at("spaceThemes"));
+        CollectSetting(rows, "spaceHours", data.at("spaceHours"));
+        CollectSetting(rows, "pageTweakLooks", data.at("pageTweakLooks"));
         auto translation = data.at("translation");
         CollectSetting(rows, "translationSites", translation.at("neverSites"));
         translation.erase("neverSites");
@@ -558,6 +566,7 @@ void Materialize(MergeResult& result, const Snapshot& input, const Rows& rows, u
         // Without records there are no pins, which is not the same as a
         // profile that has none of its own yet.
         profile.pinsKept = profile.pinsJoined = input.profile.pinsKept;
+        profile.lostSettings.clear();
         for (const auto& [id, pin] : input.profile.pins) if (!PinTravels(pin)) profile.pins.emplace(id, pin);
     }
     if ((groups & Bookmarks) && profile.bookmarks.Count() + profile.bookmarks.FolderCount() + profile.bookmarks.SeparatorCount()
@@ -800,6 +809,20 @@ void DropLeftThemes(const Archive& archive, const std::function<void(const std::
             || space->second.value.at(1).value("color", "") != row.value.at(1).value("color", ""))
             left.push_back(id);
     }
+    // So does its time (#1361).
+    constexpr std::string_view hours = "s/spaceHours/";
+    for (const auto& [id, row] : archive.rows) {
+        if (!id.starts_with(hours) || row.value.is_null()) continue;
+        const auto space = archive.rows.find("s/spaces/" + id.substr(hours.size()));
+        if (space == archive.rows.end() || space->second.value.is_null()) left.push_back(id);
+    }
+    // And the newer part of a site's tweaks (#1362) with the older one.
+    constexpr std::string_view looks = "s/pageTweakLooks/";
+    for (const auto& [id, row] : archive.rows) {
+        if (!id.starts_with(looks) || row.value.is_null() || !row.value.at(1).value("base", false)) continue;
+        const auto tweak = archive.rows.find("s/pageTweaks/" + id.substr(looks.size()));
+        if (tweak == archive.rows.end() || tweak->second.value.is_null()) left.push_back(id);
+    }
     for (const auto& id : left) publish(id, nullptr);
 }
 
@@ -921,9 +944,16 @@ MergeResult Merge(Archive& archive, const Checkpoint& saved, const Snapshot& inp
     // An older version of Summit wrote the profile without its themes.
     if ((categories & Preferences) && input.profile.spaceThemesLost)
         std::erase_if(checkpoint.baseline, [](const auto& row) { return row.first.starts_with(kThemeRows); });
+    const auto lost = [&](const auto& row) {
+        const auto name = row.first.starts_with("s/") ? row.first.substr(2, row.first.find('/', 2) - 2) : std::string();
+        return !name.empty() && input.profile.lostSettings.contains(name);
+    };
+    if (categories & Preferences) std::erase_if(checkpoint.baseline, lost);
     MergeResult result;
     result.next = checkpoint;
     auto local = Collect(input, categories, result.next);
+    // Only the file's default: the vault's counts.
+    if (categories & Preferences) std::erase_if(local, [&](const auto& row) { return lost(row) && archive.rows.contains(row.first); });
     if (categories & Bookmarks) result.outgoingIDs = result.next.bookmarkIDs;
     Rows desired;
     const uint64_t stamp = archive.clock + 1;
@@ -971,7 +1001,7 @@ MergeResult Merge(Archive& archive, const Checkpoint& saved, const Snapshot& inp
     // Releases can reach the platforms at different times. Carry settings
     // from newer clients through compaction without applying or erasing
     // them, including after a downgrade with a newer local checkpoint.
-    std::set<std::string_view> names{"translation", "translationSites", "partition", "gpc", "hardenedMode", "spaceThemes"};
+    std::set<std::string_view> names{"translation", "translationSites", "partition", "gpc", "hardenedMode", "spaceThemes", "spaceHours", "pageTweakLooks"};
     VisitPreferences(input.profile, input.profile, [&](const char* name, auto&, auto&) { names.insert(name); });
     if (input.profile.pinsKept) names.insert("pins");
     const auto selected = [&](const std::string& id) {

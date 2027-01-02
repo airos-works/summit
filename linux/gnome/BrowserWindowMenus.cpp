@@ -212,9 +212,15 @@ GtkWidget* BrowserWindow::buildMainMenu()
         Add(part, "Bookmarks Bar", "win.bookmarks-bar");
         Add(part, "Vertical Tabs", "win.vertical-tabs");
         Add(part, "Collapse Sidebar", "win.collapse-tabs");
+        auto* sides = Section(Submenu(part, "Sidebar"));
+        Add(sides, "Left", "win.sidebar-place::left");
+        Add(sides, "Right", "win.sidebar-place::right");
         Add(part, "Compact Mode", "win.compact-mode");
         Add(part, "Focus Mode", "win.focus-mode");
         Add(part, "Dark Pages", "win.dark-pages");
+        auto* reader = readerMenu();
+        g_menu_append_submenu(part, "Reader Appearance", G_MENU_MODEL(reader));
+        g_object_unref(reader);
         part = Section(view);
         // Spaces ▸ (#685), filled as the menu opens.
         fSpacesMenu = Section(part);
@@ -253,6 +259,7 @@ GtkWidget* BrowserWindow::buildMainMenu()
         Add(part, "Open File…", "win.open-file");
         Add(part, "Import from Another Browser…", "win.import-browser");
         Add(part, "Export Bookmarks…", "win.export-bookmarks");
+        Add(part, "Export Spaces…", "win.export-spaces");
         part = Section(tools);
         Add(part, "Privacy Report", "win.privacy-report");
         Add(part, "Lock Private Windows", "win.lock-private-windows");

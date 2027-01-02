@@ -1,5 +1,6 @@
 #pragma once
 #if SUMMIT_MODERN_WEBKIT
+#include "PageWatcher.h"
 #include <WebKit/WebKitContext.h>
 #include <Application.h>
 #include <Entry.h>
@@ -39,6 +40,11 @@ public:
             return;
         case B_WEBKIT_DOWNLOAD_DESTINATION:
             if (const uint64 identifier = message->GetUInt64("identifier", 0)) {
+                // A page looked at out of sight (#1376) asks nothing.
+                if (BMessenger view; message->FindMessenger("view", &view) == B_OK && PageWatcher::Owns(view)) {
+                    if (const auto context = fContext.lock()) context->CancelDownload(identifier);
+                    return;
+                }
                 fRequests.push_back({identifier, message->GetString("directory", ""), message->GetString("suggested_filename", "")});
                 if (!fAsking) AskNext();
             }

@@ -1,7 +1,10 @@
 #include "common/LiveFolders.h"
 
 #include "common/Browser.h"
+#include "common/Feeds.h"
 #include "common/SiteRequest.h"
+#include "core/Address.h"
+#include "core/FeedPages.h"
 #include "core/OwnConnections.h"
 #include "core/TabOrganizer.h"
 
@@ -64,7 +67,8 @@ const live::State& LiveFolders::state(const std::string& id) const
 
 std::string LiveFolders::message(const live::Folder& folder) const
 {
-    if (!summit::OwnConnectionAllowed("live-folders"))
+    // A feed's folder asks nobody: it shows what the Feeds page has (#1368).
+    if (folder.service != live::Service::Feed && !summit::OwnConnectionAllowed("live-folders"))
         return "Live folders are off in Preferences › Privacy.";
     const auto& now = state(folder.id);
     if (now.status == live::State::Status::Never)
@@ -72,6 +76,34 @@ std::string LiveFolders::message(const live::Folder& folder) const
     if (auto text = live::Message(folder, now); !text.empty())
         return text;
     return now.rows.empty() ? "Nothing here." : "";
+}
+
+std::string LiveFolders::name(const live::Folder& folder) const
+{
+    return live::FolderName(folder, &fBrowser.feeds().store());
+}
+
+std::vector<std::pair<std::string, std::string>> LiveFolders::feeds() const
+{
+    std::vector<std::pair<std::string, std::string>> list;
+    for (const auto& feed : fBrowser.feeds().store().Feeds())
+        list.emplace_back(feed.id, feed.title.empty() ? feed.url : feed.title);
+    return list;
+}
+
+void LiveFolders::readFeeds(bool again)
+{
+    for (const auto& folder : folders())
+        if (folder.service == live::Service::Feed && (again || !fStates.contains(folder.id)))
+            live::ReadFeed(folder, fStates[folder.id], fBrowser.feeds().store());
+}
+
+void LiveFolders::feedsChanged()
+{
+    if (std::none_of(folders().begin(), folders().end(), [](const auto& folder) { return folder.service == live::Service::Feed; }))
+        return;
+    readFeeds(true);
+    tell();
 }
 
 std::string LiveFolders::save(live::Folder folder)
@@ -96,7 +128,8 @@ std::string LiveFolders::save(live::Folder folder)
         if (found == all.end())
             return "This folder was removed.";
         // Another list: not the old rows under its name.
-        if (live::RequestURL(*found) != live::RequestURL(folder) || found->space != folder.space) {
+        if (live::RequestURL(*found) != live::RequestURL(folder) || found->service != folder.service || found->query != folder.query
+            || found->space != folder.space) {
             fStates.erase(folder.id);
             fAsking.erase(folder.id);
         }
@@ -128,12 +161,26 @@ void LiveFolders::setCollapsed(const std::string& id, bool collapsed)
 void LiveFolders::refresh(const std::string& id)
 {
     for (const auto& folder : folders())
-        if (folder.id == id && live::Due(state(id), true, std::time(nullptr), true))
+        if (folder.id == id && folder.service == live::Service::Feed)
+            return fBrowser.feeds().refresh(folder.query);
+        else if (folder.id == id && live::Due(state(id), true, std::time(nullptr), true))
             return ask(folder);
 }
 
 void LiveFolders::open(Window& window, const std::string& url, bool background)
 {
+    if (url == summit::kFeedsPage)
+        return fBrowser.feeds().show(window);
+    // A post opened here is read there.
+    auto& store = fBrowser.feeds().store();
+    bool read = false;
+    for (const auto& folder : folders())
+        if (folder.service == live::Service::Feed)
+            for (const auto& post : store.Posts(folder.query))
+                if (!post.read && summit::WebActionURL(post.link) == url)
+                    read |= store.SetRead(folder.query, post.id, true);
+    if (read)
+        fBrowser.feeds().storeChanged(false);
     std::vector<summit::LoadedTab> tabs;
     for (const auto& each : fBrowser.windows())
         if (!each->isPrivate() && each->webApp().empty())
@@ -172,12 +219,13 @@ bool LiveFolders::visible(const live::Folder& folder) const
 
 void LiveFolders::shown()
 {
+    readFeeds(false);
     if (!summit::OwnConnectionAllowed("live-folders"))
         return;
     const auto now = std::time(nullptr);
     // A copy: ask() may be answered while the list changes.
     for (const auto& folder : std::vector<live::Folder>(folders()))
-        if (live::Due(state(folder.id), visible(folder), now))
+        if (folder.service != live::Service::Feed && live::Due(state(folder.id), visible(folder), now))
             ask(folder);
 }
 
@@ -188,15 +236,17 @@ void LiveFolders::changed()
     };
     std::erase_if(fStates, gone);
     std::erase_if(fAsking, gone);
+    readFeeds(false);
     schedule();
     tell();
     shown();
 }
 
-// The timer runs only while there are folders.
+// The timer runs only while there are folders that ask a site.
 void LiveFolders::schedule()
 {
-    if (folders().empty() == !fTimer)
+    const bool none = std::all_of(folders().begin(), folders().end(), [](const auto& folder) { return folder.service == live::Service::Feed; });
+    if (none == !fTimer)
         return;
     if (fTimer) {
         g_source_remove(std::exchange(fTimer, 0));

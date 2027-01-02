@@ -10,9 +10,9 @@ async function blendProbe() {
         r.screen = {width, height, availWidth, availHeight, colorDepth, pixelDepth};
     }
     r.ua = navigator.userAgent.includes('Haiku') ? 'Haiku' : navigator.userAgent.includes('Macintosh') ? 'Mac' : 'other';
-    for (const k of ['usb', 'hid', 'bluetooth'])
+    for (const k of ['usb', 'serial', 'hid', 'bluetooth'])
         r['navigator.' + k] = k in navigator;
-    const names = ['USB', 'USBDevice', 'USBConnectionEvent', 'USBAlternateInterface', 'USBInTransferResult',
+    const names = ['Serial', 'SerialPort', 'USB', 'USBDevice', 'USBConnectionEvent', 'USBAlternateInterface', 'USBInTransferResult',
         'HID', 'HIDDevice', 'HIDConnectionEvent', 'HIDInputReportEvent',
         'Bluetooth', 'BluetoothDevice', 'BluetoothUUID', 'BluetoothRemoteGATTServer', 'ValueEvent',
         'Sensor', 'SensorErrorEvent', 'Accelerometer', 'Gyroscope', 'Magnetometer', 'GravitySensor',

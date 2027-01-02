@@ -55,8 +55,49 @@ static bool checkHalfRows()
         && writeHalfFloatRow({ }, { }, true);
 }
 
+static bool checkAlphaRows()
+{
+    // Take the full channel/alpha grid at every offset in a vector.
+    // Include an incomplete last vector and check the adjacent padding.
+    constexpr size_t pixels = 256 * 256;
+    std::vector<uint32_t> input(pixels + 16);
+    for (size_t i = 0; i < input.size(); ++i) {
+        uint32_t red = i & 255;
+        uint32_t alpha = (i >> 8) & 255;
+        input[i] = red | ((red ^ 0x55) << 8) | ((255 - red) << 16) | (alpha << 24);
+    }
+    for (bool opaque : { false, true }) {
+        for (unsigned offset = 0; offset < 8; ++offset) {
+            auto source = std::span { input }.subspan(offset, pixels + offset);
+            std::vector<uint32_t> expected(input.size(), 0xaa123456);
+            for (size_t i = 0; i < source.size(); ++i)
+                expected[7 - offset + i] = opaque ? opaqueBGRA(source[i]) : premultipliedBGRA(source[i]);
+            for (bool vector : { false, true }) {
+                std::vector<uint32_t> output(input.size(), 0xaa123456);
+                auto row = std::span { output }.subspan(7 - offset, source.size());
+                if (writeAlphaRow(source, row.subspan(1), opaque, vector))
+                    return false;
+                if (!writeAlphaRow(source, row, opaque, vector) || output != expected)
+                    return false;
+                for (unsigned width = 0; width < 17; ++width) {
+                    std::fill(output.begin(), output.end(), 0xaa123456);
+                    if (!writeAlphaRow(source.first(width), row.first(width), opaque, vector))
+                        return false;
+                    if (!std::equal(row.begin(), row.begin() + width, expected.begin() + 7 - offset) || row[width] != 0xaa123456)
+                        return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
 int main()
 {
+    if (!checkAlphaRows()) {
+        std::fprintf(stderr, "Wrong RGBA alpha row conversion\n");
+        return 1;
+    }
     if (!checkHalfRows()) {
         std::fprintf(stderr, "Wrong WebGPU half-float row conversion\n");
         return 1;

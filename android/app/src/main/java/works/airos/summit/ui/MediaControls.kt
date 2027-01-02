@@ -47,13 +47,13 @@ internal fun MediaControls(browser: Browser, selected: Tab?, onBack: () -> Unit,
   val script = remember { SummitCore.mediaControls() }
   var any = false
   for (tab in browser.tabs) {
-    if (tab.private != (selected?.private == true) || (tab.private && browser.privateLocked) || tab.crashed) continue
+    if (tab.private != (selected?.private == true) || browser.hides(tab) || tab.crashed) continue
     val page = tab.page ?: continue
     val document = tab.mediaDocument
     key(tab.id, page, document) {
       var state by remember { mutableStateOf<JSONObject?>(null) }
       fun current() = tab.page === page && !page.isDestroyed && document == tab.mediaDocument &&
-        tab in browser.tabs && !(tab.private && browser.privateLocked)
+        tab in browser.tabs && !browser.hides(tab)
       fun read(command: String = "", value: Int = 0) {
         if (!current()) return
         page.evaluateJavascriptInWorld("summit-media", "$script('$command',$value)") { result ->

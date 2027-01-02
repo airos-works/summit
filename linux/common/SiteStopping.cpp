@@ -99,6 +99,9 @@ void Browser::stopSite(const std::string& site, std::function<void(std::vector<u
     std::set<int> others;
     for (auto& window : fWindows) {
         for (auto& tab : window->tabs()) {
+            // Those that are still to load too.
+            if (!tab->fPrivate && siteToForget(*tab) == site)
+                tab->fByForgetting.Begin();
             if (!tab->fView)
                 continue;
             if (!tab->fPrivate && siteToForget(*tab) == site) {
@@ -201,6 +204,10 @@ void Browser::startSite(const std::string& site, const std::vector<uint64_t>& fr
                 continue;
             if (ended || (!tab->fPrivate && siteToForget(*tab) == site))
                 reload(*tab, false, summit::LoadStart::Summit);
+            else
+                continue;
+            // After it: it may go the way of an address the person entered.
+            tab->fByForgetting.Begin();
         }
     }
     for (uint64_t id : frames) {

@@ -2,6 +2,7 @@
 // core/AddressField.h), searching one site from it, and a page's own search
 // engine (#721, core/SiteSearch.h). Shared by GNOME and KDE.
 #include "common/Browser.h"
+#include "common/Pages.h"
 #include "common/AddressList.h"
 #include "core/Bangs.h"
 #include "core/Commands.h"
@@ -42,10 +43,10 @@ summit::AddressMatches Window::addressMatches(const std::string& text, bool comp
     const auto& history = recorded ? records.history : empty;
     if (fSiteSearch.Active())
         return { {}, summit::SuggestPages(history, profile.bookmarks.Pages(), fSiteSearch.Host() + " " + text, now, kRows) };
-    auto matches = summit::MatchAddress(history, profile.bookmarks.Pages(), text, now, kRows, complete);
+    auto matches = summit::MatchAddress(history, profile.bookmarks.Pages(), text, now, kRows, complete, profile.neverSuggest);
     const auto typed = summit::Trim(text);
     if (recorded)
-        summit::AddTypedRedirects(matches, records.typedRedirects, text, kRows, complete);
+        summit::AddTypedRedirects(matches, records.typedRedirects, text, kRows, complete, profile.neverSuggest);
     if (profile.bookmarks.ResolveKeyword(typed))
         return matches;
     summit::AddEmailSite(matches, typed, kRows);
@@ -59,6 +60,9 @@ summit::AddressMatches Window::addressMatches(const std::string& text, bool comp
     summit::AddOpenTabs(matches, tabs, typed, kRows);
     if (profile.openTabFirst)
         summit::PreferOpenTab(matches, tabs, typed, kRows);
+    // Spaces and folders of pins by name (#1354); never in a private window.
+    if (recorded && spacesOn())
+        summit::AddPlaces(matches, profile, typed, kRows, activeSpace().id);
     return matches;
 }
 
@@ -120,13 +124,24 @@ AddressList MakeAddressList(Window& window, const Profile& profile, const std::s
             add(item.title, item.label, item.url);
             break;
         case What::Page:
-            if (item.tabID)
+            if (item.kind == Kind::Space)
+                add(item.title, "Go to this space", typed, "view-grid-symbolic", "view-grid").command = "place:space:" + item.command;
+            else if (item.kind == Kind::PinFolder)
+                add(item.title, item.label.empty() ? "Show this pin folder" : "Show this pin folder · " + item.label, typed, "folder-symbolic", "folder").command
+                    = "place:folder:" + item.command;
+            else if (item.tabID)
                 add("Switch to " + item.label + " · " + item.title, ShortAddress(item.url), item.url, "tab-new-symbolic", "tab-new").tabID = item.tabID;
             else {
                 const auto address = ShortAddress(item.url);
                 add(item.title.empty() ? address : item.title, item.title.empty() ? "" : address, item.url,
                     item.kind == Kind::Bookmark ? "starred-symbolic" : item.kind == Kind::Site ? "web-browser-symbolic" : "document-open-recent-symbolic",
                     item.kind == Kind::Bookmark ? "bookmarks" : item.kind == Kind::Site ? "internet-web-browser" : "view-history");
+                result.choices.back().recorded = item.kind == Kind::History;
+                if (const bool kept = !window.isPrivate() && !(window.selected() && window.selected()->offTheRecord());
+                    kept && (item.url.starts_with("http://") || item.url.starts_with("https://"))) {
+                    auto host = AddressHost(item.url);
+                    result.choices.back().host = host.starts_with("www.") ? host.substr(4) : host;
+                }
             }
             break;
         case What::Command:
@@ -156,6 +171,24 @@ AddressList MakeAddressList(Window& window, const Profile& profile, const std::s
         choice.enter = row.enter && (choice.tabID || !choice.command.empty() || !choice.calculation.empty());
     }
     return result;
+}
+
+std::string Window::removeSuggestion(const std::string& url)
+{
+    if (!fSelected || fSelected->unrecorded())
+        return {};
+    if (!fBrowser->removePage(*fSelected, url))
+        return {};
+    fBrowser->pages().refresh(summit::kHistoryPage);
+    return "Removed from the history";
+}
+
+std::string Window::neverSuggest(const std::string& url)
+{
+    if (!fBrowser->fProfile.NeverSuggest(url))
+        return {};
+    fBrowser->saveSoon();
+    return "The address field no longer suggests " + (AddressHost(url).empty() ? url : AddressHost(url)) + ". Preferences › Privacy lists these sites.";
 }
 
 void Window::askSearchSuggestions(const std::string& typed, summit::AddressMatches& matches)
@@ -234,7 +267,7 @@ void Browser::typedCommitted(Tab& tab)
 {
     const std::string url = tab.showsPage() ? tab.fUrl : std::string();
     // A warning in the page's place is not where the address led.
-    if (tab.unrecorded() || tab.fHTTPStatus >= 400 || url.empty() || (!tab.fSafetyToken.empty() && tab.fSafetyURL == url)) {
+    if (tab.unrecorded() || tab.fByForgetting.Quiet() || tab.fHTTPStatus >= 400 || url.empty() || (!tab.fSafetyToken.empty() && tab.fSafetyURL == url)) {
         fTypedRedirects.Closed(static_cast<int64_t>(tab.id()));
         return;
     }

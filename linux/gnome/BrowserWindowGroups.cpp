@@ -214,6 +214,10 @@ GtkWidget* BrowserWindow::groupHeader(int64_t id)
                 PopUpMenu(header, menu, 8, gtk_widget_get_height(header));
             return TRUE;
         }
+        if (key == GDK_KEY_F2) {
+            self->nameGroup(id);
+            return TRUE;
+        }
         // As a tree's rows: Right opens, Left closes.
         if ((key == GDK_KEY_Right && group->collapsed) || (key == GDK_KEY_Left && !group->collapsed)) {
             self->toggleGroup(id);
@@ -411,6 +415,7 @@ GMenu* BrowserWindow::groupMenu(int64_t id)
         g_object_unref(into);
     Append(menu, "New Tab in Group", "win.group-new-tab", target);
     Append(menu, "Tile Group", "win.group-tile", target);
+    Append(menu, "Copy Links", "win.group-links", target);
     Append(menu, "Unload Tabs", "win.group-unload", target);
     Append(menu, "Ungroup", "win.group-ungroup", target);
     Append(menu, "Close Group", "win.group-close", target);
@@ -731,7 +736,7 @@ void BrowserWindow::showPanel(GtkWidget* anchor, int64_t id, const std::string& 
     panel->popover = gtk_popover_new();
     gtk_widget_add_css_class(panel->popover, "summit-group-panel");
     gtk_accessible_update_property(GTK_ACCESSIBLE(panel->popover), GTK_ACCESSIBLE_PROPERTY_LABEL, name.c_str(), -1);
-    gtk_popover_set_position(GTK_POPOVER(panel->popover), folder ? GTK_POS_BOTTOM : GTK_POS_RIGHT);
+    gtk_popover_set_position(GTK_POPOVER(panel->popover), folder ? GTK_POS_BOTTOM : Browser::shared().sidebarOnRight() ? GTK_POS_LEFT : GTK_POS_RIGHT);
     gtk_popover_set_autohide(GTK_POPOVER(panel->popover), focus);
     auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     auto* title = gtk_label_new(name.c_str());
@@ -855,7 +860,10 @@ void BrowserWindow::endGroups()
     endPins();
     if (const guint source = std::exchange(fSidebarRowsSoon, 0))
         g_source_remove(source);
-    // The filters ask this object, which is gone before the lists are.
+    // The filters ask this object, which is gone before the lists are: an open
+    // menu keeps the window's widgets for a while, and they tell of changes.
+    if (fTabSelection)
+        g_signal_handlers_disconnect_by_data(fTabSelection, this);
     fTabSelection = nullptr;
     gtk_list_view_set_model(GTK_LIST_VIEW(fTabList), nullptr);
     gtk_flow_box_bind_model(GTK_FLOW_BOX(fPinnedGrid), nullptr, nullptr, nullptr, nullptr);

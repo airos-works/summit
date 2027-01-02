@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <span>
 
 struct AVFrame;
 
@@ -26,8 +25,7 @@ struct SharedPicture {
 // that texture. Without this each frame is read back, converted, painted into
 // the page and uploaded again, which takes most of a small CPU at 1080p60.
 //
-// convert() and publish() run on the decoder's thread, take() and read() on
-// any. Decoder surfaces are never kept.
+// convert() and publish() run on the decoder's thread, take() on any.
 class VideoSurface {
 public:
     VideoSurface();
@@ -41,8 +39,6 @@ public:
     void publish();
     // The picture to show, for the compositor.
     std::optional<SharedPicture> take();
-    // The picture to show, as tightly packed BGRA.
-    bool read(std::span<uint8_t>, int width, int height);
     // Keeps only the picture to show.
     void trim();
 

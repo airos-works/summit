@@ -66,6 +66,7 @@ void Window::theme()
         return CreateFontW(-px(height), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, name);
     };
+    endRowName(true);
     auto old = font;
     font = make(15, FW_NORMAL, L"Segoe UI");
     for (auto control : { address, find, palette->list })
@@ -89,7 +90,6 @@ void Window::layout()
 {
     RECT client {};
     GetClientRect(hwnd, &client);
-    int width = client.right;
     applyModes();
     applyResponsive();
     // Vertical tabs need no row above the toolbar.
@@ -100,7 +100,8 @@ void Window::layout()
     // The address field at the top of the sidebar (#1036): what is left of the
     // bars is beside the sidebar, above the page.
     const bool inside = addressInside();
-    const int start = inside ? column : 0;
+    const bool right = sideOnRight();
+    const int start = inside && !right ? column : 0, width = client.right - (inside && right ? column : 0);
     int toolbar = top + (side || compact ? 0 : px(38)), bottom = top + bars;
     // Where the row above the bookmarks would be.
     const int barsTop = inside ? top - px(50) : toolbar;
@@ -117,10 +118,10 @@ void Window::layout()
     // Laid out once for a slide: the page has its height without the bars
     // from the start of their going to the end of their coming.
     const int below = std::max<LONG>(bottom, client.bottom + (lift && !fullscreen && !reveal.hides() ? std::max(0, bars - lift) : 0));
-    sideRect = side ? RECT { 0, inside ? 0 : bottom, column, std::max<LONG>(bottom, client.bottom) } : RECT {};
-    // An extension's panel stands between the tabs and the page (#1086).
-    const int beside = app.extensions ? column + app.extensions->sidebars().place(*this, column, bottom, below) : column;
-    pageRect = { beside, bottom, std::max(beside, width), below };
+    sideRect = side ? RECT { right ? client.right - column : 0, inside ? 0 : bottom, right ? client.right : column, std::max<LONG>(bottom, client.bottom) } : RECT {};
+    // An extension's panel stands at the left of the page (#1086).
+    const int from = right ? 0 : column, beside = app.extensions ? from + app.extensions->sidebars().place(*this, from, bottom, below) : from;
+    pageRect = { beside, bottom, std::max<int>(beside, client.right - (right ? column : 0)), below };
     showPages();
     layoutPreview();
     dismiss();
@@ -134,7 +135,7 @@ void Window::layout()
     buttons.clear();
     if (liveList && !side) liveList->place({});
     std::tie(remoteTip, agentTip) = remoteTexts();
-    if (fullscreen || !width) {
+    if (fullscreen || !client.right) {
         stripRect = {};
         layoutStrip();
         bookmarksRect = {};
@@ -157,14 +158,16 @@ void Window::layout()
     const int endOfTabs = tabsInCaption() ? width - 3 * captionWidth - px(20) : width;
     // Tor windows show tor's state beside the tabs (#609).
     if (side && column) {
+        // Without the line between it and the page.
+        const int first = sideRect.left + right, last = sideRect.right - !right;
         const bool narrow = app.profile.verticalTabsCollapsed;
         const int foot = std::max<int>(head, sideRect.bottom - px(narrow ? 76 : 42)), marks = spaceFoot(), card = sideMediaHeight(), upper = std::max<int>(head, foot - marks - card);
-        const int lists = liveList && !narrow ? liveList->wanted(sideRect.right - 1 - sideRect.left, upper - head - px(4)) : 0;
-        stripRect = { sideRect.left, head + px(4), sideRect.right - 1, upper - lists };
+        const int lists = liveList && !narrow ? liveList->wanted(last - first, upper - head - px(4)) : 0;
+        stripRect = { first, head + px(4), last, upper - lists };
         layoutStrip();
         liveLine = lists ? RECT { sideRect.left + px(10), upper - lists + px(4), sideRect.right - px(10), upper - lists + px(5) } : RECT {};
         if (const auto shade = sideColors().strip; liveList && shade != std::exchange(listShade, shade)) liveList->restyle();
-        if (liveList) liveList->place(lists ? RECT { sideRect.left, upper - lists + px(9), sideRect.right - 1, upper } : RECT {});
+        if (liveList) liveList->place(lists ? RECT { first, upper - lists + px(9), last, upper } : RECT {});
         const auto place = [&](Button made) {
             tool.uId = made.id;
             tool.rect = made.rect;
@@ -172,16 +175,16 @@ void Window::layout()
             buttons.push_back(made);
             SendMessageW(tip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
         };
-        layoutSideMedia(card ? RECT { sideRect.left, upper, sideRect.right - 1, upper + card } : RECT {}, place);
-        layoutSpaces(marks ? RECT { sideRect.left, foot - marks, sideRect.right - 1, foot } : RECT {}, narrow, place);
-        button(NewTab, narrow ? (column - px(32)) / 2 : px(8), foot + px(5), L"\uE710", tipFor(L"New tab", "new-tab"));
+        layoutSideMedia(card ? RECT { first, upper, last, upper + card } : RECT {}, place);
+        layoutSpaces(marks ? RECT { first, foot - marks, last, foot } : RECT {}, narrow, place);
+        button(NewTab, sideRect.left + (narrow ? (column - px(32)) / 2 : px(8)), foot + px(5), L"\uE710", tipFor(L"New tab", "new-tab"));
         // Beside the marks' "+" it says what it adds.
-        if (!narrow) buttons.back().rect.right = tool.rect.right = std::max<int>(px(40), column - px(80));
+        if (!narrow) buttons.back().rect.right = tool.rect.right = sideRect.left + std::max<int>(px(40), column - px(80));
         if (!narrow) SendMessageW(tip, TTM_NEWTOOLRECTW, 0, reinterpret_cast<LPARAM>(&tool));
-        if (narrow) button(SidebarCollapse, (column - px(32)) / 2, foot + px(39), L"\uE76C", L"Show tab titles");
+        if (narrow) button(SidebarCollapse, sideRect.left + (column - px(32)) / 2, foot + px(39), right ? L"\uE76B" : L"\uE76C", L"Show tab titles");
         else {
-            button(TabList, column - px(76), foot + px(5), L"\uE70D", L"All tabs");
-            button(SidebarCollapse, column - px(41), foot + px(5), L"\uE76B", L"Show tab icons only");
+            button(TabList, sideRect.left + column - px(76), foot + px(5), L"\uE70D", L"All tabs");
+            button(SidebarCollapse, sideRect.left + column - px(41), foot + px(5), right ? L"\uE76C" : L"\uE76B", L"Show tab icons only");
         }
     } else if (compact || side) {
         stripRect = {};
@@ -207,7 +210,7 @@ void Window::layout()
         button(Back, px(9), toolbar + px(8), L"\uE72B", L"Back (Alt+Left)");
         button(Forward, px(43), toolbar + px(8), L"\uE72A", L"Forward (Alt+Right)");
         button(Reload, px(77), toolbar + px(8), L"\uE72C", tipFor(L"Reload or stop", "reload"));
-        if (compact) button(OpenInMainWindow, width - px(79), toolbar + px(8), L"\uE8A7", webApp.empty() ? L"Open in main window" : L"Open this page in Summit");
+        if (compact) button(OpenInMainWindow, width - px(79), toolbar + px(8), L"\uE8A7", !webApp.empty() ? L"Open this page in Summit" : !privateMode && app.spaces().size() > 1 ? L"Open in main window (right-click: in a space)" : L"Open in main window");
         else {
             button(Home, px(111), toolbar + px(8), L"\uE80F", L"Home (Alt+Home)");
             button(Star, width - px(79), toolbar + px(8), L"\uE734", tipFor(L"Bookmark this page", "bookmark"));
@@ -216,23 +219,23 @@ void Window::layout()
         if (extensions)
             button(ExtensionMenu, width - px(117), toolbar + px(8), L"\uEA86", L"Extensions (Alt+X)");
         button(Menu, width - px(41), toolbar + px(8), L"\uE712", L"Summit menu (Alt+F)");
-        int right = px(extensions ? 125 : side && tor ? 213 : 87);
+        int used = px(extensions ? 125 : side && tor ? 213 : 87);
         // While a tab of this window has a player (Media Controls).
         if (hasMedia()) {
-            button(MediaMenu, width - right - px(30), toolbar + px(8), L"\uE8D6", L"Media controls");
-            right += px(38);
+            button(MediaMenu, width - used - px(30), toolbar + px(8), L"\uE8D6", L"Media controls");
+            used += px(38);
         }
         // Once there is a download (DownloadPanel.cpp).
         if (!app.downloads->items().empty()) {
-            button(Downloads, width - right - px(30), toolbar + px(8), L"\uE896", tipFor(L"Downloads", "downloads"));
-            right += px(38);
+            button(Downloads, width - used - px(30), toolbar + px(8), L"\uE896", tipFor(L"Downloads", "downloads"));
+            used += px(38);
         }
         // In a narrow window the address goes first; the menu has it too.
-        if (compact && width - right - px(38) - px(118) >= px(100)) {
-            button(KeepAbove, width - right - px(30), toolbar + px(8), L"\uE718", above ? L"Do not keep above other windows" : L"Keep above other windows");
-            right += px(38);
+        if (compact && width - used - px(38) - px(118) >= px(100)) {
+            button(KeepAbove, width - used - px(30), toolbar + px(8), L"\uE718", above ? L"Do not keep above other windows" : L"Keep above other windows");
+            used += px(38);
         }
-        addressRect = { px(compact ? 118 : 152), toolbar + px(6), width - right, toolbar + px(42) };
+        addressRect = { px(compact ? 118 : 152), toolbar + px(6), width - used, toolbar + px(42) };
         fieldMarks(button);
         // Buttons for the page, at the field's end.
         addressEnd = addressRect.right - px(12);
@@ -326,7 +329,7 @@ void Window::layoutAddress()
     auto dc = GetDC(hwnd);
     const Painter painter { dc };
     int left = addressRect.left + px((remoteTip.empty() ? 2 : 34) + (tab() && tab()->offTheRecord ? 32 : 0)), right = addressEnd - (addressEnd < addressRect.right - px(12) ? px(4) : 0);
-    left = placeConnection(painter, left, right);
+    left = placeContainer(painter, placeConnection(painter, left, right), right);
     siteRect = hintRect = {};
     if (palette->site.Active()) {
         const int wide = std::min<int>(painter.width(smallFont, summit::win::wide(palette->site.Label())) + px(18), (right - left) / 2);
@@ -717,7 +720,10 @@ void Window::paint(HDC target, RECT dirty)
         above.bottom = pageRect.top;
         if (IntersectRect(&beside, &dirty, &sideRect) && dirty.top < pageRect.top && !EqualRect(&beside, &dirty)) {
             // With the address field in it the sidebar stands beside the bar too.
-            if (sideRect.top < pageRect.top) above.left = std::max(above.left, sideRect.right);
+            if (sideRect.top < pageRect.top) {
+                if (sideOnRight()) above.right = std::min(above.right, sideRect.left);
+                else above.left = std::max(above.left, sideRect.right);
+            }
             paint(target, above);
             paint(target, beside);
             return;
@@ -749,7 +755,7 @@ void Window::paint(HDC target, RECT dirty)
             auto words = plain ? ink : dark ? RGB(250, 236, 200) : RGB(74, 55, 0);
             auto kinds = tab() ? tab()->captureKinds() : 0;
             text({ noticeRect.left + px(10), noticeRect.top, noticeRect.left + px(38), noticeRect.bottom }, icons, words,
-                translation ? app.captures && tab() && app.captures->notice(*tab()) ? L"\uE722" : noticeButtons.front().second == "proxy-none" ? L"\uE774" : noticeButtons.front().second == "unload" ? L"\uE945" : noticeButtons.front().second == "restart" || noticeButtons.front().second.starts_with("safe-") || noticeButtons.front().second == kCrashReport || (warningNotice() && !tab()->warning->offTheRecord) || certificateNotice() ? L"\uE7BA" : noticeButtons.front().second == kRegionalOn ? L"\uE72E" : warningNotice() ? L"\uE774" : L"\uE8C1" : kinds & 4 ? L"\uE7F4" : kinds & 2 ? L"\uE714" : kinds ? L"\uE720" : L"\uE7BA");
+                translation ? app.captures && tab() && app.captures->notice(*tab()) ? L"\uE722" : noticeButtons.front().second == "proxy-none" ? L"\uE774" : noticeButtons.front().second == "unload" ? L"\uE945" : noticeButtons.front().second == "restart" || noticeButtons.front().second.starts_with("safe-") || noticeButtons.front().second == kCrashReport || (warningNotice() && !tab()->warning->offTheRecord && !tab()->warning->missingContainer) || certificateNotice() ? L"\uE7BA" : noticeButtons.front().second == kRegionalOn ? L"\uE72E" : warningNotice() ? L"\uE774" : L"\uE8C1" : kinds & 4 ? L"\uE7F4" : kinds & 2 ? L"\uE714" : kinds ? L"\uE720" : L"\uE7BA");
             LONG end = noticeRect.right - px(48);
             for (const auto& b : buttons) if (b.id == NoticeButton) end = b.rect.left - px(10);
             text({ noticeRect.left + px(42), noticeRect.top, end, noticeRect.bottom }, smallFont, words,
@@ -763,7 +769,7 @@ void Window::paint(HDC target, RECT dirty)
         paintStrip(painter, vertical() ? sideColors() : color);
         paintSideMedia(painter, sideColors(&sideMediaRect));
         auto field = addressRect;
-        const bool asksOffTheRecord = tab()->warning && tab()->warning->offTheRecord;
+        const bool asksOffTheRecord = tab()->warning && (tab()->warning->offTheRecord || tab()->warning->missingContainer);
         if (webApp.empty()) {
             fill(addressRect, editing ? accent : highContrast ? ink : strip, 9);
             InflateRect(&field, -px(editing ? 2 : 1), -px(editing ? 2 : 1));
@@ -801,7 +807,7 @@ void Window::paint(HDC target, RECT dirty)
             return !inside && r.top >= row.top - px(4) && r.bottom <= row.bottom + px(4) && !IntersectRect(&both, &r, &addressRect);
         };
         for (auto& b : buttons) {
-            const auto color = onBar(b.rect) ? own : !IsRectEmpty(&sideRect) && b.rect.right <= sideRect.right && b.rect.top >= sideRect.top ? sideColors(&b.rect) : colors();
+            const auto color = onBar(b.rect) ? own : !IsRectEmpty(&sideRect) && b.rect.left >= sideRect.left && b.rect.right <= sideRect.right && b.rect.top >= sideRect.top ? sideColors(&b.rect) : colors();
             const auto [ink, soft, faint, bar, input, strip, over, accent, page_] = color;
             auto* glyph = b.glyph;
             bool selected = false;
@@ -841,6 +847,10 @@ void Window::paint(HDC target, RECT dirty)
             }
             if (b.id == SiteInfo) {
                 paintConnection(painter, color, b);
+                continue;
+            }
+            if (b.id == ContainerChip) {
+                paintContainer(painter, color, b);
                 continue;
             }
             if (b.id == TorMenu) {
@@ -949,6 +959,7 @@ void Window::stepsMenu(unsigned button)
             for (int at = -int(WKBackForwardListGetBackListCount(list)); at <= int(WKBackForwardListGetForwardListCount(list)); ++at)
                 if (at && WKBackForwardListGetItemAtIndex(list, at) == wanted.get()) {
                     tab->loadStart = LoadStart::Person;
+                    tab->quiet.Starts(true);
                     WKPageGoToBackForwardListItem(tab->page, static_cast<WKBackForwardListItemRef>(wanted.get()));
                     return;
                 }
@@ -993,12 +1004,12 @@ void Window::menu(unsigned kind)
     };
     auto history = [&](HMENU menu) {
         add(menu, HistoryMenu, L"Search &history\tCtrl+H");
-        add(menu, UndoClose, L"Reopen closed tab\tCtrl+Shift+T", !privateMode && !profile.closedSessions.empty());
+        add(menu, UndoClose, L"Reopen closed tab\tCtrl+Shift+T", !privateMode && !app.closedID().empty());
         cleanedMenu(menu);
         if (!privateMode) add(menu, OtherDevicesTabs, L"Tabs from other de&vices");
-        add(menu, ClearHistory, L"Clear history…\tCtrl+Shift+Del", !profile.history.empty() || !profile.closedSessions.empty() || !profile.recentlyCleaned.empty() || (app.sync && app.sync->forms().Count()) || !app.downloads->items().empty());
+        add(menu, ClearHistory, L"Clear history…\tCtrl+Shift+Del", !profile.history.empty() || (app.ownHistories && !app.ownHistories->Empty()) || !profile.closedSessions.empty() || !profile.recentlyCleaned.empty() || app.formValues() || !app.downloads->items().empty());
         separator(menu);
-        pages(menu, profile.history, 30);
+        pages(menu, app.historyOf(tab()).history, 30);
     };
     if (kind == TorMenu) {
         auto status = torStatus();
@@ -1023,7 +1034,7 @@ void Window::menu(unsigned kind)
             add(root, ChooseTab + i, escape(listed(menuTabs[i]).title).c_str(), true, tab() && tab()->id == menuTabs[i]);
         // Those of the other spaces, with the name of theirs.
         for (const auto& item : tabs) {
-            if (inStrip(*item)) continue;
+            if (inStrip(*item) || item->lockedAway()) continue;
             if (menuTabs.size() == here) separator(root);
             add(root, ChooseTab + unsigned(menuTabs.size()), escape(label(*item) + L" — " + spaceWords(*item)).c_str());
             menuTabs.push_back(item->id);
@@ -1037,10 +1048,12 @@ void Window::menu(unsigned kind)
     } else {
         if (compact) {
             add(root, OpenInMainWindow, webApp.empty() ? L"Open in &main window" : L"Open this page in &Summit");
+            if (!privateMode && webApp.empty() && app.spaces().size() > 1) homeSpacesMenu(spaceItems.emplace(submenu(L"Open in s&pace"), SpaceItem));
             add(root, KeepAbove, L"&Keep above other windows", true, above);
             separator(root);
         }
         add(root, NewTab, L"New &tab\tCtrl+T");
+        containerMenu(root);
         add(root, NewWindow, L"New &window\tCtrl+N");
         add(root, PrivateWindow, L"New &private window\tCtrl+Shift+N");
         add(root, TorWindow, L"New private window with T&or\tAlt+Shift+N");
@@ -1070,7 +1083,7 @@ void Window::menu(unsigned kind)
             add(tabMenu, SortByTitle, L"Sort by &title", tabs.size() > 1);
             add(tabMenu, CloseDuplicateTabs, L"&Close duplicate tabs", tabs.size() > 1);
             add(tabMenu, UnloadOtherTabs, L"&Unload other tabs", tabs.size() > 1);
-            add(tabMenu, UndoClose, L"&Reopen closed tab\tCtrl+Shift+T", !privateMode && !profile.closedSessions.empty());
+            add(tabMenu, UndoClose, L"&Reopen closed tab\tCtrl+Shift+T", !privateMode && !app.closedID().empty());
             separator(tabMenu);
             add(tabMenu, VerticalTabs, L"&Vertical tabs", true, profile.verticalTabs);
             add(tabMenu, SidebarCollapse, L"Tab &icons only", profile.verticalTabs, profile.verticalTabsCollapsed);

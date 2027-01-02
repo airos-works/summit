@@ -942,9 +942,7 @@ void WriteNodes(const std::vector<BookmarkNode>& nodes, int depth, std::string& 
 }
 }
 
-std::string WriteNetscapeBookmarks(const Bookmarks& bookmarks)
-{
-    std::string html = "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n"
+static constexpr const char* kNetscapeHeader = "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n"
         "<!-- This is an automatically generated file.\n"
         "     It will be read and overwritten.\n"
         "     DO NOT EDIT! -->\n"
@@ -953,11 +951,22 @@ std::string WriteNetscapeBookmarks(const Bookmarks& bookmarks)
         "<TITLE>Bookmarks</TITLE>\n"
         "<H1>Bookmarks</H1>\n"
         "<DL><p>\n";
+
+std::string WriteNetscapeBookmarks(const Bookmarks& bookmarks)
+{
+    std::string html = kNetscapeHeader;
     html += "    <DT><H3 PERSONAL_TOOLBAR_FOLDER=\"true\"" + ModifiedAttributes(bookmarks.Bar()) + ">" + EscapeHTML(bookmarks.Bar().title) + "</H3>\n    <DL><p>\n";
     WriteNodes(bookmarks.Bar().children, 2, html);
     html += "    </DL><p>\n";
     WriteNodes(bookmarks.Other().children, 1, html);
     html += "</DL><p>\n";
     return html;
+}
+
+std::string WriteNetscapeBookmarks(const std::vector<BookmarkNode>& nodes)
+{
+    std::string html = kNetscapeHeader;
+    WriteNodes(nodes, 1, html);
+    return html + "</DL><p>\n";
 }
 }

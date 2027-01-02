@@ -3,6 +3,8 @@
 
 #include <adwaita.h>
 #include <algorithm>
+#include <utility>
+#include <cstdlib>
 
 namespace summit::gnome {
 summit::TileRect TileAreaRect(int width, int height);
@@ -23,6 +25,9 @@ struct State {
     int dragging = -1;
     double dragStartX = 0, dragStartY = 0;
     float dragStartPosition = 0;
+    // The splitter last pressed and not moved since, for a double click.
+    int pressed = -1;
+    guint32 pressedAt = 0;
 };
 
 summit::TileRect AreaRect(GtkWidget* widget)
@@ -148,6 +153,15 @@ static void tileAreaDragBegin(GtkGestureDrag* gesture, double x, double y, Summi
         return;
     }
     gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+    // A double click on it: its tiles equal (#1369).
+    int twice = 400;
+    g_object_get(gtk_widget_get_settings(GTK_WIDGET(area)), "gtk-double-click-time", &twice, nullptr);
+    const guint32 now = gtk_event_controller_get_current_event_time(GTK_EVENT_CONTROLLER(gesture));
+    if (std::exchange(state->pressed, state->dragging) == state->dragging && now - state->pressedAt < guint32(twice) && state->callbacks.equalize) {
+        state->callbacks.equalize(static_cast<size_t>(state->dragging), rect);
+        state->dragging = state->pressed = -1;
+    }
+    state->pressedAt = now;
 }
 
 static void tileAreaDragUpdate(GtkGestureDrag*, double dx, double dy, SummitTileArea* area)
@@ -159,6 +173,8 @@ static void tileAreaDragUpdate(GtkGestureDrag*, double dx, double dy, SummitTile
     const auto splitters = summit::TileSplitters(state->tiling, rect, summit::kTileGap);
     if (static_cast<size_t>(state->dragging) >= splitters.size())
         return;
+    if (std::abs(dx) > 3 || std::abs(dy) > 3)
+        state->pressed = -1;
     const auto& splitter = splitters[state->dragging];
     const float position = state->dragStartPosition + static_cast<float>(splitter.Horizontal() ? dy : dx);
     if (state->callbacks.splitter)

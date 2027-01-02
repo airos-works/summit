@@ -29,7 +29,8 @@
 namespace summit {
 namespace {
 constexpr uint32 kSearchChanged = 'scsr', kSelected = 'scsl', kRecord = 'scrc', kClear = 'sccl', kReset = 'scrs',
-    kResetAll = 'scra', kResetAllConfirmed = 'scrb', kPolicyChosen = 'scpo', kOpenExtensionShortcuts = 'scex';
+    kResetAll = 'scra', kResetAllConfirmed = 'scrb', kPolicyChosen = 'scpo', kOpenExtensionShortcuts = 'scex',
+    kArcPreset = 'scar', kArcConfirmed = 'scac';
 enum { kCommandColumn, kKeysColumn, kPolicyColumn };
 
 class ShortcutRow final : public BRow {
@@ -64,6 +65,67 @@ std::string RegistryKeys(const ExtensionShortcutKeys& keys)
     if (keys.modifiers & ExtensionShortcutKeys::Control) text += "Ctrl+";
     return shortcuts::Normalize(text + std::string(1, static_cast<char>(keys.key)));
 }
+
+// What "Use Arc’s shortcuts" changes and leaves out, before it does (#1373).
+class PresetWindow final : public BWindow {
+public:
+    PresetWindow(const shortcuts::PresetPlan& plan, BWindow* owner, BMessenger target)
+        : BWindow(BRect(0, 0, 200, 200), "Use Arc’s shortcuts", B_TITLED_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
+              B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE), fTarget(target)
+    {
+        AddToSubset(owner);
+        auto list = [](const char* name, std::initializer_list<std::pair<const char*, float>> columns, float height) {
+            auto* view = new BColumnListView(name, B_NAVIGABLE, B_FANCY_BORDER, true);
+            int32 index = 0;
+            float width = 0;
+            for (const auto& [title, size] : columns) {
+                view->AddColumn(new BStringColumn(title, Scaled(size), Scaled(60), Scaled(700), B_TRUNCATE_END), index++);
+                width += size + 10;
+            }
+            view->SetSortingEnabled(false);
+            view->SetExplicitMinSize(ScaledListSize(width, height));
+            return view;
+        };
+        auto keys = [](const std::string& text) { return text.empty() ? std::string("None") : ShortcutKeysLabel(text); };
+        auto label = [](const std::string& id) { const auto* command = commands::Find(id); return std::string(command ? command->label : id); };
+        auto* changes = list("arc-changes", {{"Command", 280}, {"Keys now", 170}, {"New keys", 170}}, 230);
+        for (const auto& change : plan.changes) {
+            auto* row = new BRow;
+            row->SetField(new BStringField(label(change.id).c_str()), 0);
+            row->SetField(new BStringField(keys(change.from).c_str()), 1);
+            row->SetField(new BStringField(keys(change.to).c_str()), 2);
+            changes->AddRow(row);
+        }
+        auto* left = list("arc-left", {{"Command", 160}, {"Keys in Arc", 130}, {"Why", 340}}, 130);
+        for (const auto& one : plan.left) {
+            auto* row = new BRow;
+            row->SetField(new BStringField(label(one.id).c_str()), 0);
+            row->SetField(new BStringField((one.keys.starts_with("Mod+") ? ShortcutKeysLabel(one.keys) : one.keys).c_str()), 1);
+            row->SetField(new BStringField(one.why.c_str()), 2);
+            left->AddRow(row);
+        }
+        auto* use = new BButton("arc-use", "Use these keys", new BMessage(kArcConfirmed));
+        use->SetEnabled(!plan.changes.empty());
+        BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
+            .SetInsets(B_USE_WINDOW_SPACING)
+            .Add(new BStringView("arc-changes-title", plan.changes.empty() ? "These commands have Arc’s keys already." : "These commands get other keys:"))
+            .Add(changes, 2)
+            .Add(new BStringView("arc-left-title", plan.left.empty() ? "Nothing is left out." : "Left out, because something else needs the keys:"))
+            .Add(left, 1)
+            .AddGroup(B_HORIZONTAL).AddGlue().Add(new BButton("arc-cancel", "Cancel", new BMessage(B_QUIT_REQUESTED))).Add(use).End();
+        use->MakeDefault(true);
+        changes->MakeFocus(true);
+        CenterIn(owner->Frame());
+    }
+    void MessageReceived(BMessage* message) override
+    {
+        if (message->what != kArcConfirmed) return BWindow::MessageReceived(message);
+        fTarget.SendMessage(message);
+        PostMessage(B_QUIT_REQUESTED);
+    }
+private:
+    BMessenger fTarget;
+};
 }
 
 ShortcutsPreferences::ShortcutsPreferences(BMessenger owner, std::shared_ptr<SharedProfile> profile)
@@ -89,6 +151,7 @@ ShortcutsPreferences::ShortcutsPreferences(BMessenger owner, std::shared_ptr<Sha
     fClear = new BButton("shortcuts-clear", "Clear", new BMessage(kClear));
     fReset = new BButton("shortcuts-reset", "Reset", new BMessage(kReset));
     fResetAll = new BButton("shortcuts-reset-all", "Reset all…", new BMessage(kResetAll));
+    fArc = new BButton("shortcuts-arc", "Use Arc’s shortcuts…", new BMessage(kArcPreset));
     fExtensions = new BButton("shortcuts-extensions", "Extension shortcuts…", new BMessage(kOpenExtensionShortcuts));
     auto* policies = new BPopUpMenu("—");
     for (auto policy : { shortcuts::Policy::Browser, shortcuts::Policy::Ask, shortcuts::Policy::Page }) {
@@ -110,7 +173,7 @@ ShortcutsPreferences::ShortcutsPreferences(BMessenger owner, std::shared_ptr<Sha
                 + ExtensionShortcuts::ControlKeyName() + "+Enter puts www. and .com around a word.").c_str()))
             .Add(fSearch)
             .Add(fList)
-            .AddGroup(B_HORIZONTAL, 8).Add(fRecord).Add(fClear).Add(fReset).AddGlue().Add(fResetAll).End()
+            .AddGroup(B_HORIZONTAL, 8).Add(fRecord).Add(fClear).Add(fReset).AddGlue().Add(fArc).Add(fResetAll).End()
             .AddGroup(B_HORIZONTAL, 8).Add(fPolicy).AddGlue().Add(fExtensions).End()
             .Add(fStatus)
         .End()
@@ -122,7 +185,7 @@ void ShortcutsPreferences::AttachedToWindow()
 {
     BGroupView::AttachedToWindow();
     for (BControl* control : { static_cast<BControl*>(fSearch), static_cast<BControl*>(fRecord), static_cast<BControl*>(fClear),
-             static_cast<BControl*>(fReset), static_cast<BControl*>(fResetAll), static_cast<BControl*>(fExtensions) })
+             static_cast<BControl*>(fReset), static_cast<BControl*>(fResetAll), static_cast<BControl*>(fArc), static_cast<BControl*>(fExtensions) })
         control->SetTarget(this);
     fPolicy->Menu()->SetTargetForItems(this);
     fList->SetTarget(this);
@@ -216,6 +279,7 @@ void ShortcutsPreferences::Render()
     fReset->SetEnabled(!id.empty() && !fCapturing
         && (shortcuts::Customized(settings, id) || settings.policies.contains(id)));
     fResetAll->SetEnabled(!fCapturing && (!settings.keys.empty() || !settings.policies.empty()));
+    fArc->SetEnabled(!fCapturing);
     fPolicy->SetEnabled(!id.empty() && !fCapturing);
     if (!id.empty()) {
         const std::string policy(shortcuts::PolicyName(shortcuts::PolicyFor(settings, id)));
@@ -346,6 +410,22 @@ void ShortcutsPreferences::MessageReceived(BMessage* message)
             return SharedProfile::kSettingsChanged;
         });
         fStatus->SetText("Every command has Summit's keys again.");
+        Refresh();
+        return;
+    case kArcPreset: {
+        const auto plan = shortcuts::PlanArcPreset(fProfile->Read([](const Profile& profile) { return profile.shortcuts; }), HasShortcutRow);
+        (new PresetWindow(plan, Window(), BMessenger(this)))->Show();
+        return;
+    }
+    case kArcConfirmed:
+        // Planned again: what the window listed, unless the keys changed since.
+        fProfile->Change([](Profile& profile) -> uint32 {
+            auto plan = shortcuts::PlanArcPreset(profile.shortcuts, HasShortcutRow);
+            if (plan.settings == profile.shortcuts) return 0;
+            profile.shortcuts = std::move(plan.settings);
+            return SharedProfile::kSettingsChanged;
+        });
+        fStatus->SetText("Commands have Arc’s keys now. Reset all goes back to Summit’s.");
         Refresh();
         return;
     case kPolicyChosen:

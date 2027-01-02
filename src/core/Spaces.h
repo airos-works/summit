@@ -25,6 +25,9 @@ struct Space {
     // synced beside the spaces, not in them: an older version writes a space
     // again without what it doesn't know.
     std::optional<SpaceTheme> theme {};
+    // "Close tabs not used for" in this space (#1361): hours, 0 never, -1 as in
+    // Settings. Kept and synced apart like the theme.
+    int hours = -1;
     bool operator==(const Space&) const = default;
 };
 using SpaceMap = std::map<std::string, Space>;
@@ -97,6 +100,8 @@ bool SetSpaceColor(SpaceMap&, const std::string& id, const std::string& color);
 // Its colour becomes the theme's nearest. No colours in the theme: none, and
 // the space keeps the colour.
 bool SetSpaceTheme(SpaceMap&, const std::string& id, const SpaceTheme&);
+// hours: one of kCloseUnusedChoices (TabHygiene.h), or -1 as in Settings.
+bool SetSpaceHours(SpaceMap&, const std::string& id, int hours);
 bool SetSpaceIcon(SpaceMap&, const std::string& id, const std::string& icon);
 // Moves a space one place earlier or later (direction -1 or 1) and numbers
 // the orders 0, 1, 2...

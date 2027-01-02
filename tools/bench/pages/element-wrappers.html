@@ -1,0 +1,73 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Creating elements and accessing DOM wrappers</title>
+<h1>Creating elements and accessing DOM wrappers</h1>
+<p>Median milliseconds for 4,000 nodes over nine runs after one warmup. Each traversal keeps a reference to every node. Parsing, setup and result checks run outside the timed region.</p>
+<pre>Running…</pre>
+<main></main>
+<script>
+"use strict";
+const count = 4000;
+const host = document.querySelector("main");
+const doc = document.implementation.createHTMLDocument();
+const tags = ["div", "span", "p", "article", "h2", "time", "b", "section", "a", "em", "li", "strong"];
+const names = Array.from({length: count}, (_, i) => tags[i % tags.length]);
+const upper = names.map(tag => tag.toUpperCase());
+const source = names.map(tag => "<" + tag + "></" + tag + ">").join("");
+const repeated = "<div></div>".repeat(count);
+const results = [];
+
+function visit(root, out) {
+    let node = root.firstChild;
+    for (let i = 0; i < count; ++i) {
+        out[i] = node;
+        node = node.nextSibling;
+    }
+}
+
+for (const name of ["create", "mixed", "uppercase", "detached", "connected", "first", "varied", "cached", "inactive", "text"]) {
+    const times = [];
+    for (let round = 0; round < 10; ++round) {
+        const owner = name === "inactive" ? doc : document;
+        const root = name === "connected" ? host : owner.createElement("div");
+        const walk = ["first", "varied", "cached", "inactive"].includes(name);
+        const append = name === "detached" || name === "connected";
+        const list = name === "uppercase" ? upper : names;
+        const out = new Array(count);
+        const previous = new Array(count);
+        if (walk)
+            root.innerHTML = name === "first" ? repeated : source;
+        if (name === "cached")
+            visit(root, previous);
+        const start = performance.now();
+        if (walk)
+            visit(root, out);
+        else if (name === "text") {
+            for (let i = 0; i < count; ++i)
+                out[i] = document.createTextNode("label");
+        } else if (name === "create") {
+            for (let i = 0; i < count; ++i)
+                out[i] = document.createElement("div");
+        } else if (append) {
+            for (let i = 0; i < count; ++i)
+                out[i] = root.appendChild(document.createElement(list[i]));
+        } else {
+            for (let i = 0; i < count; ++i)
+                out[i] = document.createElement(list[i]);
+        }
+        const elapsed = performance.now() - start;
+        if (round)
+            times.push(elapsed);
+        if (out[0] === out[1] || out[count - 1].ownerDocument !== owner
+            || ((walk || append) && root.lastChild !== out[count - 1])
+            || (name === "cached" && previous.some((node, i) => node !== out[i]))
+            || (name === "text" ? out[0].data !== "label" : out[0].localName !== "div"))
+            throw new Error(name);
+        if (name === "connected")
+            host.replaceChildren();
+    }
+    results.push(name + " " + times.sort((a, b) => a - b)[4].toFixed(2));
+}
+document.querySelector("pre").textContent = results.join("\n");
+document.title = "PASS";
+</script>

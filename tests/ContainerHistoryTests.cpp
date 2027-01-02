@@ -197,6 +197,35 @@ int main()
         Check(all.Flush().empty() && !Has(all.Find(2), "https://late.example/") && Has(all.Find(2), "https://old.example/")
             && Has(all.Find(3), "https://late.example/"), "a range of one");
         Check(!Anywhere(folder / "2", "late.example/") && Anywhere(folder / "3", "late.example/"), "and in its files");
+        nlohmann::json copy = nlohmann::json::parse(Text(folder / "2" / "own.json.1"), nullptr, false);
+        Check(copy.is_object() && copy.at("history").size() == all.Find(2)->history.size(), "a good copy stays beside the file");
+        // One page: with a removal it leaves the copy too, and the other way round.
+        visit(all, 2, "single", now - 100000);
+        visit(all, 2, "stays", now - 100000);
+        all.Flush();
+        visit(all, 2, "stays", now - 99999);
+        all.Flush();
+        Check(Text(folder / "2" / "own.json.1").find("single.example") != std::string::npos, "the page is in the copy");
+        Check(all.Change(2, [](Profile& records) { return records.RemoveSuggestion("https://single.example/"); }, true)
+            && all.Flush().empty() && !Anywhere(folder / "2", "single.example"), "a removed page leaves the copy");
+        for (const char* file : { "own.json", "own.json.1" })
+            Check(Text(folder / "2" / file).find("stays.example") != std::string::npos, "and nothing else does");
+        {
+            // The file is lost in between: the copy has all but what was removed.
+            fs::copy(folder / "2" / "own.json.1", folder / "2" / "own.json", fs::copy_options::overwrite_existing);
+            Put(folder / "2" / "own.json", "{");
+            ContainerHistories later(folder, containers, false);
+            Check(Has(later.Find(2), "https://stays.example/") && !Has(later.Find(2), "https://single.example/"), "the copy takes its place");
+        }
+        // Writing fails: the good file stays, and the removal is made good.
+        visit(all, 2, "single", now - 100000);
+        all.Flush();
+        fs::remove(folder / "2" / "own.json");
+        fs::create_directory(folder / "2" / "own.json");
+        all.Change(2, [](Profile& records) { return records.RemoveSuggestion("https://single.example/"); }, true);
+        Check(!all.Flush().empty() && fs::is_regular_file(folder / "2" / "own.json.1"), "the good copy is kept while writing fails");
+        fs::remove(folder / "2" / "own.json");
+        Check(all.Flush().empty() && !Anywhere(folder / "2", "single.example") && Anywhere(folder / "2", "stays.example"), "then the page goes");
         all.ForgetSite("old.example");
         Check(all.Flush().empty() && !Anywhere(folder, "old.example") && Has(all.Find(2), "https://other.example/"), "a site, everywhere");
         all.Clear([](Profile& records) { records.ClearHistory(); }, std::nullopt, 0);

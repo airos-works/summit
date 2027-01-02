@@ -1266,12 +1266,21 @@ uses it; bookmarks and history stay with `BookmarkIO`.
   32 MB and 20,000 entries, 500 open tabs in one import, names as plain text in
   one line, only http and https pages, addresses without a password; what is
   left out is counted and said. The import opens tabs unloaded. On desktop,
-  choose **Arc, from a file** in Import from Another Browser. Select or
+  choose **Arc, from a file** (Linux: **Arc, from its file**) in Import from
+  Another Browser. Select or
   drop the file, review the counts and choose what to import. The result
   offers Undo Import. On Android, use **Space options › Import from Arc**
   in the tab screen. On a Mac, look in `~/Library/Application Support/Arc`.
   On Windows, find the folder beginning with `TheBrowserCompany.Arc` in
   `%LOCALAPPDATA%\Packages`, then open `LocalCache\Local\Arc`.
+  The list of links that Arc exports, `Arc Data Export.md` (#1364), works too:
+  spaces, folders and addresses. It doesn't tell favorites, pinned tabs and open
+  tabs apart, so all come as pinned tabs unless the user chooses open tabs. A
+  line that is neither a heading nor a link refuses the file, with the line's
+  number. From the sidebar file a new space also gets its gradient (up to three
+  colours, strength and grain), and, when the user wants that, a container for
+  each Arc profile after the first. Pages in a split view come as tabs beside
+  each other.
 - **Chromium's passwords and cookies** are encrypted. On Linux the key is fixed
   or in the desktop's keyring (Secret Service or KWallet, which may ask); on
   Windows it is in `Local State`, sealed for the user. What newer versions on

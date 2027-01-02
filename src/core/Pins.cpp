@@ -3,6 +3,7 @@
 #include "ContainerRules.h"
 #include "Profile.h"
 #include "SyncVault.h"
+#include "TabHygiene.h"
 #include "TabOrganizer.h"
 
 #include <nlohmann/json.hpp>
@@ -232,6 +233,42 @@ std::vector<PlacedPin> PinRows(const std::vector<PlacedPin>& placed, const std::
         rows.push_back(pin);
     }
     return rows;
+}
+
+bool LeftPin(std::string_view pin, std::string_view page)
+{
+    struct Place {
+        std::string path, route;
+        std::vector<std::string> query;
+    };
+    const auto place = [](std::string_view url) {
+        Place place { DuplicateKey(url), {}, {} };
+        auto& path = place.path;
+        if (const auto hash = path.find('#'); hash != path.npos) {
+            place.route = path.substr(hash);
+            path.resize(hash);
+        }
+        if (const auto mark = path.find('?'); mark != path.npos) {
+            for (size_t at = mark + 1; at < path.size();) {
+                const auto end = std::min(path.find('&', at), path.size());
+                if (end > at) place.query.push_back(path.substr(at, end - at));
+                at = end + 1;
+            }
+            path.resize(mark);
+        }
+        if (path.starts_with("http://")) path.erase(0, 7);
+        else if (path.starts_with("https://")) path.erase(0, 8);
+        else return place;
+        if (path.starts_with("www.")) path.erase(0, 4);
+        while (path.ends_with('/')) path.pop_back();
+        return place;
+    };
+    const auto from = place(pin), to = place(page);
+    if (from.path.empty() || to.path.empty()) return false; // no pin, or nothing loaded yet
+    return from.path != to.path || (!from.route.empty() && from.route != to.route)
+        || !std::all_of(from.query.begin(), from.query.end(), [&](const auto& part) {
+            return std::find(to.query.begin(), to.query.end(), part) != to.query.end();
+        });
 }
 
 bool PinTravels(const Pin& pin)
@@ -614,6 +651,56 @@ bool AdoptPins(PinMap& pins, const std::vector<SpaceEntry>& spaces, WindowSessio
         taken.insert(window.pinIDs[i]);
     }
     return added;
+}
+
+bool NoteContainerNames(std::map<std::string, uint32_t>& earlier, const ContainerNames& before, const ContainerNames& now)
+{
+    const auto was = earlier;
+    if (!before.empty())
+        // One that is new has nothing of an older one with its number.
+        std::erase_if(earlier, [&](const auto& entry) { return !before.contains(entry.second) || !now.contains(entry.second); });
+    for (const auto& [id, name] : before)
+        if (const auto found = now.find(id); found != now.end() && found->second != name) earlier[name] = id;
+    for (const auto& [id, name] : now) earlier.erase(name);
+    return earlier != was;
+}
+
+uint32_t ContainerNamed(const std::string& name, const ContainerNames& names, const std::map<std::string, uint32_t>& earlier)
+{
+    if (name.empty()) return 0;
+    for (const auto& [id, each] : names)
+        if (each == name) return id;
+    const auto found = earlier.find(name);
+    return found != earlier.end() && names.contains(found->second) ? found->second : 0;
+}
+
+uint32_t ContainerOfPin(const std::string& id, const Pin& pin, const std::map<std::string, std::string>& withoutContainer, const ContainerNumber& number)
+{
+    if (pin.folder || pin.container.empty()) return 0;
+    if (const auto answer = withoutContainer.find(id); answer != withoutContainer.end() && answer->second == pin.container) return 0;
+    if (const auto container = number ? number(pin.container) : 0) return container;
+    // Only a web page has anything to do with cookies.
+    return WebActionURL(pin.url).empty() ? 0 : kUnknownContainer;
+}
+
+uint32_t ContainerOfPinTab(uint32_t container, bool gone, const Pin& pin, uint32_t ofPin)
+{
+    return !pin.container.empty() && (gone || ofPin == kUnknownContainer) ? ofPin : container;
+}
+
+bool OpenPinWithoutContainer(Profile& profile, const std::string& id)
+{
+    const auto pin = profile.pins.find(id);
+    if (pin == profile.pins.end() || pin->second.container.empty()) return false;
+    // Those of pins that are gone go with it.
+    std::erase_if(profile.pinsWithoutContainer, [&](const auto& answer) { return !profile.pins.contains(answer.first); });
+    auto& answer = profile.pinsWithoutContainer[id];
+    return std::exchange(answer, pin->second.container) != pin->second.container;
+}
+
+bool ForgetPinAnswer(Profile& profile, const std::string& id)
+{
+    return profile.pinsWithoutContainer.erase(id);
 }
 
 std::string PinOfClosed(const PinMap& pins, const std::vector<SpaceEntry>& spaces, const ClosedPlace& place, const ContainerName& name,

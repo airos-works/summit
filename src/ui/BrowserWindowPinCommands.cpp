@@ -6,6 +6,7 @@
 #include "Chrome.h"
 #include "FeatureMessages.h"
 #include "SharedProfile.h"
+#include "core/PlaceLinks.h"
 #include "core/Pins.h"
 #include "core/Profile.h"
 #include "core/Spaces.h"
@@ -106,6 +107,14 @@ void BrowserWindow::FillPinFolderCommands(BMenu* menu, int64 folder)
         menu->AddItem(spaces);
     }
     menu->AddSeparatorItem();
+    auto* all = Command("Open all", "open-all", folder);
+    const bool any = !fShared->Read([&](const Profile& profile) { return PinsIn(profile, place->id); }).empty();
+    all->SetEnabled(any);
+    menu->AddItem(all);
+    auto* copy = Command("Copy links", "copy-links", folder);
+    copy->SetEnabled(any);
+    menu->AddItem(copy);
+    menu->AddSeparatorItem();
     menu->AddItem(Command("Ungroup", "ungroup", folder));
     menu->AddItem(Command("Delete folder", "delete", folder));
     menu->SetTargetForItems(this);
@@ -128,6 +137,17 @@ void BrowserWindow::PinCommand(const BMessage& message)
         const bool rename = action == "rename";
         if (rename && found == fPins.end()) return;
         AskForName(rename ? "Name folder" : "New folder", rename ? found->second.title : "Folder", answer);
+        return;
+    }
+    if (action == "open-all") {
+        // The alert's answer has "which", the button.
+        const int32 answer = message.GetInt32("answer", message.GetInt32("which", 0), 0);
+        if (answer || !message.HasInt32("which")) OpenPinsIn(pin, answer);
+        return;
+    }
+    if (action == "copy-links") {
+        if (const auto* place = PlaceOfPin(pin))
+            CopyLinks(fShared->Read([&](const Profile& profile) { return PinLinks(profile, place->space, pin); }));
         return;
     }
     if (action == "icon") {

@@ -9,6 +9,7 @@
 #include "Browser.h"
 #include "Protections.h"
 
+#include "core/ContainerHistory.h"
 #include "core/LogText.h"
 #include "core/RequestOtr.h"
 
@@ -39,6 +40,29 @@ std::string Escape(const std::string& text)
 {
     g_autofree char* escaped = g_markup_escape_text(text.c_str(), -1);
     return escaped;
+}
+
+// A token no page knows: a question's links act only in its tab, for that question.
+std::string Token()
+{
+    std::random_device random;
+    char token[33];
+    snprintf(token, sizeof(token), "%08x%08x%08x%08x", random(), random(), random(), random());
+    return token;
+}
+
+// As air/OS's prompt: a question, not a warning (the system's colours).
+std::string QuestionPage(const std::string& title, const std::string& body)
+{
+    return "<!DOCTYPE html><html data-summit-page><head><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+        "<meta http-equiv=Content-Security-Policy content=\"default-src 'none'; style-src 'unsafe-inline'\">"
+        "<title>" + Escape(title) + "</title><style>"
+        ":root{color-scheme:light dark}body{font:15px system-ui,sans-serif;margin:0;display:flex;"
+        "min-height:100vh;align-items:center;justify-content:center}main{max-width:36em;padding:2em}"
+        "h1{font-size:1.5em;font-weight:600;margin:0 0 .6em}p{line-height:1.5;opacity:.85}.note{font-size:.9em;opacity:.7}"
+        "nav{margin:1.4em 0}a{display:inline-block;font:inherit;padding:.45em 1.2em;margin:.3em .4em .3em 0;border-radius:6px;"
+        "border:1px solid #8886;background:#8881;color:inherit;text-decoration:none}a.visit{font-weight:600}"
+        "</style></head><body><main>" + body + "</main></body></html>";
 }
 
 } // namespace
@@ -104,35 +128,77 @@ void Browser::askOffTheRecord(Tab& tab, const std::string& url, const char* reas
         return;
     if (log::Names())
         g_message("Summit: asking to visit a site off the record (%s)", log::Plain(reason));
-    // A token no page knows: the prompt's links act only in this tab, for this prompt.
-    std::random_device random;
-    char token[33];
-    snprintf(token, sizeof(token), "%08x%08x%08x%08x", random(), random(), random(), random());
     tab.fSafetyURL = url;
-    tab.fSafetyToken = token;
+    const std::string token = tab.fSafetyToken = Token();
     tab.fOtrPrompt = url;
     const std::string host = HostOf(url);
     const std::string link = std::string(kSafetyScheme) + ":";
     const std::string why = !strcmp(reason, "header") ? host + " asks" : host + " is on a list of sites that ask";
-    // As air/OS's prompt: a question, not a warning (the system's colours).
-    std::string html = "<!DOCTYPE html><html data-summit-page><head><meta charset=utf-8><meta name=viewport content='width=device-width'>"
-        "<meta http-equiv=Content-Security-Policy content=\"default-src 'none'; style-src 'unsafe-inline'\">"
-        "<title>Visit Off the Record?</title><style>"
-        ":root{color-scheme:light dark}body{font:15px system-ui,sans-serif;margin:0;display:flex;"
-        "min-height:100vh;align-items:center;justify-content:center}main{max-width:36em;padding:2em}"
-        "h1{font-size:1.5em;font-weight:600;margin:0 0 .6em}p{line-height:1.5;opacity:.85}.note{font-size:.9em;opacity:.7}"
-        "nav{margin:1.4em 0}a{display:inline-block;font:inherit;padding:.45em 1.2em;margin:.3em .4em .3em 0;border-radius:6px;"
-        "border:1px solid #8886;background:#8881;color:inherit;text-decoration:none}a.visit{font-weight:600}"
-        "</style></head><body><main><h1>Visit Off the Record?</h1><p>"
+    const std::string html = QuestionPage("Visit Off the Record?", "<h1>Visit Off the Record?</h1><p>"
         + Escape(why + " to be visited off the record: people may need to keep a visit to it from someone with access to this computer.")
         + "</p><p>" + Escape("Off the record, this tab keeps no history, icons or suggestions of the site, and its cookies and site "
             "data are forgotten when the tab leaves the site or closes. The rest of Summit is not affected.")
         + "</p><nav><a href=\"" + link + "otr-normally?token=" + token + "\">Visit Normally</a><a class=visit href=\"" + link
         + "otr-visit?token=" + token + "\">Visit Off the Record</a></nav><p class=note>"
         + Escape("Off the record is not invisible: your network, employer or internet provider can still see which sites you visit.")
-        + "</p></main></body></html>";
+        + "</p>");
     // Under about:blank, so that nothing records the site's address (#345).
     loadSafetyPage(tab, html, "about:blank#off-the-record");
+}
+
+bool Tab::containerMissing() const
+{
+    return fContainer && !fPrivate && (fUrl.starts_with("https://") || fUrl.starts_with("http://")) && !Browser::shared().findContainer(fContainer);
+}
+
+// Under the page's address and with its title, so that the tab stays as it was.
+void Browser::askAboutContainer(Tab& tab)
+{
+    if (!tab.fView)
+        return;
+    tab.fSafetyURL = tab.fUrl;
+    tab.fSafetyToken = Token();
+    const auto pin = fProfile.pins.find(tab.fPinID);
+    const std::string title = tab.fTitle.empty() ? tab.fUrl : tab.fTitle;
+    const std::string link = std::string(kSafetyScheme) + ":", token = "?token=" + tab.fSafetyToken;
+    loadSafetyPage(tab, QuestionPage(title, "<h1>" + Escape(title) + "</h1><p>" + Escape(summit::MissingContainerText(pin == fProfile.pins.end() ? std::string() : pin->second.container))
+        + "</p><nav><a class=visit href=\"" + link + "container-close" + token + "\">" + summit::kCloseContainerTab
+        + "</a><a href=\"" + link + "container-open" + token + "\">" + summit::kOpenWithoutContainer + "</a></nav>"), tab.fUrl.c_str());
+}
+
+// The person's answer: with its back list, as a restored tab.
+void Browser::openWithoutContainer(Tab& tab)
+{
+    if (!tab.fPinID.empty() && tab.window().mayPin(tab))
+        summit::OpenPinWithoutContainer(fProfile, tab.fPinID);
+    leaveQuestion(tab, 0);
+}
+
+// The pin's container is there again, or the question was answered for the pin
+// in another window.
+bool Browser::findContainerAgain(Tab& tab)
+{
+    const auto pin = fProfile.pins.find(tab.fPinID);
+    if (!tab.containerMissing() || !tab.window().pinsOn() || pin == fProfile.pins.end())
+        return false;
+    const auto container = summit::ContainerOfPinTab(tab.fContainer, true, pin->second, containerOfPin(pin->first));
+    if (container && !findContainer(container))
+        return false;
+    leaveQuestion(tab, container);
+    return true;
+}
+
+void Browser::leaveQuestion(Tab& tab, uint32_t container)
+{
+    auto* state = std::exchange(tab.fState, nullptr);
+    destroyPage(tab, false);
+    tab.fState = state;
+    tab.fContainer = container;
+    tab.fSafetyToken.clear();
+    tab.fSafetyURL.clear();
+    createPage(tab);
+    changed(tab, AddressChanged | TitleChanged | IconChanged | HistoryChanged);
+    saveSoon();
 }
 
 void Browser::startOffTheRecord(Tab& tab, const std::string& url)
@@ -164,6 +230,7 @@ void Browser::moveTabToVisit(Tab& tab, std::shared_ptr<OffTheRecordVisit> visit,
     destroyPage(tab, false);
     tab.fOtr = std::move(visit);
     tab.fUrl = url;
+    tab.fAwaitsAnswer = true;
     tab.fTitle.clear();
     tab.fIcon = { };
     tab.fCanGoBack = tab.fCanGoForward = false;

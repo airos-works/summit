@@ -178,7 +178,7 @@ std::optional<BookmarkPages::Place> BookmarkPages::place(const std::string& url)
 
 bool BookmarkPages::is(const std::string& url)
 {
-    return place(url) || url == kReadingListPage || url == kFeedsPage || url == kPrivacyReportPage || OfflineCopies::shows(url) || !FeedPreviewTarget(url).empty();
+    return place(url) || url == kReadingListPage || url == kArchivePage || url == kFeedsPage || url == kPrivacyReportPage || OfflineCopies::shows(url) || !FeedPreviewTarget(url).empty();
 }
 
 std::string BookmarkPages::render(const Place& place) const

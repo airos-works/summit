@@ -195,6 +195,143 @@ void BrowserWindow::installTabActions()
         return TRUE;
     }), this);
     gtk_widget_add_controller(fWindow, keys);
+    for (auto* strip : { fTabBar, fTabSidebar }) {
+        auto* name = gtk_event_controller_key_new();
+        g_signal_connect(name, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint key, guint, GdkModifierType state, BrowserWindow* self) -> gboolean {
+            return key == GDK_KEY_F2 && !(state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_ALT_MASK | GDK_SUPER_MASK)) && self->renameFocused();
+        }), this);
+        gtk_widget_add_controller(strip, name);
+    }
+}
+
+// The tab, pin or folder whose row or tile has the keyboard.
+bool BrowserWindow::renameFocused()
+{
+    auto* widget = fModel ? gtk_window_get_focus(GTK_WINDOW(fWindow)) : nullptr;
+    for (; widget && widget != fWindow; widget = gtk_widget_get_parent(widget)) {
+        if (gtk_widget_get_parent(widget) == fTabList)
+            widget = gtk_widget_get_first_child(widget); // the list's item
+        if (!widget)
+            break;
+        if (g_object_get_data(G_OBJECT(widget), "summit-pin")) {
+            renamePin(widget);
+            return true;
+        }
+        auto* part = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(widget), "summit-tab-part"));
+        const Tab* tab = tabOfWidget(part ? part : widget);
+        if (!tab)
+            continue;
+        auto* title = part && !sidebarCollapsed() ? static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(part), "title")) : nullptr;
+        if (!title)
+            askTabName(tab->id());
+        else
+            editName(title, tab->displayTitle(), summit::TabLabel({}, tab->title(), tab->url()), "Tab name", [id = tab->id()](BrowserWindow& self, const std::string& name) {
+                if (Tab* tab = self.fModel->find(id))
+                    self.fModel->renameTab(*tab, name);
+            });
+        return true;
+    }
+    return false;
+}
+
+void BrowserWindow::editName(GtkWidget* label, const std::string& value, const std::string& own, const char* says,
+    std::function<void(BrowserWindow&, const std::string&)> done)
+{
+    static bool styled = false;
+    if (!std::exchange(styled, true)) {
+        auto* provider = gtk_css_provider_new();
+        gtk_css_provider_load_from_string(provider, "entry.summit-name { min-height: 24px; padding: 0 6px; margin: -2px 0; }");
+        gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_object_unref(provider);
+    }
+    struct Edit {
+        uint64_t window;
+        GtkWidget *label, *item; // the list's item, which has the keyboard after it
+        std::string before, typed;
+        std::function<void(BrowserWindow&, const std::string&)> done;
+        bool keep = false, focus = false, ended = false;
+        ~Edit()
+        {
+            g_object_unref(label);
+            g_object_unref(item);
+        }
+    };
+    auto* row = gtk_widget_get_parent(label);
+    auto* item = gtk_widget_get_ancestor(row, GTK_TYPE_LIST_VIEW);
+    for (auto* widget = row; item && widget != item; widget = gtk_widget_get_parent(widget))
+        if (gtk_widget_get_parent(widget) == item) {
+            item = widget;
+            break;
+        }
+    if (!item || g_object_get_data(G_OBJECT(label), "summit-editing"))
+        return;
+    closeTabCard(false);
+    auto* entry = gtk_entry_new();
+    gtk_widget_add_css_class(entry, "summit-name");
+    gtk_editable_set_text(GTK_EDITABLE(entry), value.c_str());
+    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), own.c_str());
+    gtk_editable_set_width_chars(GTK_EDITABLE(entry), 4);
+    gtk_widget_set_hexpand(entry, TRUE);
+    gtk_widget_set_valign(entry, GTK_ALIGN_CENTER);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(entry), GTK_ACCESSIBLE_PROPERTY_LABEL, says, -1);
+    g_object_set_data(G_OBJECT(label), "summit-editing", entry);
+    gtk_widget_set_visible(label, FALSE);
+    if (auto* icon = gtk_widget_get_prev_sibling(label))
+        gtk_widget_set_hexpand(icon, FALSE); // (bound to the title's being there)
+    gtk_box_insert_child_after(GTK_BOX(row), entry, label);
+    auto* edit = new Edit { fModel->id(), GTK_WIDGET(g_object_ref(label)), GTK_WIDGET(g_object_ref(item)), value, {}, std::move(done) };
+    g_object_set_data_full(G_OBJECT(entry), "summit-edit", edit, +[](gpointer data) { delete static_cast<Edit*>(data); });
+    // Once: Enter, Escape, or the keyboard went elsewhere, also because the
+    // row did. What follows from it makes rows again, so not in the signal.
+    static const auto end = +[](GtkWidget* entry, bool keep) {
+        auto* edit = static_cast<Edit*>(g_object_get_data(G_OBJECT(entry), "summit-edit"));
+        if (!edit || std::exchange(edit->ended, true))
+            return;
+        edit->typed = gtk_editable_get_text(GTK_EDITABLE(entry));
+        edit->keep = keep && edit->typed != edit->before;
+        auto* focus = gtk_widget_get_root(entry) ? gtk_root_get_focus(gtk_widget_get_root(entry)) : nullptr;
+        edit->focus = focus && gtk_widget_is_ancestor(focus, entry);
+        g_idle_add_full(G_PRIORITY_HIGH_IDLE, +[](gpointer data) -> gboolean {
+            auto* entry = GTK_WIDGET(data);
+            auto* edit = static_cast<Edit*>(g_object_get_data(G_OBJECT(entry), "summit-edit"));
+            auto* self = BrowserWindow::fromWindowId(edit->window);
+            g_object_set_data(G_OBJECT(edit->label), "summit-editing", nullptr);
+            if (!self)
+                return G_SOURCE_REMOVE;
+            if (edit->focus && gtk_widget_get_mapped(edit->item))
+                gtk_widget_grab_focus(edit->item);
+            if (auto* row = gtk_widget_get_parent(entry)) {
+                gtk_box_remove(GTK_BOX(row), entry);
+                gtk_widget_set_visible(edit->label, !self->sidebarCollapsed());
+            }
+            if (edit->keep)
+                edit->done(*self, edit->typed);
+            return G_SOURCE_REMOVE;
+        }, g_object_ref(entry), g_object_unref);
+    };
+    g_signal_connect(entry, "activate", G_CALLBACK(+[](GtkWidget* entry, gpointer) { end(entry, true); }), nullptr);
+    auto* escape = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(escape, GTK_PHASE_CAPTURE);
+    g_signal_connect(escape, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey* keys, guint key, guint, GdkModifierType, gpointer) -> gboolean {
+        if (key != GDK_KEY_Escape)
+            return FALSE;
+        end(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(keys)), false);
+        return TRUE;
+    }), nullptr);
+    gtk_widget_add_controller(entry, escape);
+    // What the field does not use is not the list's: Up, Down, Menu.
+    auto* rest = gtk_event_controller_key_new();
+    g_signal_connect(rest, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint key, guint, GdkModifierType, gpointer) -> gboolean {
+        return key != GDK_KEY_Tab && key != GDK_KEY_ISO_Left_Tab;
+    }), nullptr);
+    gtk_widget_add_controller(entry, rest);
+    auto* focus = gtk_event_controller_focus_new();
+    g_signal_connect(focus, "leave", G_CALLBACK(+[](GtkEventControllerFocus* focus, gpointer) {
+        end(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(focus)), true);
+    }), nullptr);
+    gtk_widget_add_controller(entry, focus);
+    gtk_widget_grab_focus(entry);
+    gtk_editable_select_region(GTK_EDITABLE(entry), 0, -1);
 }
 
 void BrowserWindow::undoTabs(bool redo)

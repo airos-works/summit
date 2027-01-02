@@ -1,9 +1,11 @@
 #include "Browser.h"
+#include "Containers.h"
 #include "DeviceTabs.h"
 #include "Menu.h"
 #include "MenuLook.h"
 #include "core/SiteDefaults.h"
 #include "core/TabOrganizer.h"
+#include "core/PlaceLinks.h"
 #include <algorithm>
 
 // The menus of the profile's pinned tabs and of their folders (#1030). Every
@@ -84,11 +86,9 @@ void Window::pinMenu(Tab& target, POINT screen)
     menu.separator();
     menu.add(L"U&npin tab", on([this](Tab& t) { pinTab(t, false); }));
     menu.add(favorite ? L"Remove from &favorites" : L"Add to &favorites", [this, pin, favorite] { pinCommand({ .what = favorite ? Do::Unfavorite : Do::Favorite, .pin = pin }); }, may);
-    menu.add(L"&Back to pinned page", on([this](Tab& t) {
-        if (&t != tab()) selectTab(t.id);
-        t.navigate(t.pinTarget);
-    }), away);
-    menu.add(L"&Edit pin…\tF2", on([this](Tab& t) { editPin(t); }), may);
+    menu.add(L"&Back to pinned page", on([this](Tab& t) { backToPin(t); }), away);
+    menu.add(L"Rena&me\tF2", on([this](Tab& t) { renameTab(t); }), may);
+    menu.add(L"&Edit pin…", on([this](Tab& t) { editPin(t); }), may);
     auto page = menu.sub(L"&Page");
     page.add(L"&Use current page as pin", on([this](Tab& t) { changePin(t, "Use current page as pin", t.record.url, nullptr, t.record.title); }), may && away);
     page.add(L"&Separate from pin", on([this](Tab& t) { separateFromPin(t); }), away);
@@ -101,13 +101,14 @@ void Window::pinMenu(Tab& target, POINT screen)
         invalidate();
         app.schedule();
     }, !host.empty() && profile.tabPreferences.unreadBadges, !profile.tabPreferences.unreadBadgesOff.contains(host));
-    auto move = menu.sub(L"M&ove");
+    auto move = menu.sub(L"Mo&ve");
     if (may) {
         pinPlacesMenu(move, pin);
         move.separator();
     }
     moveMenu(move, target);
-    auto split = menu.sub(L"Split &view");
+    if (app.containers) app.containers->tabMenu(menu, target);
+    auto split = menu.sub(L"&Split view");
     splitMenu(split, target);
     menu.separator();
     menu.add(L"Show &tab details", on([this](Tab& t) { showDetails(t); }), !fullscreen);
@@ -116,7 +117,7 @@ void Window::pinMenu(Tab& target, POINT screen)
     std::vector<int64_t> others; // pins stay
     for (const auto* item : stripTabs()) if (!strip.Find(item->id)->pinned) others.push_back(item->id);
     menu.add(L"Close ot&her tabs", [this, others, id] { selectTab(id); closeTogether(others, {}); }, !others.empty());
-    menu.add(keyed(L"Reopen closed tab", "reopen-closed-tab"), [this] { command(UndoClose); }, !profile.closedSessions.empty());
+    menu.add(keyed(L"Reopen closed tab", "reopen-closed-tab"), [this] { command(UndoClose); }, !app.closedID().empty());
     if (changes.CanUndo()) menu.add(L"Undo: " + wide(changes.UndoName()) + L"\tCtrl+Z", [this] { undoTabs(false); });
     if (changes.CanRedo()) menu.add(L"Redo: " + wide(changes.RedoName()) + L"\tCtrl+Shift+Z", [this] { undoTabs(true); });
     menu.show(hwnd, screen);
@@ -154,9 +155,11 @@ void Window::pinFolderMenu(const std::string& id, POINT screen)
     const bool favorite = place->space == kFavorites, panel = pinPanel(key);
     PopupMenu menu;
     if (panel) menu.add(L"&Show tabs", [this, key] { openPanel(key, true); }, !pinsInFolder(id).empty());
+    menu.add(L"Open &all", [this, id] { openPinsIn(id); }, !pinsInFolder(id).empty());
+    menu.add(L"Cop&y links", [this, id, space = place->space] { copyLinks(PinLinks(app.profile, space, id)); }, !pinsInFolder(id).empty());
     if (vertical() && !favorite) menu.add(closedPins.contains(id) ? L"E&xpand" : L"C&ollapse", [this, id] { closePinFolder(id, !closedPins.contains(id)); });
     menu.separator();
-    menu.add(L"&Name folder…\tF2", [this, id] { namePinFolder(id); });
+    menu.add(L"Re&name\tF2", [this, id, key] { if (!nameRow(key, false)) namePinFolder(id); });
     menu.add(L"Change &icon…", [this, id] { choosePinFolderIcon(id); });
     auto colors = menu.sub(L"&Color");
     const auto color = [&](const std::wstring& label, const std::string& name) {

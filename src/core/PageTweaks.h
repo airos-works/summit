@@ -35,11 +35,30 @@ struct PageTweak {
     // decision, revoked on any incoming change to the source.
     std::string script;
     bool runScript = false, runInPrivate = false;
-    bool Empty() const { return !dark && font.empty() && textSize == 100 && !hideSticky && !allowCopy && css.empty() && script.empty(); }
+    // #1362. All of it is off, and kept: the page is as the site made it. The
+    // functions below then give nothing.
+    bool off = false;
+    // A colour over the page ("#rrggbb", "" none) and how strong, in percent;
+    // the page's contrast, brightness and saturation in percent (100: as it is).
+    std::string tint;
+    int tintStrength = 30, contrast = 100, brightness = 100, saturation = 100;
+    // "upper", "lower", or "" as the page has it.
+    std::string letterCase;
+    // The text size that counts.
+    int TextSize() const { return off ? 100 : textSize; }
+    // What versions before #1362 know; they drop the rest.
+    bool OldEmpty() const { return !dark && font.empty() && textSize == 100 && !hideSticky && !allowCopy && css.empty() && script.empty(); }
+    bool NewEmpty() const { return !off && tint.empty() && contrast == 100 && brightness == 100 && saturation == 100 && letterCase.empty(); }
+    bool Empty() const { return OldEmpty() && tint.empty() && contrast == 100 && brightness == 100 && saturation == 100 && letterCase.empty(); }
     bool operator==(const PageTweak&) const = default;
 };
 
 inline constexpr int kMinimumTweakTextSize = 50;
+inline constexpr int kMinimumTweakTint = 5;
+inline constexpr int kMaximumTweakTint = 80;
+// Contrast and brightness; saturation begins at 0, which is gray.
+inline constexpr int kMinimumTweakColor = 50;
+inline constexpr int kMaximumTweakColor = 200;
 inline constexpr int kMaximumTweakTextSize = 300;
 inline constexpr size_t kMaximumTweakScript = 32 * 1024;
 bool ValidTweakScript(std::string_view);
@@ -90,6 +109,23 @@ nlohmann::json PageTweakJson(const PageTweak&);
 // Unknown fields are ignored and unusable values dropped; nullopt for
 // something that is not an object.
 std::optional<PageTweak> PageTweakFromJson(const nlohmann::json&);
+
+// What an older version drops, kept beside pageTweaks in the profile and sync
+// (pageTweakLooks, by host): null when there is nothing. "base": pageTweaks has
+// this host too; if that is gone, an older version removed the site's tweaks.
+nlohmann::json PageTweakLookJson(const PageTweak&);
+void ReadPageTweakLook(const nlohmann::json&, PageTweak&);
+
+// Export… and Import…: one host's tweaks in a file ("HOST.summit-tweaks.json").
+// A script in it is there to be read and never allowed to run: the front end
+// shows it like one that Sync brought. nullopt: no such file.
+struct PageTweakFile {
+    std::string host;
+    PageTweak tweak;
+};
+inline constexpr size_t kMaximumPageTweakFile = 256 * 1024;
+std::string WritePageTweakFile(const std::string& host, const PageTweak&);
+std::optional<PageTweakFile> ReadPageTweakFile(std::string_view text);
 
 // Hidden elements: the element hiding rules of My filters (Block Element…,
 // "host##selector") that apply to a host: its own and its parent domains'.

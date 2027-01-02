@@ -1,4 +1,5 @@
 #include "ExtensionCommands.h"
+#include "Clearing.h"
 #include "ExtensionDesk.h"
 #include "Downloads.h"
 #include <WebKit/WKArray.h>
@@ -115,6 +116,12 @@ private:
     Application& fApp;
 };
 
+// The container an extension named (cookieStoreId), 0 for none.
+uint32_t containerOf(const json& fields)
+{
+    const auto id = number(fields, "container", 0);
+    return id > 0 && id <= UINT32_MAX ? uint32_t(id) : 0;
+}
 int commandOf(const json& fields) { return int(number(fields, "command", 0)); }
 
 void setState(Window& window, const std::string& state)
@@ -204,7 +211,8 @@ void ExtensionCommands::run(const json& fields)
         auto* window = windowNamed(fields, "window");
         if (!window || !window->webApp.empty()) window = current();
         if (!window) return respond(id, "B_ERROR", {}, "There is no browser window.");
-        auto* made = window->open({ addressOf(ExtensionField(fields, "url")) }, flag(fields, "active", true), nullptr, tabNamed(identifier(fields, "opener_page_identifier")));
+        auto* made = window->open({ addressOf(ExtensionField(fields, "url")) }, flag(fields, "active", true), nullptr, tabNamed(identifier(fields, "opener_page_identifier")), containerOf(fields));
+        if (made) made->placed = true;
         if (!made) return respond(id, "B_ERROR", {}, "The tab could not be opened.");
         if (!made->page) made->load(); // a tab behind the others: the answer names its page
         if (const int index = int(number(fields, "index", -1)); index >= 0) window->moveBy(*made, index - int(window->indexOf(made->id)));
@@ -299,7 +307,11 @@ void ExtensionCommands::window(int command, const json& fields)
         if (flag(fields, "private")) return respond(id, "B_NOT_ALLOWED", {}, "Extensions have no private windows on Windows.");
         const auto type = ExtensionField(fields, "type");
         const bool small = type == "popup" || type == "panel";
-        auto* window = fApp.open(false, nullptr, false, small);
+        const auto container = containerOf(fields);
+        WindowSession session;
+        session.tabs.push_back({});
+        session.containers.push_back(container);
+        auto* window = fApp.open(false, container ? &session : nullptr, false, small);
         if (!window) return respond(id, "B_ERROR", {}, "The window could not be opened.");
         std::vector<Tab*> made;
         for (const auto& url : all(fields, "url")) {
@@ -309,7 +321,7 @@ void ExtensionCommands::window(int command, const json& fields)
                 window->tab()->navigate(address);
                 made.push_back(window->tab());
             } else if (!small) {
-                made.push_back(window->open({ address }, false));
+                made.push_back(window->open({ address }, false, nullptr, nullptr, container));
                 if (!made.back()->page) made.back()->load();
             }
         }
@@ -418,17 +430,21 @@ void ExtensionCommands::data(int command, const json& fields)
         if (forms) fApp.forgetForms(int64_t(since));
         if (!WKArrayGetSize(list.get())) return respond(id, "B_OK", {}, {}, "null");
         fApp.clearBegins();
-        WKSummitRemoveExtensionBrowsingData(fApp.dataStore(false), list.get(), hosts.get(), excluded.get(), since,
-            new std::string(id), [](void* context) {
-                std::unique_ptr<std::string> request(static_cast<std::string*>(context));
-                onMain([id = std::move(*request)] {
-                    auto* app = Application::shared;
-                    if (!app) return;
-                    if (auto* commands = app->extensions ? app->extensions->commands() : nullptr)
-                        commands->respond(id, "B_OK", {}, {}, "null");
-                    app->clearEnds();
+        // Of the containers too, as on the other desktops.
+        const auto stores = fApp.storesForClearing();
+        const auto each = afterAll(stores.size(), [id] {
+            auto* app = Application::shared;
+            if (!app) return;
+            if (auto* commands = app->extensions ? app->extensions->commands() : nullptr)
+                commands->respond(id, "B_OK", {}, {}, "null");
+            app->clearEnds();
+        });
+        for (auto* store : stores)
+            WKSummitRemoveExtensionBrowsingData(store, list.get(), hosts.get(), excluded.get(), since,
+                new std::function<void()>(each), [](void* context) {
+                    const std::unique_ptr<std::function<void()>> then(static_cast<std::function<void()>*>(context));
+                    onMain([then = std::move(*then)] { then(); });
                 });
-            });
         return;
     }
     case Sessions: {

@@ -1,0 +1,163 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Checking glyph runs</title>
+<style>
+body { margin: 0; background: white; color: black }
+canvas { display: block }
+</style>
+<canvas width="768" height="432"></canvas>
+<pre></pre>
+<script>
+// Compare consecutive draws with the same operations separated by
+// transform changes. Disable fingerprinting protection for this test.
+function exercise(canvas) {
+    const { width, height } = canvas;
+    function create(w, h) {
+        if (typeof document === 'undefined')
+            return new OffscreenCanvas(w, h);
+        const surface = document.createElement('canvas');
+        surface.width = w;
+        surface.height = h;
+        return surface;
+    }
+    const result = { cases: 0, pixels: 0, failures: [], ink: 0 };
+    const image = create(30, 20);
+    const brush = image.getContext('2d', { willReadFrequently: true });
+    brush.fillStyle = '#4495c0';
+    brush.fillRect(0, 0, 20, 15);
+    brush.fillStyle = '#a06332';
+    brush.fillRect(10, 5, 20, 15);
+    const a = canvas.getContext('2d');
+    const b = create(width, height).getContext('2d');
+    function paint(c, count, label, separate) {
+        c.save();
+        c.fillStyle = '#f2f6fa';
+        c.fillRect(0, 0, width, height);
+        c.font = '14px sans-serif';
+        c.strokeStyle = '#236';
+        c.fillStyle = '#083c52';
+        function barrier() {
+            if (separate) {
+                c.save();
+                c.translate(0.5, 0);
+                c.restore();
+            }
+        }
+        for (let i = 0; i < count; ++i) {
+            const x = 9 + (i * 49) % 600;
+            const y = 22 + (i * 31) % 352;
+            if (label === 'state' && i % 17 === 0) {
+                c.font = (i % 2 ? 'italic 13px serif' : '16px sans-serif');
+                c.globalAlpha = i % 2 ? 0.6 : 1;
+            }
+            if (label === 'interleaved') {
+                if (i === 10) {
+                    c.save();
+                    c.beginPath();
+                    c.rect(12, 12, 595, 314);
+                    c.clip();
+                    c.translate(3, 2);
+                }
+                if (i === 25)
+                    c.restore();
+                if (i % 13 === 1)
+                    c.drawImage(image, x, y - 18);
+                if (i % 17 === 4) {
+                    c.beginPath();
+                    c.moveTo(x, y - 6);
+                    c.lineTo(x + 44, y + 4);
+                    c.stroke();
+                    c.beginPath();
+                    c.arc(x + 12, y - 1, 12, 0, Math.PI);
+                    c.stroke();
+                }
+                if (i % 19 === 8) {
+                    c.beginPath();
+                    c.arc(x + 18, y - 2, 9, 0, 2 * Math.PI);
+                    c.fill();
+                }
+                if (i % 23 === 11) {
+                    for (let k = 0; k < 22; ++k)
+                        c.fillRect(x + 2 * k, y - 11, 1, 15);
+                }
+                if (i % 11 === 0)
+                    c.strokeText('outline', x + 24, y);
+            }
+            if (label !== 'fixed')
+                c.fillStyle = 'rgba(' + (i * 73 % 213) + ',' + (i * 19 % 197) + ',80,' + (i % 4 ? 1 : 0.66) + ')';
+            let text = 'Summit ' + (i + 100);
+            if (label === 'long')
+                text = 'a'.repeat([32, 64, 127, 128, 129, 3, 142][i % 7]);
+            if (label === 'fallback')
+                text = ['a b', 'a\u0301', 'Ω', '🙂 x', 'AV', '012', '123 עברית', '日本語'][i % 8];
+            if (label === 'effects' && i % 9 === 2) {
+                c.save();
+                c.shadowBlur = 3;
+                c.shadowColor = '#275';
+                c.shadowOffsetY = 1;
+                c.fillText('shadow', x, y - 4, 18);
+                c.restore();
+            }
+            barrier();
+            c.fillText(text, x, y);
+            barrier();
+        }
+        // The last colour belongs to the following rectangle too.
+        c.fillRect(615, 389, 90, 21);
+        c.fillText('last', 18, 409);
+        c.restore();
+        return c.getImageData(0, 0, width, height).data;
+    }
+    function compare(count, label) {
+        const first = paint(a, count, label, false);
+        const second = paint(b, count, label, true);
+        ++result.cases;
+        result.pixels += width * height;
+        let differences = 0;
+        for (let j = 0; j < first.length; j += 4) {
+            if (first[j] < 200 && first[j + 3])
+                ++result.ink;
+            if (first[j] !== second[j] || first[j + 1] !== second[j + 1]
+                || first[j + 2] !== second[j + 2] || first[j + 3] !== second[j + 3])
+                ++differences;
+        }
+        if (differences)
+            result.failures.push([label, count, differences]);
+    }
+    for (const count of [1, 2, 63, 64, 65, 127, 128, 129])
+        compare(count, 'colours');
+    for (const label of ['long', 'fixed', 'state', 'effects', 'fallback', 'interleaved'])
+        compare(145, label);
+    return result;
+}
+async function run() {
+    const surface = document.querySelector('canvas');
+    let result;
+    if (new URLSearchParams(location.search).has('worker')) {
+        const code = exercise.toString() + '\nonmessage = e => postMessage(exercise(e.data))';
+        const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+        const worker = new Worker(url);
+        URL.revokeObjectURL(url);
+        try {
+            const target = surface.transferControlToOffscreen();
+            result = await new Promise((resolve, reject) => {
+                worker.onmessage = e => resolve(e.data);
+                worker.onerror = e => reject(new Error(e.message));
+                worker.postMessage(target, [target]);
+            });
+            for (let frame = 0; frame < 5; ++frame)
+                await new Promise(resolve => requestAnimationFrame(resolve));
+        } finally {
+            worker.terminate();
+        }
+    } else
+        result = exercise(surface);
+    window.textResult = result;
+    document.querySelector('pre').textContent = JSON.stringify(result);
+    document.title = !result.failures.length && result.ink > 20000 ? 'PASS' : 'FAIL';
+}
+run().catch(error => {
+    document.querySelector('pre').textContent = String(error);
+    document.title = 'FAIL';
+});
+</script>

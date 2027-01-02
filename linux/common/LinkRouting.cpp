@@ -1,6 +1,7 @@
 // Where links open (#715, core's LinkRouting.h) and small windows (#716), for
 // GNOME and KDE. docs/linux.md.
 #include "Browser.h"
+#include "Pages.h"
 #include "Protections.h"
 #include "WorldScripts.h"
 
@@ -8,6 +9,7 @@
 #include "core/BrowserProfiles.h"
 #include "core/LinkPrivacy.h"
 #include "core/LinkRouting.h"
+#include "core/TabHygiene.h"
 
 #include <algorithm>
 #include <cstring>
@@ -120,6 +122,9 @@ bool Browser::openRouted(const std::string& url, const routing::Decision& decisi
                 space = &entry;
         if (!space)
             return false;
+        // Into a locked one the link would open unseen (#1377).
+        if (!mayShowSpace(space->id))
+            space = nullptr;
     }
 
     Window* window = nullptr;
@@ -272,7 +277,79 @@ void Browser::moveToSmallWindow(Tab& tab)
     }
 }
 
-void Browser::openInMainWindow(Window& small)
+std::vector<summit::HygieneTab> Browser::smallWindows() const
+{
+    std::vector<summit::HygieneTab> list;
+    for (const auto& window : fWindows) {
+        if (!window->fSmall || window->fClosing)
+            continue;
+        summit::HygieneTab entry;
+        // One that no page has come to yet stays, as a tab does, and one of a
+        // container with a history of its own.
+        entry.record = summit::TabRecord::Allowed;
+        entry.id = static_cast<int64_t>(window->fId);
+        entry.lastUsed = window->fLastFocused;
+        entry.shown = window->fDelegate && window->fDelegate->windowIsActive();
+        for (const auto& tab : window->fTabs) {
+            entry.audible |= tab->fPlayingAudio && !tab->fMuted;
+            entry.capturing |= tab->capturing();
+            if (const auto record = tab->mayRecord(); record == summit::TabRecord::Undecided || record == summit::TabRecord::OwnHistory)
+                entry.record = record;
+        }
+        list.push_back(std::move(entry));
+    }
+    return list;
+}
+
+void Browser::scheduleSmallWindows()
+{
+    const int hours = summit::SmallWindowHours(fProfile.smallWindowHours);
+    const int64_t due = !hours || fQuitting ? 0 : summit::NextSmallWindowClose(smallWindows(), hours);
+    if (due == fSmallWindowsDue && (fSmallWindowsSource || !due))
+        return;
+    if (fSmallWindowsSource)
+        g_source_remove(std::exchange(fSmallWindowsSource, 0));
+    fSmallWindowsDue = due;
+    const int64_t delay = summit::CleanUpDelay(due, summit::TabUseNow());
+    if (delay < 0)
+        return;
+    fSmallWindowsSource = g_timeout_add_seconds(static_cast<guint>(delay), +[](gpointer) -> gboolean {
+        auto& browser = Browser::shared();
+        browser.fSmallWindowsSource = 0;
+        browser.fSmallWindowsDue = 0;
+        browser.closeUnusedSmallWindows();
+        browser.scheduleSmallWindows();
+        return G_SOURCE_REMOVE;
+    }, nullptr);
+}
+
+void Browser::closeUnusedSmallWindows()
+{
+    const int hours = summit::SmallWindowHours(fProfile.smallWindowHours);
+    if (!hours || fQuitting)
+        return;
+    const int64_t now = summit::TabUseNow();
+    for (int64_t id : summit::SmallWindowsToClose(smallWindows(), now, hours)) {
+        const auto found = std::find_if(fWindows.begin(), fWindows.end(), [&](const auto& each) { return each->fId == uint64_t(id); });
+        if (found == fWindows.end() || !(*found)->fDelegate)
+            continue;
+        Window& window = **found;
+        std::vector<uint64_t> ids;
+        std::vector<summit::CleanedTab> records;
+        for (const auto& tab : window.fTabs) {
+            ids.push_back(tab->fId);
+            if (!window.fPrivate && !window.fTor && !tab->fUrl.empty() && tab->fUrl != "about:blank")
+                records.emplace_back(tab->closedURL(), tab->fTitle, tab->fSpace, tab->fContainer, tab->mayRecord());
+        }
+        g_message("Summit: closed a small window not used for %d hours", hours);
+        fProfile.RecordCleanedTabs(std::move(records), now);
+        fPages->refresh(summit::kArchivePage);
+        window.closeTogether(ids, {}, true); // with its last tab it goes
+        saveSoon();
+    }
+}
+
+void Browser::openInMainWindow(Window& small, const std::string& space)
 {
     Tab* tab = small.selected();
     if (!small.fSmall || !tab)
@@ -280,6 +357,12 @@ void Browser::openInMainWindow(Window& small)
     Window& home = small.tabHome();
     if (&home == &small || !transferTab(*tab, home, home.tabs().size()))
         return;
+    if (!space.empty() && home.spacesOn()) {
+        // It comes from another window: no change to undo in this one.
+        StripChange quiet(home, {});
+        home.moveTabToSpace(*tab, space);
+        home.selectSpace(space);
+    }
     home.select(*tab);
     if (home.delegate())
         home.delegate()->presentWindow();

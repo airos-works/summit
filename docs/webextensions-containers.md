@@ -48,6 +48,55 @@ container (the default), a new temporary container, or one of the
 containers. Links, Open Link in New Tab and tabs that already have a
 container are not affected; private and Tor windows never use one.
 
+The closed tabs and windows and the archived tabs of a deleted container leave
+their lists, and Undo does not bring its tabs back: none of them opens again
+outside the container it was in. The same is done at start for containers that an
+older version deleted, when the whole list of containers could be read and none
+that was lost lies beside it (`containers.json.bad`).
+
+An open tab whose container is not in the list any more, because the list was
+lost or an older version deleted the container, is restored with its address and
+title, but is not loaded: that would use the profile's cookies. Showing it asks
+whether to open the page without a container or close the tab. Typing another
+address in it opens that without a container. Until the answer the session keeps
+the container's number, so a tab is right again when a lost list comes back, and
+the tab is neither synced nor cleaned up. Older versions open the same session,
+such a tab without its container. (A container that is deleted closes its tabs.)
+
+A pin has its container's name, and another device, or this one after the
+container was lost or deleted, can have none of that name. Opening such
+a pin asks the same question before anything is loaded; **Open all** of a folder
+of pins asks once for all of them (air/OS and Windows). The answer is kept for the pin on
+this device alone, so it asks once; the pin itself and the other devices stay as
+they are. Without an answer the pin opens in its container as soon as there is
+one of that name. **Reopen in Container** chooses one for the pin everywhere.
+
+A container that is renamed keeps its earlier names on this device
+(`earlierContainerNames` in the profile, not synced), so its pins go on opening
+in it. Another container that has such a name now comes first and takes it over,
+and a deleted container's names go with it. A pin whose tab is still
+in the window, loaded or not, stays in the container that tab has. Containers renamed before Summit
+kept these names have none: their pins ask once.
+
+With a deleted container also go: the history of its own if it has one, its
+website rules, its choice for new tabs and for a space's new tabs (none then),
+the pages it tracked for Since Last Visit, its proxy with its sign-in (air/OS),
+its HSTS hosts, its cache with site icons and compiled scripts (Linux), and its
+unfinished downloads.
+
+These belong to the profile and stay:
+
+- pages in the shared history, typed addresses and what was typed into forms;
+- the downloads list and the files;
+- pins (one names its container, and opens without one while there is none of
+  that name) and bookmarks;
+- what is set for a site: page tweaks, zoom, shields, permissions, feeds,
+  certificate exceptions;
+- the reading list with its copies;
+- the profile's backups of the last days;
+- site icons on air/OS;
+- what extensions keep in their own storage.
+
 These changes go through the engine as an extension's
 `contextualIdentities.create`, `update` and `remove` do, so extensions hear
 `onCreated`, `onUpdated` and `onRemoved` for them.
@@ -70,9 +119,15 @@ or are deleted; Return and Escape change nothing.
   **History to clear** chooses one. Clearing on quit, Clear Form History and
   Forget This Site always cover all, and deleting the container deletes its
   history.
+- Its tabs are never written to the profile's archive (Recently Cleaned), which
+  other containers share: they stay open however long they are not used, and when
+  Close Unpinned Tabs of This Space closes them, Undo brings them back, for as
+  long as it is offered.
 - Closed tabs, bookmarks, smart folders, zoom, permissions, statistics, icons
-  and the downloads list stay shared. It is not synced, and neither are the
-  open tabs of such a container.
+  and the downloads list stay shared, as the switch says of closed tabs and
+  downloads. A closed tab opens again in its container only, and leaves the list
+  when the container is deleted. An own history is not synced, and neither are
+  the open tabs of such a container.
 - Extensions with the `history` permission see the shared history only; one that
   clears the history clears all. Hardened mode for unfamiliar sites counts
   visits in the shared history only.
@@ -147,7 +202,7 @@ applied in the main frame's navigation policy decision
 core rules; reloads and back/forward are not moved there either.
 
 Temporary containers, New tabs open in, the rules and Preferences ›
-Containers are in the air/OS, GNOME and KDE front ends (docs/linux.md
+Containers are in the air/OS, GNOME, KDE and Windows front ends (docs/linux.md
 describes the Linux menus and markers). Android has the four containers
 (#548, docs/android.md) but none of these yet. Matching and the move-once rules
 are in `src/core/ContainerRules.cpp` and tested on the host
@@ -205,7 +260,7 @@ in a jar of its own that no page reads; Summit has no such jar, and the
 shared one would hand it to the site). A container is
 the profile's in everything else: history, bookmarks, permissions,
 certificate exceptions and downloads are shared, as in Firefox. A container can
-have a history of its own (#1318, above; not on Windows yet).
+have a history of its own (#1318, above).
 
 Multi-Account Containers logs "menus.create(): identifier is already used"
 now and then: it recomputes its page menu on `tabs.onActivated` and on the

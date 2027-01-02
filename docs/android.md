@@ -160,11 +160,14 @@ this patch has; when a later patch becomes necessary, change it in both.
 
 Run `ANDROID_SERIAL=emulator-5554 tools/android/test-page-input.py` on a
 disposable emulator with Summit installed, the screen unlocked and pull to
-reload enabled. It uses adb reverse and opens local pages. Use `--test pull`
-for the thirteen gesture and form cases or `--test call` for the loopback calls. The
-latter sends a canvas, checks the negotiated codec and frame counts with
-`getStats()`, and samples the decoded colour at six sizes per call (#811,
-#1028). No camera permission or signalling service is needed.
+reload enabled. It uses adb reverse and opens local pages. Use `--test back`
+to submit GET and POST forms across sites and press Back. The cached page
+must return at its original width, scale and scroll position (#1379).
+Use `--test pull` for the thirteen gesture and form cases or `--test call`
+for the loopback calls. The call test sends a canvas, checks the negotiated
+codec and frame counts with `getStats()`, and samples the decoded colour
+at six sizes per call (#811, #1028). No camera permission or signalling
+service is needed.
 
 For manual camera checks, serve `tests/fixtures/android-file-input.html`.
 Check direct photo and video capture, mixed media choices, a PDF field,
@@ -223,7 +226,9 @@ by hand (workflow_dispatch) on the self-hosted runner labelled `airos-android`
 which ran short of memory): the SDK from `SUMMIT_ANDROID_SDK_DIR`
 (`/data2/android`, group `airos`) and a build root of its own
 (`/data3/airos/summit-android-ci`) so CI never shares cerbero prefixes with a
-developer's tree. First green run: 30 Nov 2026 (46291963341; dependencies
+developer's tree. When the pinned WebKit revision differs from the last run's,
+as between a merge branch and main, the script clears both engine builds too.
+First green run: 30 Nov 2026 (46291963341; dependencies
 12 min, then both engines and the four APKs). It runs nightly at 18:30 UTC
 and by hand. Developers' engine builds also run on .97
 (`/data3/airos/summit-android/kit/remote-engine.sh ARCH`: the same paths
@@ -572,6 +577,19 @@ profile format matches the compiler's.
   the downloads. Meta+/ lists all of them.
 - **Ctrl+Enter and Alt+Enter** in the address field (#824): see
   [the browser's interface](browser-ui.md).
+- **Swipe the toolbar** (#1374). A sideways swipe over the toolbar at the top
+  shows the next or the previous tab of the list; its name comes in from the
+  side. It stays in the space, among private tabs when one is shown, and does
+  nothing while private tabs are locked. Screen readers have *Next tab* and
+  *Previous tab* as actions of the tabs button.
+- **An arrow on a suggestion** (#1374) puts its address or search into the
+  field to go on typing. Commands and open tabs have none.
+- **Search with Summit** (#1374) in the menu of text selected in another app
+  opens a tab with the search, or with the address if the text is one.
+- **A link from a pinned tab to another site** (#1358) opens in a preview over
+  it, so the pinned page stays. Links within the site, forms, scripts and
+  redirects stay in the tab
+  ([the rule](browser-ui.md#pinned-tabs-tab-clean-up-and-link-preview-632-633-645)).
 - **Saving fails** (#837), for example as the storage is full: the shared
   `ProfileWriter` tries again by itself, and a short message says so once, and
   once more when the changes are saved.
@@ -581,15 +599,25 @@ profile format matches the compiler's.
   the same name and color that is open takes its tab back. Private and Tor
   tabs are never in it, and extensions do not see the tabs of containers there.
 - **Archived tabs** (#741). *Archive tabs not used for* in Settings › Tabs
-  and appearance (off, 12 hours to 30 days) closes tabs by the shared rules
+  and appearance (off, 8 hours to 30 days) closes tabs by the shared rules
   ([tab discarding](tab-discarding.md)); pinned, playing and private tabs and
-  tabs in containers stay. The message offers Undo, and the last 100 are in
-  **Archived tabs**, there and at the top of History. Summit looks when it
+  tabs of a container with its own history stay. One of another container opens
+  in it again. A space can have a time of its own (#1361): **Archive
+  unused tabs** in its **Space options**. It goes with the space to the
+  other devices. The message offers Undo, and the last
+  2000 are in **Archived tabs**, there and at the top of History (#1355): by
+  day, with a search of titles, addresses and spaces. One opens again in its
+  space when that is still there. Summit looks when it
   starts, when it comes back and at the time the next one is due.
 - **Go to a page that is already open** (#731, off), in the same place. It
   acts on links followed in pages (`WPEResourceRequest.isLinkClick`), those
   that would open a tab of their own too, and on addresses from other apps.
   *Open in new tab* still opens a copy.
+- **Suggestions** (#1365). Press and hold a page in the address field's list, or
+  select it and press Shift+Delete on a keyboard: **Remove from history**, and
+  **Never suggest** its site. Its pages stay in the history and bookmarks, and
+  Settings › Search engine › **Sites never suggested** has the list. Private
+  and Tor tabs do not offer it: it would write a site down.
 - **Defaults for every site** (#730), at the top of Settings › Site
   permissions: *Block requests to send notifications* (sites already allowed
   keep their answer), autoplay (a site's own answer, which sync can bring,
@@ -709,7 +737,10 @@ profile format matches the compiler's.
   [Copy Address, Copy as Markdown, Copy Link with Highlight](link-and-network-privacy.md).
 - **Reader view** (#639, #694). The article button in the address field shows
   an article alone; the button or Back returns to the page. *Always use
-  Reader on this site* is in the shield. See [Reader mode](reader-mode.md).
+  Reader on this site* is in the shield. **Reader
+  Appearance…** in the menu, and in Settings › Tabs and appearance, has colors,
+  font, text size and width (#1366); open articles change at once. See [Reader
+  mode](reader-mode.md).
 - **A site's own settings** (#639, #694). The shield's *Advanced* section has
   web fonts, the user agent and Reader view beside the blocking level, in
   normal tabs. Settings › Trackers and ads has web fonts for every site.
@@ -736,11 +767,42 @@ in every space. Open a folder to see its contents, or use the menu beside a
 pin to rename it or move it to a space or folder. Closing its tab keeps the
 pin. A pin that requires a container unavailable on the phone stays closed.
 
+A pinned tab that shows another page than its pin's has a dot on its icon
+(#1357). Tap that icon to go back. A favourite, and a tile of the vertical
+tabs, shows the dot; **Back to pinned page** is in its menu. **Space options**
+has **Return all pinned tabs to their pages** for the pins on view; one that
+plays or records stays where it is.
+
+**Close unpinned tabs** in **Space options** closes the other tabs of the space
+(#1356). The one on show stays, and so does one that plays sound, uses the
+camera or microphone, sends a file or still waits for its site. Undo brings them
+back. Until then they are in **Archived tabs**, except those of a container
+with its own history, which are in **Recently closed** only. All three are commands of the address
+field too.
+
+**Lock this space…** in **Space options** (#1377) hides its tabs and pins until the
+device's fingerprint, face or screen lock was given, as for private tabs. It is
+locked at every start, when the screen turns off and after a time without input
+(there, and in Settings › Security). Its pages are not loaded while it is
+locked, and the recent apps show no picture of a space with a lock. Without a
+screen lock on the device it can't be turned on. It hides and encrypts nothing:
+see [Spaces](spaces.md).
+
+**Copy links** (#1363) puts a nested Markdown list on the clipboard: in **Space
+options** the space's pins and open tabs, in a folder's menu its pins, in a
+group's menu its tabs. **Open all** in a folder's menu opens its pins, and asks
+first from 11 on. **Export spaces** writes an HTML bookmarks file with a folder
+for each space, which other browsers read.
+
 **Preferences and site settings** in Sync includes the spaces, web pins,
 folders and favourites. Open tabs and their browsing sessions stay on the
 phone unless you separately share open tabs. **Import from Arc** takes
-`StorableSidebar.json` from the system file picker, previews it and lists
-what was skipped. Undo keeps tabs you have already used.
+`StorableSidebar.json` or the exported `Arc Data Export.md` from the system
+file picker (#1364), previews it and lists what was skipped. The Markdown file
+doesn't tell favorites, pins and open tabs apart: its pages come as pins, or as
+open tabs if you choose that. Spaces have no container of their own on Android,
+so all profiles of the file share the ordinary sign-ins. Of a gradient, a space
+shows the nearest single color. Undo keeps tabs you have already used.
 
 For a UI and session check, open the tab screen on a disposable Android
 emulator with a debug build. Run `tools/android/test-spaces.py` with
@@ -1051,7 +1113,12 @@ emulator with a debug build. Run `tools/android/test-spaces.py` with
   sites' pages, the pages kept for Back and its service workers. A page that
   shares its process with another site's page gets an empty one instead. Then
   the tab on the screen and the frames load again; the other tabs load when
-  they are shown.
+  they are shown. That load is no visit: until the person goes somewhere in the
+  tab, it leaves nothing in the history, the typed addresses or the icons.
+  The open tab is saved with it (`byForgetting` in the session), so it holds
+  after the app was ended, and for tabs that slept when the site was forgotten.
+  Any other tab that is restored counts as a visit, as always, and so does a
+  closed one that is opened again.
   Clearing the history (a range too, by an extension, or as Summit quits)
   empties Back and Forward of the open and the sleeping normal tabs (#915);
   Forget This Site does it in tabs whose list leads to the site. The page that
@@ -1324,6 +1391,32 @@ emulator with a debug build. Run `tools/android/test-spaces.py` with
   allow Summit to install apps. If you leave Summit while it downloads the
   update, return to the menu and choose **Install Summit**.
   Only the `sideload` variant declares `REQUEST_INSTALL_PACKAGES`.
+
+### Watched pages (#1376)
+
+**Notify Me When This Page Changes…** in the menu, under More, chooses how often
+and for what ([Since Last Visit](since-last-visit.md#hearing-of-a-change-without-a-visit-1376)).
+The list with Stop is in Settings › Since Last Visit.
+
+- **With Summit closed** a job of Android's JobScheduler checks the pages
+  (`PageWatchJob`, number 1376). It is planned only while a page is watched, for
+  the time the next one is due, and needs an unmetered network. Android starts it
+  when it likes: it gathers jobs for up to half an hour, and waits longer in Doze
+  and for apps that are seldom used. Makers' own battery managers may hold it
+  back altogether. So the chosen time is the earliest, not a promise.
+- **With Summit open** due pages are also checked ten seconds after it comes to
+  the front. Both use the same run (`PageWatch.kt`), one page at a time.
+- **The page** is loaded in a `WebPage` that no list has and no window shows,
+  silent, with the session or container, blocker and site settings of an ordinary
+  tab. It is read four seconds after it has loaded and ended after a minute at
+  most. If Android stops the job or Summit quits, the page is ended, and the
+  check counts neither as a change nor as a failure. A process that Android
+  started for the job alone ends ten seconds later, with the page's processes.
+- **Notifications** are the channel **Watched pages**. Summit asks for the
+  permission when a watch is turned on. Without it no page is loaded and no job
+  is planned, and the list says so. A notification of a locked space's page names
+  neither page nor address, and pressing it asks to unlock the space first.
+- `RECEIVE_BOOT_COMPLETED` is there so that Android keeps the job over a restart.
 
 ### Media controls
 

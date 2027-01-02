@@ -6,6 +6,7 @@
 #include "MainThread.h"
 #include "Menu.h"
 #include "PageFocus.h"
+#include "PendingPage.h"
 #include "Script.h"
 #include "SiteQuestions.h"
 #include "SiteWarnings.h"
@@ -87,6 +88,34 @@ bool Tab::apart() const { return window.privateMode || offTheRecord; }
 
 // The question of a listed site counts too: nothing may say that it was there.
 bool Tab::unrecorded() const { return apart() || (warning && warning->offTheRecord); }
+
+// Whether the record names a page that its site has not sent yet. The address
+// of a pin is the person's own.
+static bool waitsForSite(const Tab& tab)
+{
+    const auto& url = tab.record.url;
+    return (url.starts_with("http:") || url.starts_with("https:")) && url != tab.answeredURL && url != tab.pinTarget;
+}
+
+bool Tab::unanswered() const { return !unrecorded() && answeredURL.empty() && waitsForSite(*this); }
+
+TabRecord Tab::mayRecord() const
+{
+    return RecordOf(apart(), unrecorded(), !unanswered() && !containerMissing(), window.app.hasOwnHistory(container), record.url);
+}
+
+PageRecord Tab::answeredPage() const
+{
+    if (unrecorded() || unanswered()) return {};
+    auto page = record;
+    // On the way to another site, or that one did not answer.
+    if (waitsForSite(*this)) {
+        page.url = answeredURL;
+        page.title.clear();
+    }
+    page.sessionState = SessionStateWithoutPendingPage(page.sessionState);
+    return page;
+}
 
 bool Window::unrecorded() const { return privateMode || (tab() && tab()->unrecorded()); }
 

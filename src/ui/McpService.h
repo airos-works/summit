@@ -143,6 +143,9 @@ struct McpTabRef {
 // acting: a tool acts in the tab, which then shows the client in control
 // (#648); false for window-only uses (open_tab's window).
 McpTabRef McpResolveTab(const Json& arguments, bool acting = true);
+// For what can't be told apart by tab (the engine's report, the log): without
+// any page's address while a space is locked (#1377).
+std::string McpWithoutAddresses(std::string text);
 // The team ids of this Summit and of every engine process it started.
 std::vector<team_id> McpSummitTeams();
 std::string McpTeamRole(team_id);

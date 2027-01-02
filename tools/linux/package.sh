@@ -127,6 +127,8 @@ mkdir -p "$STAGE/common/usr/bin"
 ln -sf "$SUMMIT_PREFIX/bin/summit" "$STAGE/common/usr/bin/summit"
 ln -sf "$SUMMIT_PREFIX/bin/summit-cli" "$STAGE/common/usr/bin/summit-cli"
 install -Dm644 "$DATA/works.airos.Summit.desktop" "$STAGE/common/usr/share/applications/works.airos.Summit.desktop"
+# The question before a locked space shows (#1377).
+install -Dm644 "$DATA/works.airos.Summit.policy" "$STAGE/common/usr/share/polkit-1/actions/works.airos.Summit.policy"
 install -Dm644 "$DATA/works.airos.Summit.metainfo.xml" "$STAGE/common/usr/share/metainfo/works.airos.Summit.metainfo.xml"
 for size in 16 24 32 48 64 128 256 512; do
     dir="$STAGE/common/usr/share/icons/hicolor/${size}x${size}/apps"

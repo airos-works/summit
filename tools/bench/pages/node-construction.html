@@ -1,0 +1,78 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>DOM insertion and text construction</title>
+<h1>DOM insertion and text construction</h1>
+<p>Median milliseconds across nine runs after one warmup. The insertion cases build 2,000 entries. The parsing cases use 2,000 paragraphs. Observer delivery and result checks run outside the timed region.</p>
+<pre>Running…</pre>
+<script>
+"use strict";
+const results = [];
+const count = 2000;
+function measure(name, prepare) {
+    const samples = [];
+    for (let i = 0; i < 10; ++i) {
+        const { run, check } = prepare();
+        const start = performance.now();
+        const result = run();
+        const elapsed = performance.now() - start;
+        if (!check(result))
+            throw new Error(name);
+        if (i)
+            samples.push(elapsed);
+    }
+    results.push(name + " " + samples.sort((a, b) => a - b)[4].toFixed(2));
+}
+
+const observer = new MutationObserver(() => {});
+for (const name of ["plain", "unrelated", "observed", "subtree", "fragment", "isolated"]) {
+    measure(name, () => {
+        const doc = document.implementation.createHTMLDocument();
+        const root = doc.body;
+        if (name !== "plain")
+            observer.observe(name === "unrelated" ? doc.head : root, { childList: true, subtree: true });
+        const parent = name === "fragment" ? doc.createDocumentFragment() : root;
+        const html = "<span>Entry</span>".repeat(count);
+        return {
+            run() {
+                if (name === "isolated") {
+                    root.innerHTML = html;
+                    return;
+                }
+                for (let i = 0; i < count; ++i) {
+                    const entry = doc.createElement("span");
+                    if (name === "subtree")
+                        parent.appendChild(entry);
+                    entry.textContent = "Entry";
+                    if (name !== "subtree")
+                        parent.appendChild(entry);
+                }
+                if (name === "fragment")
+                    root.appendChild(parent);
+            },
+            check() {
+                const records = observer.takeRecords();
+                observer.disconnect();
+                const expected = name === "plain" || name === "unrelated" ? 0
+                    : name === "subtree" ? count * 2 : name === "observed" ? count : 1;
+                return root.childElementCount === count && root.lastChild.textContent === "Entry" && records.length === expected;
+            }
+        };
+    });
+}
+
+const parser = new DOMParser();
+for (const [name, text] of [
+    ["indented", i => "\n    <p>Message " + i + "</p>"],
+    ["unique", i => "<p>Message " + i + "</p>"],
+    ["repeated", i => "<p>" + ["Available", "Reserved", "Pending"][i % 3] + "</p>"],
+    ["multilingual", i => "<p>" + ["日本語", "Ελληνικά", "简体中文"][i % 3] + "</p>"]
+]) {
+    const source = "<!doctype html><body>" + Array.from({ length: count }, (_, i) => text(i)).join("");
+    measure(name, () => ({
+        run: () => parser.parseFromString(source, "text/html"),
+        check: doc => doc.body.childElementCount === count && doc.body.lastChild.textContent.length > 0
+    }));
+}
+document.querySelector("pre").textContent = results.join("\n");
+document.title = "PASS";
+</script>

@@ -8,6 +8,8 @@
 // reach Browser::containersChanged).
 #include "Browser.h"
 
+#include "ScriptCache.h"
+
 #include "core/ContainerHistory.h"
 #include "core/ContainerRules.h"
 #include "core/LinkPrivacy.h"
@@ -176,12 +178,16 @@ void Browser::forgetContainer(uint32_t id)
     changed |= std::erase(fProfile.temporaryContainers, id) > 0;
     if (fContainerHistories)
         fContainerHistories->Removed(id);
+    forgetContainerRecords(id);
     fTemporaryMade.erase(id);
-    // Its closed tabs would reopen outside it.
-    if (temporary)
-        dropClosedTabs([id](uint32_t container, int64_t) { return container == id; });
     if (changed)
         saveSoon();
+    if (temporary || fQuitting)
+        return;
+    // One that the person deleted leaves the copy beside the profile as well,
+    // with its tabs and what was remembered of them.
+    saveSession();
+    saveProfile(true);
 }
 
 uint32_t Browser::newTemporaryContainer()
@@ -234,16 +240,16 @@ Tab& Browser::openNewTab(Window& window)
 {
     // The window's space opens its new tabs in its container (#685).
     if (const uint32_t container = window.spaceContainer())
-        return window.newTab({}, true, window.newTabAfter(), 0, container);
+        return window.newTabByUser({}, container);
     const int64_t choice = fProfile.newTabContainer;
     if (window.isPrivate() || !window.webApp().empty() || choice == summit::kNewTabsNoContainer)
-        return window.newTab({}, true, window.newTabAfter());
+        return window.newTabByUser({});
     if (choice == summit::kNewTabsTemporary) {
         if (const uint32_t made = newTemporaryContainer())
-            return window.newTab({}, true, window.newTabAfter(), 0, made);
-        return window.newTab({}, true, window.newTabAfter());
+            return window.newTabByUser({}, made);
+        return window.newTabByUser({});
     }
-    return window.newTab({}, true, window.newTabAfter(), 0, choice > 0 && choice <= UINT32_MAX ? static_cast<uint32_t>(choice) : 0);
+    return window.newTabByUser({}, choice > 0 && choice <= UINT32_MAX ? static_cast<uint32_t>(choice) : 0);
 }
 
 void Browser::reopenInContainer(Tab& tab, int64_t choice)
@@ -460,6 +466,38 @@ void Browser::removeUnusedTemporaryContainers()
         scheduleTemporaryCheck();
 }
 
+void Browser::forgetContainerRecords(uint32_t id)
+{
+    fSinceLastVisit->forgetContainer(id);
+    forgetContainers([id](uint32_t container) { return container == id; });
+}
+
+bool Browser::containerGone(uint32_t id) const
+{
+    return id && !findContainer(id);
+}
+
+void Browser::forgetContainers(const std::function<bool(uint32_t container)>& gone)
+{
+    std::erase_if(fClosedContainers, [&](const auto& entry) { return gone(entry.second.container); });
+    std::erase_if(fAllowedContainerCertificates, [&](const auto& entry) { return gone(entry.first); });
+    scriptcache::RemoveContainers(gone);
+    if (!fProfile.ForgetContainers(gone))
+        return;
+    refreshSpaces();
+    saveSoon();
+    if (fExtensions)
+        fExtensions->sessionsChanged();
+}
+
+void Browser::dropOfGoneContainers(std::vector<summit::PageRecord>& pages, Window* window)
+{
+    if (!std::erase_if(pages, [this](const auto& page) { return containerGone(summit::ContainerOf(page)); }))
+        return;
+    if (window && window->delegate())
+        window->delegate()->notice("Not reopened: its container has been removed");
+}
+
 void Browser::dropClosedTabs(const std::function<bool(uint32_t container, int64_t closed)>& drop)
 {
     bool changed = false;
@@ -585,6 +623,7 @@ void Browser::prepareTemporaryContainers()
                 g_warning("Summit: could not make temporary container \"%s\" again: %s", log::Private(copy.name), log::Private(error));
         }
         g_message("Summit: removing last run's temporary container %u", id);
+        fProfile.temporaryContainers.push_back(id); // still one, until it is gone
         removeContainer(id);
     }
     for (auto& window : fProfile.windows)

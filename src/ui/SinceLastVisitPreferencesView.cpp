@@ -5,6 +5,7 @@
 #include "LossAlert.h"
 #include "Messages.h"
 #include "SharedProfile.h"
+#include "core/PageWatch.h"
 #include "core/Profile.h"
 #include "core/SinceLastVisit.h"
 #include <Alert.h>
@@ -17,6 +18,7 @@
 #include <PopUpMenu.h>
 #include <ScrollView.h>
 #include <StringView.h>
+#include <algorithm>
 #include <functional>
 #include <thread>
 #include <utility>
@@ -150,12 +152,26 @@ void SinceLastVisitPreferencesView::ShowSettings()
     fStyle->SetEnabled(preferences.enabled);
 }
 
+// The tracked pages. Those watched from a locked space stay unnamed.
+static BMessage Listed(SharedProfile& profile)
+{
+    auto watches = pagewatch::Watches(profile.SinceLastVisit()).List();
+    profile.Read([&](const Profile& read) {
+        return std::erase_if(watches, [&](const auto& watch) { return pagewatch::MayShow(read, watch); });
+    });
+    BMessage listed(kListed);
+    for (const auto& page : profile.SinceLastVisit().Pages()) {
+        if (std::none_of(watches.begin(), watches.end(), [&](const auto& watch) { return watch.key == page.key; })) listed.AddString("key", page.key.c_str());
+        else listed.SetBool("locked", true);
+    }
+    return listed;
+}
+
 void SinceLastVisitPreferencesView::ListPages()
 {
     if (!fProfile) return;
-    std::thread([store = &fProfile->SinceLastVisit(), profile = fProfile, target = BMessenger(this)] {
-        BMessage listed(kListed);
-        for (const auto& page : store->Pages()) listed.AddString("key", page.key.c_str());
+    std::thread([profile = fProfile, target = BMessenger(this)] {
+        BMessage listed = Listed(*profile);
         target.SendMessage(&listed);
     }).detach();
 }
@@ -174,9 +190,11 @@ void SinceLastVisitPreferencesView::ShowPages(const BMessage& listed)
         if (selected == key) fPages->Select(i);
     }
     const auto count = fPageKeys.size();
-    fStatus->SetText(count == 0 ? "No pages tracked" : (std::to_string(count) + (count == 1 ? " page tracked" : " pages tracked")).c_str());
+    const auto text = (count == 0 ? std::string("No pages tracked") : std::to_string(count) + (count == 1 ? " page tracked" : " pages tracked"))
+        + (listed.GetBool("locked", false) ? "; those of locked spaces are not shown" : "");
+    fStatus->SetText(text.c_str());
     fStopPage->SetEnabled(fPages->CurrentSelection() >= 0);
-    fStopAll->SetEnabled(count > 0);
+    fStopAll->SetEnabled(count > 0 || listed.GetBool("locked", false));
 }
 
 void SinceLastVisitPreferencesView::MessageReceived(BMessage* message)
@@ -206,8 +224,7 @@ void SinceLastVisitPreferencesView::MessageReceived(BMessage* message)
             // Pages not visited for longer than the new setting go now.
             std::thread([store = &fProfile->SinceLastVisit(), days, profile = fProfile, target = BMessenger(this)] {
                 store->Prune(sincelastvisit::Now(), days);
-                BMessage listed(kListed);
-                for (const auto& page : store->Pages()) listed.AddString("key", page.key.c_str());
+                BMessage listed = Listed(*profile);
                 target.SendMessage(&listed);
             }).detach();
         }
@@ -219,8 +236,7 @@ void SinceLastVisitPreferencesView::MessageReceived(BMessage* message)
         if (index < 0 || static_cast<size_t>(index) >= fPageKeys.size() || !fProfile) break;
         std::thread([store = &fProfile->SinceLastVisit(), key = fPageKeys[index], profile = fProfile, target = BMessenger(this)] {
             store->Untrack(key);
-            BMessage listed(kListed);
-            for (const auto& page : store->Pages()) listed.AddString("key", page.key.c_str());
+            BMessage listed = Listed(*profile);
             target.SendMessage(&listed);
         }).detach();
         break;

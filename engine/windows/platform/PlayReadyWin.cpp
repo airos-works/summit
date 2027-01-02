@@ -1215,13 +1215,17 @@ bool Module::supports(const wchar_t* robustness, bool persistent)
     return SUCCEEDED(access(robustness, persistent, result));
 }
 
-std::shared_ptr<Module> Module::create(const std::wstring& origin, const std::wstring& store)
+std::shared_ptr<Module> Module::create(const std::wstring& origin, const std::wstring& store, bool hardware)
 {
     ComPtr<IMFContentDecryptionModuleAccess> allowed;
     ComPtr<IPropertyStore> properties;
     ComPtr<IMFContentDecryptionModule> module;
     auto make = [&]() -> HRESULT {
-        CHECK_RESULT(access(L"", true, allowed));
+        // A request for hardware security must never use the older software CDM.
+        if (hardware)
+            CHECK_RESULT(access(keySystem, L"3000", true, allowed));
+        else
+            CHECK_RESULT(access(L"", true, allowed));
         CHECK_RESULT(PSCreateMemoryPropertyStore(IID_PPV_ARGS(&properties)));
         CHECK_RESULT(setText(properties.Get(), OriginId, origin.c_str()));
         CHECK_RESULT(setText(properties.Get(), MF_CONTENTDECRYPTIONMODULE_STOREPATH, store.c_str()));

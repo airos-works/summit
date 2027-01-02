@@ -11,6 +11,7 @@
 #include "MainThread.h"
 #include "PageSource.h"
 #include "Downloads.h"
+#include "Containers.h"
 #include "Extensions.h"
 #include "ExtensionCommands.h"
 #include "Menu.h"
@@ -164,7 +165,7 @@ void Tab::create(WKPageConfigurationRef popup, const std::string& url)
     if (popup || extensionPage || apart()) dropPlaceholder();
     if (takePlaceholder()) resized(window.frameOf(*this));
     else {
-        auto config = popup ? Owned<WKPageConfigurationRef>() : window.app.configuration(window.privateMode, window.tor, offTheRecord ? offTheRecord->store.get() : nullptr);
+        auto config = popup ? Owned<WKPageConfigurationRef>() : window.app.configuration(window.privateMode, window.tor, offTheRecord ? offTheRecord->store.get() : nullptr, container);
         view = adopt(WKViewCreate(window.frameOf(*this), popup ? popup : config.get(),
             window.preview.tab.get() == this ? window.preview.frame : window.hwnd));
         child = WKViewGetWindow(view.get());
@@ -238,6 +239,8 @@ void Tab::connect()
             from(info).refuse(action, listener);
         } else if (from(info).routed(action)) {
             from(info).refuse(action, listener);
+        } else if (from(info).leavesPin(action)) {
+            from(info).refuse(action, listener);
         } else if (from(info).rewritten(action)) {
             WKFramePolicyListenerIgnore(listener); // the other address comes
         } else if (auto* follower = from(info).followerFor(action)) {
@@ -259,7 +262,7 @@ void Tab::connect()
             WKFramePolicyListenerIgnore(listener); // the same address comes without them
         } else if (from(info).holdsForm(action, listener)) {
             // The person is asked, or it is not sent.
-        } else if (from(info).noteMethod(action), from(info).toOpenTab(action)) {
+        } else if (from(info).noteMethod(action), from(info).toContainer(action) || from(info).toOpenTab(action)) {
             from(info).refuse(action, listener);
         } else if (!from(info).window.app.holdNavigation(sender, action, listener))
             from(info).window.app.letNavigationGo(sender, action, listener);
@@ -340,7 +343,7 @@ void Tab::connect()
     };
     nav.contextMenuDidCreateDownload = [](WKPageRef, WKDownloadRef download, const void* info) {
         const auto& tab = from(info);
-        tab.window.app.downloads->track(download, tab.apart(), tab.window.tor, nullptr, nullptr, tab.offTheRecord, tab.record.url);
+        tab.window.app.downloads->track(download, tab.apart(), tab.window.tor, nullptr, nullptr, tab.offTheRecord, tab.record.url, tab.container);
     };
     WKPageSetPageNavigationClient(page, &nav.base);
 
@@ -412,19 +415,19 @@ void Tab::connect()
         if (tab.window.app.extensions) tab.window.app.extensions->offer(tab);
         if (auto redirect = tab.window.app.typedWatch.Titled(tab.id, tab.arrivedURL(), tab.record.title,
                 int64_t(GetTickCount64())))
-            tab.window.app.profile.RememberTypedRedirect(*redirect, std::time(nullptr));
+            tab.window.app.changeHistory(tab, [&](Profile& records) { return records.RememberTypedRedirect(*redirect, std::time(nullptr)); });
         // WebKit can report a title after a short load has finished.
         if (!tab.awaitingTitle.empty() && tab.record.url == tab.awaitingTitle
             && !tab.record.title.empty() && tab.record.title != tab.record.url) {
             tab.awaitingTitle.clear();
             // History keeps no name and password of an address.
             const auto stored = WithoutUserInfo(tab.record.url);
-            for (auto& visit : tab.window.app.profile.history) {
-                if (visit.url != stored) continue;
-                if (visit.title.empty() || visit.title == visit.url)
-                    visit.title = tab.record.title;
-                break;
-            }
+            tab.window.app.changeHistory(tab, [&](Profile& records) {
+                const auto visit = std::ranges::find(records.history, stored, &PageRecord::url);
+                if (visit == records.history.end() || (!visit->title.empty() && visit->title != visit->url)) return false;
+                visit->title = tab.record.title;
+                return true;
+            });
         }
         tab.window.app.schedule();
     };
@@ -464,8 +467,19 @@ void Tab::navigate(std::string url, bool forPage)
     }
     // The name and icon a person gave the tab stay with it (#712).
     PageRecord next { std::move(url) };
+    if (next.url != record.url) quiet.Starts(true);
     next.tabName = record.tabName;
     next.tabIcon = record.tabIcon;
+    if (containerMissing() && !(next.url == record.url && containerAgain())) {
+        if (next.url == record.url) return askAboutContainer();
+        // A pin keeps its question, so that it never goes back to its page unasked.
+        if (!pin.empty() && window.tabOfPin(pin) == this) {
+            window.open({ next.url }, true);
+            return;
+        }
+        // Another address is a page of no container.
+        container = 0;
+    }
     if (next.url.empty() || next.url == "summit:home") {
         next.url.clear();
         if (offTheRecord) {
@@ -491,6 +505,7 @@ void Tab::navigate(std::string url, bool forPage)
         window.invalidate();
         return;
     }
+    if (withoutContainer()) return;
     if (auto other = window.app.rewrittenAddress(next.url)) next.url = std::move(*other);
     httpsRounds.Reset();
     httpsSent.clear();
@@ -647,6 +662,7 @@ void Tab::noteMethod(WKNavigationActionRef action)
 {
     const auto frame = adopt(WKNavigationActionCopyTargetFrameInfo(action));
     if (!frame || !WKFrameInfoGetIsMainFrame(frame.get())) return;
+    quiet.Starts(WKNavigationActionHasUnconsumedUserGesture(action), provisional && window.lastInput < provisional);
     const auto method = adopt(WKURLRequestCopyHTTPMethod(adopt(WKNavigationActionCopyRequest(action)).get()));
     posting = method && string(method.get()) == L"POST";
 }
@@ -690,6 +706,26 @@ bool Tab::routed(WKNavigationActionRef action)
     return !url.empty() && (window.leavesApp(url) || window.app.routeFollowed(*this, url, !window.backgroundClick(action)));
 }
 
+// A pinned tab's plain click to another site (#632, #1358): the pinned page
+// stays, and the link opens in the tab that shows it already, in a preview, or
+// in a tab after the pinned ones. Not a form, a redirect or a script's step.
+bool Tab::leavesPin(WKNavigationActionRef action)
+{
+    const auto* entry = window.strip.Find(id);
+    if (!entry || !entry->pinned || offTheRecord || failed || arrivedURL().empty() || followerFor(action)
+        || WKNavigationActionGetNavigationType(action) != kWKFrameNavigationTypeLinkClicked || !WKNavigationActionHasUnconsumedUserGesture(action)
+        || (provisional && window.lastInput < provisional)) return false;
+    const auto click = window.clickOf(action);
+    if (!click.time || click.middle || click.ctrl || click.shift || click.alt || !adopt(WKNavigationActionCopyTargetFrameInfo(action))) return false;
+    if (const auto method = adopt(WKURLRequestCopyHTTPMethod(adopt(WKNavigationActionCopyRequest(action)).get())); method && string(method.get()) != L"GET") return false;
+    const auto url = mainAddress(action);
+    if (url.empty() || !LeavesPinnedSite(record.url, url)) return false;
+    if (toOpenTab(action)) return true;
+    window.lastClick = {};
+    if (!window.previewLink(*this, url)) window.open({ url }, true, nullptr, this);
+    return true;
+}
+
 // A site that another one replaces (#715).
 bool Tab::rewritten(WKNavigationActionRef action)
 {
@@ -712,6 +748,46 @@ bool Tab::rewritten(WKNavigationActionRef action)
         else tab->navigate(other, true);
     });
     return true;
+}
+
+// The container cannot be had: an empty tab, never the page with other cookies.
+bool Tab::withoutContainer()
+{
+    if (!container || page || (window.app.containers && !window.privateMode && window.app.containers->store(container))) return false;
+    container = 0;
+    release();
+    record = {};
+    loading = failed = false;
+    error.clear();
+    window.showToast(L"The container of this tab could not be opened, so its page was not loaded.");
+    window.invalidate();
+    return true;
+}
+
+// A site that always opens in another container (#1032, Containers.cpp).
+bool Tab::toContainer(WKNavigationActionRef action)
+{
+    if (!window.app.containers || window.privateMode) return false;
+    // A window that the engine makes stays the one it made, in the container
+    // of the page that opened it.
+    if (engineWindow(action)) return false;
+    const auto frame = adopt(WKNavigationActionCopyTargetFrameInfo(action));
+    if (frame && !WKFrameInfoGetIsMainFrame(frame.get())) return false;
+    const auto request = adopt(WKNavigationActionCopyRequest(action));
+    const auto url = urlString(adopt(WKURLRequestCopyURL(request.get())).get());
+    const auto type = WKNavigationActionGetNavigationType(action);
+    if (type == kWKFrameNavigationTypeBackForward || type == kWKFrameNavigationTypeReload || type == kWKFrameNavigationTypeFormResubmitted) {
+        // The page is where it was. What the person does next is a new step.
+        if (frame && placed && placedURL.empty()) placedURL = "-";
+        return false;
+    }
+    const auto method = adopt(WKURLRequestCopyHTTPMethod(request.get()));
+    const bool form = type == kWKFrameNavigationTypeFormSubmitted || (method && string(method.get()) != L"GET");
+    // Typed, a bookmark and the like: Summit asked for it.
+    const bool ours = frame && withoutScheme(url) == withoutScheme(urlString(adopt(WKPageCopyPendingAPIRequestURL(page)).get()));
+    const bool redirect = frame && !ours && provisional && window.lastInput < provisional;
+    return window.app.containers->route(*this, url, redirect, form, ours || (!redirect && WKNavigationActionHasUnconsumedUserGesture(action)), !frame,
+        window.backgroundClick(action));
 }
 
 // A plain click on a link to a page another tab shows (#731).
@@ -760,6 +836,7 @@ bool Tab::canGoBack() const
 
 void Tab::reload(bool fromOrigin, LoadStart start)
 {
+    if (start == LoadStart::Person) quiet.Starts(true);
     if (failed && warning && warning->form) return start == LoadStart::Person ? resendForm() : void();
     // The person's own load goes on from its start; then a page that is not
     // there, or never was, is loaded and not loaded again.
@@ -862,7 +939,11 @@ void Tab::stopped()
 void Tab::addressChanged()
 {
     if (failed) return;
-    if (auto url = arrivedURL(); !url.empty()) record.url = std::move(url);
+    if (auto url = arrivedURL(); !url.empty()) {
+        record.url = std::move(url);
+        // From now on the clean-up counts it.
+        if (!unrecorded() && std::exchange(answeredURL, record.url).empty()) window.scheduleCleanUp();
+    }
     // A window that a page opened, before it has a page.
     else if (asked.empty() && (loading || record.url.empty())) record.url = "about:blank";
 }
@@ -885,9 +966,9 @@ void Tab::committed()
     loadStart = LoadStart::Page;
     formRefused = false;
     if (httpStatus >= 400) window.app.typedWatch.Closed(id);
-    else if (!unrecorded())
+    else if (!unrecorded() && !quiet.Quiet())
         if (auto redirect = window.app.typedWatch.Committed(id, record.url, {}, int64_t(GetTickCount64())))
-            if (window.app.profile.RememberTypedRedirect(*redirect, std::time(nullptr))) window.app.schedule();
+            window.app.changeHistory(*this, [&](Profile& records) { return records.RememberTypedRedirect(*redirect, std::time(nullptr)); });
     sessionChanged = true;
     returning = false;
     protections.Clear();
@@ -922,12 +1003,13 @@ void Tab::finished()
     if (!failed && !readerActive) requestIcon(*this);
     probeReader();
     if (window.app.translation) window.app.translation->loaded(*this);
-    if (!failed && !unrecorded() && !readerActive) {
+    if (!failed && !unrecorded() && !readerActive && !quiet.Quiet()) {
         window.titlePin(*this);
-        if (window.app.profile.Visit(savedPage()) && httpStatus < 400 && (record.title.empty() || record.title == record.url))
+        if (window.app.changeHistory(*this, [&](Profile& records) { return records.Visit(savedPage()); }) && httpStatus < 400 && (record.title.empty() || record.title == record.url))
             awaitingTitle = record.url;
         if (window.app.profile.hardenUnfamiliar) window.app.applyHardened(); // may be familiar now
-        if (auto* commands = window.app.extensions ? window.app.extensions->commands() : nullptr) commands->historyVisited(record.url);
+        // Extensions know the shared history only.
+        if (auto* commands = window.app.extensions && !window.app.hasOwnHistory(container) ? window.app.extensions->commands() : nullptr) commands->historyVisited(record.url);
         window.app.schedule();
     }
     changed();

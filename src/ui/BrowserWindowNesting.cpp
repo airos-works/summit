@@ -541,13 +541,16 @@ void BrowserWindow::ShowGroupPanel(int64 group, int64 folder, bool focus)
     // Folders across the top have no tile: the panel is under the strip.
     if (!frame.IsValid()) frame = beside ? BRect(0, 0, fTabStrip->Bounds().right, 24) : fTabStrip->TabFrame(tabs.front().id);
     if (!frame.IsValid()) frame = fTabStrip->Bounds();
-    if (beside) frame.right = fTabStrip->Bounds().right;
+    if (beside) {
+        frame.left = 0;
+        frame.right = fTabStrip->Bounds().right;
+    }
     else frame.bottom = fTabStrip->Bounds().bottom;
     const std::string title = (group ? TabGroupTitle(group) : PinFolderTitle(folder)) + " · " + std::to_string(tabs.size())
         + (tabs.size() == 1 ? " tab" : " tabs");
     if (!fGroupPanel) fGroupPanel = new GroupPanelWindow(this);
     if (!fGroupPanel->Lock()) return;
-    fGroupPanel->ShowTabs(title, std::move(tabs), SelectedTabID(), fTabStrip->ConvertToScreen(frame), beside, focus);
+    fGroupPanel->ShowTabs(title, std::move(tabs), SelectedTabID(), fTabStrip->ConvertToScreen(frame), beside, focus, fTabStrip->Right());
     fGroupPanel->Unlock();
     fPanelGroup = group;
     fPanelFolder = folder;

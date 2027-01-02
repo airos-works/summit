@@ -30,6 +30,24 @@ try {
         check(inputs[1].checked && inputs[2].checked, "independent checkedness");
         host.firstChild.title = "changed";
         check(host.children[1].title === "a > b & " + word, "independent attribute values");
+        // Two rows with the same tag and class prefix compete for a
+        // cache slot. Mix in a third spelling, a longer list, duplicate
+        // names and a valueless attribute before revisiting both rows.
+        const odd = `<span class="row odd" title="A &amp; B ${word}">1</span>`;
+        const even = `<span class="row even" title="A &gt; B ${word}">2</span>`;
+        const alternating = (odd + even).repeat(8);
+        const changed = alternating
+            + odd.replace("row odd", "row new")
+            + even.replace(">", " hidden>")
+            + odd.replace(">", " CLASS=duplicate>")
+            + even.replace(">", " data-selected>")
+            + alternating;
+        host.innerHTML = changed;
+        reference.innerHTML = changed;
+        check(host.isEqualNode(reference), "alternating attributes for " + word);
+        host.children[10].className = "changed";
+        check(host.children[12].className === "row odd" && host.children[13].className === "row even",
+            "independent alternating rows");
         // A long run of misses retires the cache. Later identical lists
         // still need to initialize their elements from the new markup.
         const unique = Array.from({length: 40}, (_, i) => `<div id="row-${i}"></div>`).join("");

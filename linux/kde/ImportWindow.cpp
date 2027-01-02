@@ -213,8 +213,8 @@ private:
         form->addRow(m_about);
         m_choose = new QPushButton(QIcon::fromTheme(QStringLiteral("document-open")), QStringLiteral("&Choose File…"), page);
         connect(m_choose, &QPushButton::clicked, this, [this] {
-            const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("Choose Arc’s StorableSidebar.json"), QString(),
-                QStringLiteral("Arc’s sidebar (*.json);;All files (*)"));
+            const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("Choose Arc’s File"), QString(),
+                QStringLiteral("Arc’s sidebar (*.json *.md);;All files (*)"));
             if (!path.isEmpty())
                 readSidebar(path);
         });
@@ -231,9 +231,10 @@ private:
     // A box for each of Arc's profiles, then what to take.
     void addSidebarBoxes(QWidget* boxes, QVBoxLayout* column)
     {
-        const auto add = [&](std::vector<QCheckBox*>& all) {
+        // (Checked before the connection: update() needs the buttons.)
+        const auto add = [&](std::vector<QCheckBox*>& all, bool checked = true) {
             auto* box = new QCheckBox(boxes);
-            box->setChecked(true);
+            box->setChecked(checked);
             column->addWidget(box);
             connect(box, &QCheckBox::toggled, this, [this] { update(); });
             all.push_back(box);
@@ -242,6 +243,13 @@ private:
             add(m_profiles);
         for (size_t i = 0; i < std::size(SidebarFile::kParts); ++i)
             add(m_parts);
+        for (size_t i = 0; i < std::size(SidebarFile::kOptions); ++i) {
+            add(m_options, false);
+            m_options[i]->setText(QString::fromUtf8(SidebarFile::kOptions[i]));
+            m_options[i]->hide();
+        }
+        m_options[1]->setToolTip(QString::fromUtf8(SidebarFile::kContainersNote));
+        m_options[1]->setAccessibleDescription(QString::fromUtf8(SidebarFile::kContainersNote));
     }
     SidebarFile::Choice choice() const
     {
@@ -250,6 +258,8 @@ private:
             choice.profiles.push_back(m_profiles[i]->isChecked());
         for (size_t i = 0; i < m_parts.size(); ++i)
             choice.parts[i] = m_parts[i]->isChecked();
+        for (size_t i = 0; i < m_options.size(); ++i)
+            choice.options[i] = !m_options[i]->isHidden() && m_options[i]->isChecked();
         return choice;
     }
     // Once, to read; neither its path nor what is in it is logged.
@@ -276,7 +286,7 @@ private:
         m_reading = false;
         if (!file->good()) {
             update();
-            const QString said = QString::fromUtf8(SidebarFile::kNoSidebar);
+            const QString said = qt(file->problem());
             m_text->setPlainText(said + QStringLiteral("\n\n") + qt(SidebarFile::places()));
             announce(m_text, said, true);
             m_choose->setFocus();
@@ -290,6 +300,8 @@ private:
         }
         for (auto* box : m_parts)
             box->setChecked(true);
+        for (auto* box : m_options)
+            box->setChecked(false);
         update();
         announce(m_text, QStringLiteral("The file was read. ") + qt(m_sidebar->summary()) + QLatin1Char('.'), true);
         m_start->setFocus();
@@ -299,6 +311,8 @@ private:
         const bool on = fromSidebar();
         for (QWidget* part : { static_cast<QWidget*>(m_about), static_cast<QWidget*>(m_choose), static_cast<QWidget*>(m_text) })
             part->setVisible(on);
+        for (size_t i = 0; i < m_options.size(); ++i)
+            m_options[i]->setVisible(on && m_sidebar && m_sidebar->hasOption(i, choice()));
         const auto what = choice();
         bool any = false;
         for (size_t i = 0; i < m_profiles.size(); ++i)
@@ -478,7 +492,7 @@ private:
     QLabel *m_about = nullptr, *m_working = nullptr;
     QPlainTextEdit* m_text = nullptr;
     QPushButton *m_choose = nullptr, *m_undo = nullptr;
-    std::vector<QCheckBox*> m_profiles, m_parts;
+    std::vector<QCheckBox*> m_profiles, m_parts, m_options;
     bool m_reading = false;
 };
 

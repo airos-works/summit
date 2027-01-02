@@ -21,6 +21,7 @@ namespace summit {
 void BrowserWindow::LoadStarts(Tab& tab, LoadStart start)
 {
     tab.loadStart = start;
+    tab.byForgetting.Starts(start != LoadStart::Summit);
     tab.loadStartGeneration = tab.loadGeneration;
 }
 

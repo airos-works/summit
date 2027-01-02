@@ -28,6 +28,7 @@ bool IsPrivateWindow(const Window& window)
 void Browser::noteInput()
 {
     fLastInput = g_get_monotonic_time();
+    spacesUsed();
 }
 
 void Browser::lockPrivateWindows()
@@ -136,6 +137,8 @@ void Browser::watchPrivateLock()
                     g_variant_get(parameters, "(b)", &active);
                 if (active && browser->fProfile.lockPrivateWindowsOnScreenSaver)
                     browser->lockPrivateWindows();
+                if (active && browser->fProfile.spaceLocks.withScreen)
+                    browser->lockAllSpaces();
             },
             this, nullptr));
     }

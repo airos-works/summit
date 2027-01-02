@@ -8,13 +8,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -32,14 +35,18 @@ internal fun SpaceBar(browser: Browser, onDone: () -> Unit) {
   val spaces = browser.spaces
   val current = spaces.current
   var parent by remember(current.id) { mutableStateOf("") }
-  val folder = spaces.pins[parent]?.takeIf { it.folder && (it.space == "*" || it.space == current.id) }
+  val folder = spaces.pins[parent]?.takeIf { it.folder && !it.hidden && (it.space == "*" || it.space == current.id) }
   val rows = spaces.pins.values.filter {
-    it.parent == (folder?.id ?: "") && (it.space == "*" || it.space == current.id)
+    !it.hidden && !current.shut && it.parent == (folder?.id ?: "") && (it.space == "*" || it.space == current.id)
   }
   var menu by remember { mutableStateOf(false) }
   var action by remember { mutableStateOf("") }
   var item by remember { mutableStateOf("") }
   var importing by remember { mutableStateOf(false) }
+  val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/html")) { uri ->
+    browser.leftForResult = false
+    if (uri != null) browser.bookmarkFiles.exportSpaces(uri, spaces.openTabs())
+  }
   val choose = { what: String, id: String ->
     menu = false
     action = what
@@ -54,6 +61,10 @@ internal fun SpaceBar(browser: Browser, onDone: () -> Unit) {
           leadingIcon = if (space.color.isEmpty()) null else ({
             Box(Modifier.size(10.dp).background(groupColor(space.color), CircleShape))
           }),
+          trailingIcon = if (!space.lock) null else ({
+            Icon(SummitIcons.Lock, if (space.shut) "Locked" else "Unlocked", Modifier.size(16.dp),
+              tint = LocalContentColor.current.copy(alpha = if (space.shut) 1f else 0.5f))
+          }),
           label = { Text((space.icon + " " + space.name).trim(), Modifier.widthIn(max = 180.dp),
             maxLines = 1, overflow = TextOverflow.Ellipsis) })
       }
@@ -64,10 +75,46 @@ internal fun SpaceBar(browser: Browser, onDone: () -> Unit) {
     Box {
       IconButton(onClick = { menu = true }) { Icon(SummitIcons.More, "Space options") }
       DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+        if (current.shut) DropdownMenuItem(text = { Text("Unlock space") }, onClick = {
+          menu = false
+          browser.spaceLocks.unlock(current)
+        }) else {
         DropdownMenuItem(text = { Text("Rename space") }, onClick = { choose("Rename space", current.id) })
+        DropdownMenuItem(text = { Text("Close unpinned tabs") }, onClick = {
+          menu = false
+          browser.archive.clear(current.id)
+        })
+        DropdownMenuItem(text = { Text("Return all pinned tabs to their pages") }, onClick = {
+          menu = false
+          spaces.returnPins()
+        })
+        DropdownMenuItem(text = { Text("Archive unused tabs") }, onClick = { choose("Hours", current.id) })
+        DropdownMenuItem(text = { Text(if (current.lock) "Lock space now" else "Lock this space…") }, onClick = {
+          menu = false
+          browser.spaceLocks.lock(current)
+        })
+        if (current.lock) DropdownMenuItem(text = { Text("Lock options…") }, onClick = {
+          menu = false
+          browser.spaceLocks.editing = current
+        })
         DropdownMenuItem(text = { Text("Delete space") }, enabled = spaces.list.size > 1,
           onClick = { choose("Delete space", current.id) })
+        DropdownMenuItem(text = { Text("Copy links") }, onClick = {
+          menu = false
+          spaces.copySpace(current.id)
+        })
         DropdownMenuItem(text = { Text("New folder") }, onClick = { choose("New folder", folder?.id ?: "") })
+        }
+        if (spaces.gone.isNotEmpty()) DropdownMenuItem(text = { Text("Unlock the tabs of a deleted space") }, onClick = {
+          menu = false
+          browser.spaceLocks.unlockGone()
+        })
+        DropdownMenuItem(text = { Text("Export spaces") }, onClick = {
+          menu = false
+          // The system's file picker covers Summit: that is not leaving it.
+          browser.leftForResult = true
+          if (runCatching { export.launch("spaces.html") }.isFailure) browser.leftForResult = false
+        })
         DropdownMenuItem(text = { Text("Import from Arc") }, onClick = { menu = false; importing = true })
         if (spaces.canUndo) DropdownMenuItem(text = { Text("Undo import") }, onClick = {
           menu = false
@@ -87,14 +134,18 @@ internal fun SpaceBar(browser: Browser, onDone: () -> Unit) {
       }
     }
     items(rows, key = { it.id }) { pin ->
+      val tab = browser.tabs.find { it.pinId == pin.id }
       InputChip(selected = browser.selected?.pinId == pin.id, onClick = {
         if (pin.folder) parent = pin.id else if (spaces.open(pin.id)) onDone()
       }, label = { Text(pin.title, Modifier.widthIn(max = 140.dp), maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingIcon = {
           when {
             pin.folder -> Icon(SummitIcons.Folder, "Folder")
-            pin.space == "*" -> Icon(SummitIcons.Star, "Favorite")
-            else -> Icon(SummitIcons.Pin, "Pinned tab")
+            pin.space == "*" -> Box {
+              Icon(SummitIcons.Star, if (tab?.leftPin == true) "Favorite, $NOT_ON_PIN" else "Favorite")
+              if (tab?.leftPin == true) LeftPinDot()
+            }
+            else -> PinnedIcon(browser, tab, DpSize(32.dp, 32.dp)) { Icon(SummitIcons.Pin, "Pinned tab") }
           }
         }, trailingIcon = {
           IconButton(onClick = { choose("Options", pin.id) }, modifier = Modifier.size(32.dp)) {
@@ -106,7 +157,22 @@ internal fun SpaceBar(browser: Browser, onDone: () -> Unit) {
   val pin = spaces.pins[item]
   val dismiss = { action = "" }
   if (action == "Options" && pin != null)
-    PinOptions(spaces, pin, dismiss) { choose("Rename", pin.id) }
+    PinOptions(browser, pin, dismiss, openAll = {
+      val (ids, ask) = spaces.pinsIn(pin.id)
+      when {
+        ids.isEmpty() -> { dismiss(); browser.showBarMessage(Browser.BarMessage("This folder has no pins")) }
+        ask -> choose("Open all", pin.id)
+        else -> { dismiss(); if (spaces.openAll(ids)) onDone() }
+      }
+    }) { choose("Rename", pin.id) }
+  else if (action == "Open all" && pin != null) {
+    val ids = remember(pin.id) { spaces.pinsIn(pin.id).first }
+    AlertDialog(onDismissRequest = dismiss, title = { Text("Open ${ids.size} pinned tabs?") },
+      text = { Text("The first one is shown. The others load when you open them.") },
+      confirmButton = { TextButton(onClick = { dismiss(); if (spaces.openAll(ids)) onDone() }) { Text("Open all") } },
+      dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
+  }
+  else if (action == "Hours") SpaceHoursDialog(browser, current, dismiss)
   else if (action == "Delete space") {
     AlertDialog(onDismissRequest = dismiss, title = { Text("Delete " + current.name + "?") },
       text = { Text("Its tabs and pins will appear in the first remaining space.") },
@@ -133,7 +199,8 @@ internal fun SpaceBar(browser: Browser, onDone: () -> Unit) {
 }
 
 @Composable
-private fun PinOptions(spaces: Spaces, pin: Spaces.Pin, dismiss: () -> Unit, rename: () -> Unit) {
+private fun PinOptions(browser: Browser, pin: Spaces.Pin, dismiss: () -> Unit, openAll: () -> Unit, rename: () -> Unit) {
+  val spaces = browser.spaces
   fun move(space: String, parent: String = "") {
     dismiss()
     spaces.change("movePin", pin.id, space = space, parent = parent)
@@ -142,6 +209,13 @@ private fun PinOptions(spaces: Spaces, pin: Spaces.Pin, dismiss: () -> Unit, ren
     text = {
       androidx.compose.foundation.lazy.LazyColumn {
         item {
+          browser.tabs.find { it.pinId == pin.id && it.leftPin }?.let { tab ->
+            TextButton(onClick = { dismiss(); spaces.backToPin(tab) }) { Text("Back to pinned page") }
+          }
+          if (pin.folder) {
+            TextButton(onClick = openAll) { Text("Open all") }
+            TextButton(onClick = { dismiss(); spaces.copyFolder(pin) }) { Text("Copy links") }
+          }
           TextButton(onClick = rename) { Text("Rename") }
           TextButton(onClick = { dismiss(); spaces.change("deletePin", pin.id) }) {
             Text(if (pin.folder) "Remove folder and keep tabs" else "Unpin")
@@ -151,7 +225,7 @@ private fun PinOptions(spaces: Spaces, pin: Spaces.Pin, dismiss: () -> Unit, ren
           TextButton(onClick = { move("*") }) { Text("Favorites") }
         }
         items(spaces.list) { space -> TextButton(onClick = { move(space.id) }) { Text(space.name) } }
-        items(spaces.pins.values.filter { it.folder && it.id != pin.id }) { target ->
+        items(spaces.pins.values.filter { it.folder && !it.hidden && it.id != pin.id }) { target ->
           TextButton(onClick = { move(target.space, target.id) }) {
             Icon(SummitIcons.Folder, "Folder")
             Text(target.title)
@@ -165,9 +239,13 @@ private fun PinOptions(spaces: Spaces, pin: Spaces.Pin, dismiss: () -> Unit, ren
 private fun SidebarImport(browser: Browser, dismiss: () -> Unit) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  var message by remember { mutableStateOf(SummitCore.sidebarLocation()) }
+  var message by remember { mutableStateOf("Choose StorableSidebar.json or Arc Data Export.md.\n\n" + SummitCore.sidebarLocation()) }
   var previewId by remember { mutableLongStateOf(0L) }
   var changed by remember { mutableStateOf(false) }
+  // Of the list of links: what it says, and the preview of the other choice.
+  var note by remember { mutableStateOf("") }
+  var asOpen by remember { mutableStateOf("") }
+  var open by remember { mutableStateOf(false) }
   DisposableEffect(Unit) {
     onDispose { if (previewId != 0L) SummitCore.discardSidebar(previewId) }
   }
@@ -193,19 +271,35 @@ private fun SidebarImport(browser: Browser, dismiss: () -> Unit) {
                 }
               }
             }
-            JSONObject(SummitCore.importSidebar(file.path, "", 0))
+            JSONObject(SummitCore.importSidebar(file.path, "", 0, false))
           } finally {
             file.delete()
           }
         }.getOrNull()
       }
       previewId = preview?.optLong("id") ?: 0L
-      message = preview?.optString("preview")?.takeIf { it.isNotEmpty() } ?: "Could not read this sidebar. Choose a StorableSidebar.json file up to 32 MB."
+      message = preview?.optString("preview")?.takeIf { it.isNotEmpty() } ?:
+        ((preview?.optString("error")?.ifEmpty { null } ?: "This file could not be read, or it is larger than 32 MB.") + " Nothing was changed.")
+      note = preview?.optString("note").orEmpty()
+      asOpen = preview?.optString("asOpen").orEmpty()
+      open = false
       busy = false
     }
   }
   AlertDialog(onDismissRequest = { if (!busy) dismiss() }, title = { Text("Import from Arc") },
-    text = { Text(if (busy) "Reading sidebar…" else message, Modifier.verticalScroll(rememberScrollState())) },
+    text = {
+      Column(Modifier.verticalScroll(rememberScrollState())) {
+        val list = !busy && !done && previewId != 0L && note.isNotEmpty()
+        Text(if (busy) "Reading the file…" else if (list && open) asOpen else message)
+        if (list) {
+          Text(note, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(open, role = Role.Checkbox) { open = it }, verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(open, onCheckedChange = null)
+            Text("As open tabs, not pinned", Modifier.padding(start = 12.dp))
+          }
+        }
+      }
+    },
     confirmButton = {
       TextButton(enabled = !busy, onClick = {
         when {
@@ -213,7 +307,7 @@ private fun SidebarImport(browser: Browser, dismiss: () -> Unit) {
           previewId == 0L -> picker.launch(arrayOf("*/*"))
           else -> {
             browser.saveSession()
-            val result = JSONObject(SummitCore.importSidebar("", browser.spaces.active, previewId))
+            val result = JSONObject(SummitCore.importSidebar("", browser.spaces.active, previewId, open))
             val summary = result.optString("summary")
             changed = summary.isNotEmpty()
             if (changed) browser.spaces.imported(result)
@@ -225,7 +319,7 @@ private fun SidebarImport(browser: Browser, dismiss: () -> Unit) {
             done = true
           }
         }
-      }) { Text(when { done -> "Done"; previewId != 0L -> "Import"; else -> "Choose StorableSidebar.json" }) }
+      }) { Text(when { done -> "Done"; previewId != 0L -> "Import"; else -> "Choose file" }) }
     }, dismissButton = {
       if (!done) TextButton(enabled = !busy, onClick = dismiss) { Text("Cancel") }
       else if (changed && browser.spaces.canUndo) TextButton(onClick = { browser.spaces.undoImport(); dismiss() }) { Text("Undo import") }

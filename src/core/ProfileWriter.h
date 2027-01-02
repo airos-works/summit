@@ -24,8 +24,13 @@ public:
     // tried again, and with nothing when it succeeded after that. Set before
     // the first Schedule(); it must not call this writer.
     void OnTrouble(std::function<void(const std::string& error)>);
+    // Takes out of each snapshot what the profile has in memory only. Called
+    // within Schedule(), so under the owner's lock. Set before the first one.
+    void BeforeWriting(std::function<void(Profile& snapshot)>);
     // Return the revision. A later coalesced snapshot includes it too.
-    uint64_t Schedule(const Profile& profile, const std::filesystem::path& path);
+    // removal: something was removed that the copy beside the file is not to
+    // keep either (Profile::SaveRemoval); so is then the later snapshot.
+    uint64_t Schedule(const Profile& profile, const std::filesystem::path& path, bool removal = false);
     // Non-blocking acknowledgement for a caller such as sync.
     bool Completed(uint64_t revision, bool& success);
     // Force the latest snapshot to disk, including any write already running
@@ -37,6 +42,7 @@ private:
     struct Snapshot {
         Profile profile;
         std::filesystem::path path;
+        bool removal = false;
         bool folder = false; // there was one when saving failed
     };
     std::mutex fMutex;
@@ -49,6 +55,7 @@ private:
     bool fWriting = false, fFlush = false, fStop = false;
     std::string fError;
     std::function<void(const std::string&)> fTrouble;
+    std::function<void(Profile&)> fPrepare;
     std::thread fThread;
 };
 }

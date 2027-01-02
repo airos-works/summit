@@ -1,0 +1,107 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Drawing</title>
+<style>
+body { margin: 0; color: white; background: #15324b }
+canvas { display: block; width: 360px; height: 180px }
+main { display: grid; grid-template-columns: repeat(2, 360px) }
+</style>
+<main></main>
+<button disabled>Continue</button>
+<pre></pre>
+<script>
+'use strict';
+// Let both the fast and the slow surfaces present without a page read.
+// Between groups, compare a copy of the current frame, keep an immutable
+// snapshot and resize one surface. The colours identify surface and frame.
+const state = window.flushResult = {
+    frame: 0, checks: 0, expected: [], lost: [], restored: [], errors: []
+};
+const canvases = [];
+const saved = [];
+const button = document.querySelector('button');
+const colors = ['#ff0000','#00ff00','#0000ff','#00ffff','#ff00ff','#ffff00','#000000','#ffffff'];
+const probe = document.createElement('canvas');
+probe.width = 2;
+probe.height = 1;
+const reader = probe.getContext('2d', { willReadFrequently: true });
+
+function report(title) {
+    document.title = title;
+    document.querySelector('pre').textContent = JSON.stringify(state);
+}
+function fail(error) {
+    state.errors.push(String(error));
+    button.disabled = true;
+    report('FAIL');
+}
+function draw(id) {
+    const ctx = canvases[id];
+    const w = ctx.canvas.width, h = ctx.canvas.height;
+    const left = (state.frame + 3 * id) % colors.length;
+    const right = (left + 2 + id) % colors.length;
+    state.expected[id] = [colors[left], colors[right]];
+    ctx.fillStyle = colors[left];
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = colors[right];
+    ctx.fillRect(w / 2, 0, w / 2, h);
+}
+for (let id = 0; id < 4; ++id) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 768;
+    canvas.height = 384;
+    document.querySelector('main').append(canvas);
+    canvases.push(canvas.getContext('2d'));
+    canvas.addEventListener('contextlost', () => {
+        state.lost.push(id);
+        report('Recovering');
+    });
+    canvas.addEventListener('contextrestored', () => {
+        state.restored.push(id);
+        draw(id);
+        report(state.restored.length === 4 ? 'Restored' : 'Recovering');
+    });
+}
+function check(source, expected) {
+    for (let i = 0; i < 2; ++i)
+        reader.drawImage(source, source.width * (i ? 0.75 : 0.25), source.height >> 1, 1, 1, i, 0, 1, 1);
+    const data = reader.getImageData(0, 0, 2, 1).data;
+    for (let i = 0; i < 2; ++i) {
+        const rgba = Array.from(data.slice(4 * i, 4 * i + 4), v => v.toString(16).padStart(2, '0')).join('');
+        if (rgba !== expected[i].slice(1) + 'ff')
+            throw new Error('frame ' + state.frame + ' expected ' + expected[i] + ', got ' + rgba);
+        ++state.checks;
+    }
+}
+const next = () => new Promise(resolve => requestAnimationFrame(resolve));
+async function batch() {
+    button.disabled = true;
+    report('Drawing');
+    canvases[(state.frame / 41) % 4].canvas.width = 770;
+    for (let i = 0; i < 41; ++i) {
+        await next();
+        ++state.frame;
+        for (let id = 0; id < 4; ++id) {
+            if (i === 0 || i === 40 || !(i % (id + 1)))
+                draw(id);
+        }
+    }
+    await next();
+    await next();
+    for (const { image, expected } of saved) {
+        check(image, expected);
+        image.close();
+    }
+    saved.length = 0;
+    for (const [id, ctx] of canvases.entries()) {
+        check(ctx.canvas, state.expected[id]);
+        if (state.frame < 164)
+            saved.push({ image: await createImageBitmap(ctx.canvas), expected: state.expected[id] });
+    }
+    await next();
+    button.disabled = state.frame === 164;
+    report(button.disabled ? 'PASS' : 'Frame ' + state.frame);
+}
+button.onclick = () => batch().catch(fail);
+batch().catch(fail);
+</script>

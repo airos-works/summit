@@ -1,0 +1,115 @@
+<!doctype html>
+<title>Protected graphics and speech capabilities</title>
+<script>
+function check(condition, message) {
+    if (!condition)
+        throw new Error(message);
+}
+
+// Run the same checks on Window and a dedicated worker. Check a direct
+// request before enumeration and compare membership after sorting.
+function graphics(createCanvas, native) {
+    const result = {};
+    for (const api of ["webgl", "webgl2"]) {
+        const gl = createCanvas().getContext(api);
+        // WPE needs a GBM display with DMA-BUF import to create worker
+        // contexts. Require the same availability on both navigations.
+        if (!gl && typeof document === "undefined") {
+            check(!native?.[api], api + " disappeared in worker");
+            continue;
+        }
+        check(gl && (!native || native[api]), api + " missing or changed availability");
+        if (native)
+            check(!gl.getExtension("WEBGL_multi_draw"), api + " unlisted direct request");
+        const first = gl.getExtension("WeBgL_LoSe_CoNtExT");
+        const names = gl.getSupportedExtensions().sort();
+        check(first && names.includes("WEBGL_lose_context"), api + " lost context extension");
+        if (native) {
+            const group = api === "webgl"
+                ? ["ANGLE_instanced_arrays", "OES_element_index_uint", "OES_standard_derivatives",
+                   "OES_texture_float", "OES_texture_half_float", "OES_vertex_array_object"]
+                : ["EXT_color_buffer_float", "EXT_texture_filter_anisotropic", "OES_texture_float_linear"];
+            const expected = ["WEBGL_lose_context"];
+            if (group.every(name => native[api].includes(name)))
+                expected.push(...group);
+            check(names.join() === expected.sort().join(), api + " unexpected extensions " + names);
+            for (const name of native[api]) {
+                check(!!gl.getExtension(name.toLowerCase()) === names.includes(name), api + " direct " + name);
+            }
+            check(!gl.getExtension("WEBGL_debug_renderer_info"), api + " renderer info");
+            check(names.join() === gl.getSupportedExtensions().sort().join(), api + " unstable extensions");
+        } else
+            check(names.includes("WEBGL_debug_renderer_info"), api + " site exception ignored");
+
+        gl.clearColor(0, 1, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        const pixel = new Uint8Array(4);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+        check(pixel[1] > 250 && pixel[0] < 5 && pixel[2] < 5, api + " rendering");
+        result[api] = names;
+    }
+    return result;
+}
+
+async function workerGraphics(native) {
+    check(window.OffscreenCanvas, "OffscreenCanvas unavailable");
+    const source = [check, graphics, function run() {
+        onmessage = e => postMessage(graphics(() => new OffscreenCanvas(4, 4), e.data));
+    }];
+    const url = URL.createObjectURL(new Blob([source.join("\n"), "\nrun();"], {type: "text/javascript"}));
+    const worker = new Worker(url);
+    try {
+        return await new Promise((resolve, reject) => {
+            worker.onmessage = e => resolve(e.data);
+            worker.onerror = e => reject(new Error(e.message));
+            worker.postMessage(native);
+        });
+    } finally {
+        worker.terminate();
+        URL.revokeObjectURL(url);
+    }
+}
+
+async function play(voice) {
+    const utterance = new SpeechSynthesisUtterance("test");
+    if (voice)
+        utterance.voice = voice;
+    utterance.volume = 0;
+    await new Promise((resolve, reject) => {
+        let started = false;
+        utterance.onstart = () => started = true;
+        utterance.onend = () => started ? resolve() : reject(new Error("missing speech start"));
+        utterance.onerror = e => reject(new Error("speech " + e.error));
+        speechSynthesis.speak(utterance);
+    });
+}
+
+(async () => {
+    const native = location.search === "?native" ? null : JSON.parse(sessionStorage.nativeCapabilities);
+    const page = graphics(() => document.createElement("canvas"), native?.page);
+    const offscreen = graphics(() => new OffscreenCanvas(4, 4), native?.offscreen);
+    const worker = await workerGraphics(native?.worker);
+    const voices = speechSynthesis.getVoices();
+    if (!native) {
+        sessionStorage.nativeCapabilities = JSON.stringify({ page, offscreen, worker, local: voices.some(v => v.localService) });
+    } else {
+        check(voices.length === Number(native.local), "unexpected number of exposed voices " + voices.length);
+        if (location.hash === "#playback") {
+            check(voices.length, "playback test needs an installed local voice");
+            await play(voices[0]);
+            await play(null);
+        }
+        if (voices.length) {
+            const [voice] = voices;
+            check(voice.name === "Default" && voice.voiceURI === "Default" && voice.localService && voice.default,
+                "native voice metadata exposed");
+            check(voice.lang === navigator.language, "voice language " + voice.lang + " vs " + navigator.language);
+            check(speechSynthesis.getVoices()[0] === voice, "unstable default voice");
+            const utterance = new SpeechSynthesisUtterance("test");
+            utterance.voice = voice;
+            check(utterance.voice === voice, "voice selection exposed the backing voice");
+        }
+    }
+    document.title = "PASS";
+})().catch(error => document.title = "FAIL " + error);
+</script>

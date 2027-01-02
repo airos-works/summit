@@ -381,6 +381,11 @@ front of Summit's alerts, file panels and lists, so it is an ordinary window whi
 no pages of its own, is the active one (`BrowserWindow::LookAbove`, asked again whenever a browser window or the
 application becomes active or stops being so).
 
+With several spaces the arrow of Open in Main Window, and File › Open in Space, open the page in the space chosen
+(#1371). Preferences › General › Tabs can close small windows that were not used for 6, 12 or 24 hours
+(`Profile::smallWindowHours`, never by default; `BrowserWindow::LookAtSmallWindow`): their pages are then under History ›
+Recently Cleaned. One that plays, captures or waits for its site stays.
+
 ## Where links open (#715, air/OS)
 
 Preferences › Link Handlers has the rules of [tabs-and-links.md](tabs-and-links.md#link-routing), the place for other

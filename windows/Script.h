@@ -19,6 +19,8 @@ void askPage(Tab&, std::string_view expression, PageAnswer done);
 // The same in a script world of Summit's own, which a page's scripts cannot
 // reach, when the engine offers that; otherwise in the page's world.
 void askWorld(Tab&, const wchar_t* world, std::string_view expression, PageAnswer done);
+// In a page that no tab has; nothing when it is gone or the engine has no worlds.
+void askHidden(WKPageRef, const wchar_t* world, std::string_view expression, std::function<void(std::optional<std::string>)> done);
 bool ownWorlds();
 
 // The tab with this id in any window.

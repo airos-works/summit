@@ -61,7 +61,7 @@ import works.airos.summit.core.SummitCore
 
 /** Whether the toolbar's Share can send the tab's address: a web page that is on screen (not behind the private lock). */
 internal fun canShare(browser: Browser, tab: Tab?) =
-  tab != null && (tab.url.startsWith("https://") || tab.url.startsWith("http://")) && !(tab.private && browser.privateLocked)
+  tab != null && (tab.url.startsWith("https://") || tab.url.startsWith("http://")) && !browser.hides(tab)
 
 /** The toolbar's Share: the tab's address, as every command gives it (#822), straight to Android's share sheet. */
 internal fun sharePage(context: Context, browser: Browser, tab: Tab) {
@@ -141,7 +141,7 @@ internal fun MainMenu(
       MenuTile(SummitIcons.Key, Accent.Teal, "Sign-ins", Modifier.weight(1f), onClick = onSignIns)
     }
     MenuCard { MenuRow(SummitIcons.Audio, "Media controls") { page = MenuPage.Media } }
-    if (tab != null && !(tab.private && browser.privateLocked)) PageItems(browser, tab, context, onDismiss) { sending = true }
+    if (tab != null && !browser.hides(tab)) PageItems(browser, tab, context, onDismiss) { sending = true }
     MenuCard {
       MenuRow(SummitIcons.Add, "New Tab", onClick = run { browser.newTab() })
       MenuRow(SummitIcons.Private, "New Private Tab", onClick = run { browser.newTab(private = true) })
@@ -161,8 +161,10 @@ internal fun MainMenu(
     val privacy = browser.privacy
     // Settings › When Summit quits, clear (#529): offered while something is to be cleared, as Firefox for Android's.
     val quit = privacy.quitChoices().isNotEmpty()
-    if (tab != null || quit) MenuCard {
-      if (tab != null) MenuRow(SummitIcons.Close, "Close Tab", onClick = run { browser.close(tab) })
+    // A locked tab is out of sight; private ones have Close Private Tabs on their lock screen.
+    val close = tab != null && !browser.hides(tab)
+    if (close || quit) MenuCard {
+      if (close && tab != null) MenuRow(SummitIcons.Close, "Close Tab", onClick = run { browser.close(tab) })
       if (quit) MenuRow(SummitIcons.Quit, "Quit", destructive = true, onClick = run {
         (context as? android.app.Activity)?.let { privacy.quit(it) }
       })
@@ -186,6 +188,7 @@ private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: (
       MenuRow(if (bookmarked) SummitIcons.Star else SummitIcons.StarOutline, if (bookmarked) "Edit Bookmark…" else "Add Bookmark",
         onClick = run { browser.bookmarkEdit.star(tab) })
     }
+    if (tab.readerActive) MenuRow(SummitIcons.Article, "Reader Appearance…", onClick = run { browser.reader.choosing = true })
     MenuRow(SummitIcons.Search, "Find on Page", onClick = run { browser.startFind() })
     translations.firstOrNull()?.let { (label, action) -> MenuRow(SummitIcons.Translate, label, onClick = run(action)) }
     MenuSwitchRow(SummitIcons.Desktop, "Desktop Site", tab.desktopSite) {
@@ -208,6 +211,7 @@ private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: (
         if (slv.isTracked(tab)) add(Triple(SummitIcons.History, "Stop Tracking Changes") { slv.untrack(tab, tell) })
         else add(Triple(SummitIcons.History, "Track Changes") { slv.track(tab, tell) })
       }
+      if (web && browser.pageWatch.canWatch(tab)) add(Triple(SummitIcons.Bell, "Notify Me When This Page Changes…") { browser.pageWatch.edit(tab) })
       // By the one rule of all copied addresses (#822), and the other one of the two where they differ.
       fun copyAddress(url: String) = works.airos.summit.browser.Clips.put(context, "Link", url)
       if (web) add(Triple(SummitIcons.Copy, "Copy Address") { copyAddress(browser.privacy.copiedAddress(tab, tab.url)) })

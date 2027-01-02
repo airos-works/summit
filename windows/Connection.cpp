@@ -37,7 +37,7 @@ Connection Window::connectionNow() const
 
 void Window::connectionChanged()
 {
-    if (closing || IsRectEmpty(&addressRect) || connectionNow() == connectionShown) return;
+    if (closing || IsRectEmpty(&addressRect) || (connectionNow() == connectionShown && containerLook() == containerShown)) return;
     layoutAddress();
     invalidate();
 }

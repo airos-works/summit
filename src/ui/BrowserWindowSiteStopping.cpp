@@ -127,6 +127,8 @@ void BrowserWindow::StopSite(const BMessage& message)
     for (int32 i = 0; message.FindInt32("process", i, &process) == B_OK; ++i) others.insert(process);
     std::vector<Tab*> ending;
     for (auto& tab : fTabs) {
+        // Those that are still to load too.
+        if (ShowsSite(tab, stopping.site)) tab.byForgetting.Begin();
         if (tab.processID <= 0 || tab.processExited || !tab.deferredURL.empty() || Unrecorded(tab)) continue;
         if (!ShowsSite(tab, stopping.site)) stopping.asked.insert(tab.id);
         else if (others.count(tab.processID)) {
@@ -193,6 +195,7 @@ void BrowserWindow::StartSite()
         tab->endedForSite = false;
         // One the user has sent elsewhere since is not disturbed.
         if (!gone) continue;
+        tab->byForgetting.Begin();
         BMessage reload(kReloadTab);
         reload.AddBool("automatic", true);
         reload.AddInt64("id", id);
@@ -203,6 +206,7 @@ void BrowserWindow::StartSite()
         if (!tab) continue;
         tab->view->SetBeforeUnloadBehavior(B_WEBKIT_BEFORE_UNLOAD_PROMPT);
         const std::string script = "if (location.href === 'about:blank') location.replace(" + nlohmann::json(address).dump() + ")";
+        tab->byForgetting.Begin();
         if (!tab->processExited) tab->view->EvaluateJavaScriptIsolated(script.c_str(), BMessenger(), 0, tab->loadGeneration, true);
     }
     for (const int64 id : stopping->framed)

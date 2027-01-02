@@ -63,7 +63,7 @@ public:
     // robustness: "2000" (software) or "3000" (hardware), or empty.
     static bool supports(const wchar_t* robustness, bool persistent);
     // origin: 32 hexadecimal digits. store: a folder for this origin only.
-    static std::shared_ptr<Module> create(const std::wstring& origin, const std::wstring& store);
+    static std::shared_ptr<Module> create(const std::wstring& origin, const std::wstring& store, bool hardware);
     virtual ~Module() = default;
 
     virtual uint64_t createSession(Session&&) = 0;

@@ -28,6 +28,11 @@ void BrowserWindow::LiveFolderCommand(const BMessage& message)
     if (message.what == kNewLiveFolder) action = "new";
     if (action == "open") {
         const std::string url = message.GetString("url", "");
+        if (const std::string feed = message.GetString("feed", ""); !feed.empty()) {
+            fFeedsView = { "feed:" + feed, "" };
+            ShowInternalPage(kFeedsPage);
+            return;
+        }
         if (url.empty() || GoToOpenTab(url, 0)) return;
         const int64 opener = SelectedTabID(), before = fNextID;
         CreateTab(url, true, nullptr, NewTabIndex());

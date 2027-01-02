@@ -7,6 +7,24 @@ import org.json.JSONObject
 import org.wpewebkit.wpeview.WebPage
 
 /**
+ * Nobody visits a site by the load that follows Forget This Site: that load, its redirects and where the page goes on by
+ * itself leave no visit, typed address or icon, until the person goes somewhere in the tab (core/SiteForgetting.h). Saved
+ * with the open tab; a closed one that is opened again is the person's step.
+ */
+internal class LoadedByForgetting {
+  var quiet = false
+    private set
+  private var used = false
+
+  fun begin() { quiet = true; used = false }
+  /** The person tapped or typed in the page: where it goes next is theirs. */
+  fun used() { used = quiet }
+  fun starts(person: Boolean, redirect: Boolean = false) {
+    if (!redirect && (person || used)) { quiet = false; used = false }
+  }
+}
+
+/**
  * Forget This Site ends the site's pages before its data goes, and loads them again after it (as Linux's
  * SiteStopping.cpp; docs/android.md). The tabs' processes end. One that also shows another site's page (a pop-up and
  * its opener) stays: there the tab gets an empty page instead. The site's frames in other sites' pages are emptied by a
@@ -35,6 +53,7 @@ internal class SiteStopping(private val browser: Browser) {
     val live = browser.tabs.filter { it.page != null && !browser.holdsBack(it) }
     val ofSite = live.filter { shows(it, site) }
     val others = live - ofSite.toSet()
+    val later = (browser.tabs - live.toSet()).filter { shows(it, site) }
     // Another session has nothing of the site that is cleared here.
     val framed = others.filter { keeps(it) && !it.crashed && it.url.startsWith("http") }.mapNotNull { it.page }
     val shared = others.mapNotNull { it.page?.webProcessId }.filter { it > 0 }.toSet()
@@ -50,11 +69,20 @@ internal class SiteStopping(private val browser: Browser) {
       clear {
         for (tab in ofSite) {
           ended -= tab
+          if (tab !in browser.tabs) continue
           // One that is not on the screen may have gone to sleep: it loads when it is shown.
-          if (tab in browser.tabs && tab.page != null) {
+          if (tab.page != null) {
             tab.crashed = false
             browser.reload(tab)
           }
+          // After it: reload() is the person's otherwise.
+          tab.byForgetting.begin()
+          browser.sessionChanged(tab)
+        }
+        // Without a page (asleep, or restored and not shown yet) it loads when it is shown.
+        for (tab in later) if (tab in browser.tabs) {
+          tab.byForgetting.begin()
+          browser.sessionChanged(tab)
         }
         for (page in framed) if (!page.isDestroyed) page.evaluateJavascriptInWorld(WORLD, LOAD_FRAMES, null)
         done()

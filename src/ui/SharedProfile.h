@@ -128,6 +128,12 @@ public:
     // As Change(), of the records alone; function returns whether it did
     // anything. Saved with the next session save.
     void ChangeHistory(uint32_t container, const std::function<bool(Profile&)>& function, const BMessenger& sender, bool deferrable = false);
+    // Remove from history: the page leaves the copy beside the file too.
+    // False when it was not there.
+    bool RemovePage(uint32_t container, const std::string& url, const BMessenger& sender);
+    // Something was removed that the next save is not to leave in the copy of
+    // the file it replaces (Profile::SaveRemoval). Saves soon.
+    void SaveRemoval();
     // Runs function(FormHistory&) with the values typed in the container's tabs.
     template<typename Function> auto WithForms(uint32_t container, Function&& function) const
     {
@@ -444,6 +450,7 @@ private:
     // Whether anything but tabs' titles changed since the last save (#218),
     // and when that was.
     bool fUnsavedOtherChanges = false;
+    bool fRemoval = false; // SaveRemoval()
     std::chrono::steady_clock::time_point fLastSave;
     std::thread fSaver;
     std::condition_variable fSaveWanted;

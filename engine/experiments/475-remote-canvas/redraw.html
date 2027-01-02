@@ -1,0 +1,99 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Comparing canvases</title>
+<pre>Drawing the same picture on two canvases</pre>
+<script>
+// Two separate questions. Do identical draws agree? Does a second
+// read without another draw return exactly the bytes of the first?
+// Disable fingerprinting protection in a test profile for both.
+function compare(options) {
+    const width = 768, height = 384;
+    function makeContext() {
+        const canvas = options.worker ? new OffscreenCanvas(width, height)
+            : Object.assign(document.createElement('canvas'), { width, height });
+        return canvas.getContext('2d', { willReadFrequently: options.cpu });
+    }
+    const a = makeContext(), b = makeContext();
+    const stats = {};
+    function draw(ctx, name) {
+        ctx.save();
+        if (options.white) {
+            ctx.fillStyle = 'white';
+            ctx.fillRect(0, 0, width, height);
+        } else
+            ctx.clearRect(0, 0, width, height);
+        ctx.fillStyle = '#15385d';
+        ctx.font = '14px sans-serif';
+        for (let i = 0; i < 256; ++i) {
+            const x = 4 + 48 * (i % 16), y = 17 + 24 * Math.floor(i / 16);
+            if (name === 'labels')
+                ctx.fillText('X' + i % 128, x, y);
+            else if (name === 'text')
+                ctx.fillText('AV' + i % 4, x + (i % 17) / 17, y - (i % 13) / 13);
+            else
+                ctx.fillRect(x + 0.25, y - 11.75, 17.3, 14.8);
+        }
+        ctx.restore();
+    }
+    function read(ctx) {
+        const bytes = ctx.getImageData(0, 0, width, height).data;
+        return new Uint32Array(bytes.buffer, bytes.byteOffset, width * height);
+    }
+    for (const name of ['labels', 'text', 'rectangles']) {
+        const result = stats[name] = { compared: 0, different: 0, repeatChanges: 0, examples: [] };
+        for (let step = 0; step < options.steps; ++step) {
+            if (!options.fixed || !step)
+                draw(a, name);
+            const first = read(a);
+            if (!options.fixed || !step)
+                draw(b, name);
+            const second = read(b);
+            let index = -1;
+            for (let i = 0; i < first.length; ++i) {
+                if (first[i] !== second[i]) {
+                    ++result.different;
+                    if (index < 0)
+                        index = i;
+                }
+            }
+            result.compared += first.length;
+            if (index < 0)
+                continue;
+            const againA = read(a), againB = read(b);
+            for (let i = 0; i < first.length; ++i) {
+                if (first[i] !== againA[i] || second[i] !== againB[i])
+                    ++result.repeatChanges;
+            }
+            if (result.examples.length < 4) {
+                result.examples.push({ step, x: index % width, y: Math.floor(index / width),
+                    first: first[index].toString(16), second: second[index].toString(16) });
+            }
+        }
+    }
+    return stats;
+}
+const query = new URLSearchParams(location.search);
+const options = {
+    worker: query.has('worker'), cpu: query.has('cpu'), white: query.has('white'),
+    fixed: query.has('fixed'), steps: Math.min(2000, Math.max(1, parseInt(query.get('steps'), 10) || 360))
+};
+function done(stats) {
+    window.redraw = { options, stats };
+    document.querySelector('pre').textContent = JSON.stringify(window.redraw, null, 2);
+    document.title = stats.error ? 'FAIL' : Object.values(stats).some(s => s.different) ? 'Differences' : 'Identical';
+}
+if (options.worker) {
+    const code = compare.toString() + ';postMessage(compare(' + JSON.stringify(options) + '));';
+    const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+    const worker = new Worker(url);
+    worker.onmessage = event => { done(event.data); worker.terminate(); };
+    worker.onerror = event => done({ error: event.message });
+    URL.revokeObjectURL(url);
+} else {
+    try {
+        done(compare(options));
+    } catch (error) {
+        done({ error: String(error) });
+    }
+}
+</script>

@@ -4,6 +4,7 @@
 #include "Announce.h"
 #include "BrowserWindow.h"
 
+#include "common/Look.h"
 #include "common/TabCards.h"
 
 #include <algorithm>
@@ -20,6 +21,8 @@ struct BrowserWindow::CardWidgets {
     // The hover card, made for the strip or the sidebar it points into.
     GtkWidget* popover = nullptr;
     GtkWidget *picture = nullptr, *title = nullptr, *address = nullptr, *state = nullptr, *pin = nullptr, *mute = nullptr;
+    GtkWidget *media = nullptr, *play = nullptr, *position = nullptr, *played = nullptr;
+    gint64 moved = 0; // when the person moved the position
     uint64_t hovered = 0; // the tab under the pointer
     uint64_t shown = 0; // the tab whose card shows
     bool focused = false; // opened with Show Tab Details
@@ -139,6 +142,7 @@ void BrowserWindow::installTabCards()
             ".summit-tab-card > contents { padding: 10px; }"
             ".summit-card-picture { border-radius: 8px; background-color: alpha(currentColor, 0.07);"
             " box-shadow: 0 0 0 1px alpha(currentColor, 0.15); }"
+            ".summit-tab-card scale { padding: 4px 2px; }"
             ".summit-switcher { background-color: @popover_bg_color; color: @popover_fg_color; border-radius: 16px; padding: 14px;"
             " box-shadow: 0 0 0 1px alpha(currentColor, 0.12), 0 8px 32px alpha(black, 0.35); }"
             ".summit-switcher .summit-switcher-card { padding: 8px; border-radius: 12px; }"
@@ -274,8 +278,10 @@ void BrowserWindow::showTabCard(uint64_t id, bool focus)
         widget = pinWidgetOf(*tab);
     // The next tab's card is this one, moved, unless its size changes: a
     // popover on the screen does not get smaller, and may close when it grows.
+    const TabCard next = browser().tabCards().card(*tab);
     const bool resized = fCards->popover
-        && bool(gtk_widget_get_visible(fCards->picture)) != (browser().tabCards().card(*tab).pictured && !fModel->onScreen(*tab));
+        && (bool(gtk_widget_get_visible(fCards->picture)) != (next.pictured && !fModel->onScreen(*tab))
+            || bool(gtk_widget_get_visible(fCards->media)) != next.media);
     if (!fCards->popover || gtk_widget_get_parent(fCards->popover) != container || focus || resized) {
         closeTabCard(true);
         auto* popover = gtk_popover_new();
@@ -283,8 +289,8 @@ void BrowserWindow::showTabCard(uint64_t id, bool focus)
         gtk_widget_add_css_class(popover, "summit-tab-card");
         gtk_popover_set_autohide(GTK_POPOVER(popover), focus);
         gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
-        gtk_popover_set_position(GTK_POPOVER(popover), vertical ? GTK_POS_RIGHT : GTK_POS_BOTTOM);
-        gtk_popover_set_offset(GTK_POPOVER(popover), vertical ? 4 : 0, vertical ? 0 : 4);
+        gtk_popover_set_position(GTK_POPOVER(popover), !vertical ? GTK_POS_BOTTOM : browser().sidebarOnRight() ? GTK_POS_LEFT : GTK_POS_RIGHT);
+        gtk_popover_set_offset(GTK_POPOVER(popover), !vertical ? 0 : browser().sidebarOnRight() ? -4 : 4, vertical ? 0 : 4);
         auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
         gtk_widget_set_size_request(box, kCardWidth, -1);
         fCards->picture = gtk_picture_new();
@@ -321,7 +327,35 @@ void BrowserWindow::showTabCard(uint64_t id, bool focus)
         }), this);
         for (auto* button : { fCards->pin, fCards->mute })
             gtk_box_append(GTK_BOX(buttons), button);
-        for (auto* part : { fCards->picture, fCards->title, fCards->address, fCards->state, buttons })
+        // What the page plays (#1367).
+        fCards->media = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        fCards->play = gtk_button_new();
+        gtk_widget_add_css_class(fCards->play, "flat");
+        gtk_widget_add_css_class(fCards->play, "circular");
+        g_signal_connect(fCards->play, "clicked", G_CALLBACK(+[](GtkButton*, BrowserWindow* self) {
+            if (Tab* tab = self->fModel ? self->fModel->find(self->fCards->shown) : nullptr) {
+                browser().look().mediaCommand(*tab, "toggle");
+                self->updateTabCard();
+            }
+        }), this);
+        fCards->position = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 1, 5);
+        gtk_scale_set_draw_value(GTK_SCALE(fCards->position), FALSE);
+        gtk_widget_set_hexpand(fCards->position, TRUE);
+        gtk_accessible_update_property(GTK_ACCESSIBLE(fCards->position), GTK_ACCESSIBLE_PROPERTY_LABEL, "Position", -1);
+        g_signal_connect(fCards->position, "change-value", G_CALLBACK(+[](GtkRange*, GtkScrollType, double value, BrowserWindow* self) -> gboolean {
+            if (Tab* tab = self->fModel ? self->fModel->find(self->fCards->shown) : nullptr) {
+                self->fCards->moved = g_get_monotonic_time();
+                browser().look().seek(*tab, value);
+                self->updateTabCard();
+            }
+            return FALSE;
+        }), this);
+        fCards->played = CardLabel("caption", PANGO_ELLIPSIZE_NONE);
+        gtk_widget_add_css_class(fCards->played, "numeric");
+        gtk_widget_set_halign(fCards->played, GTK_ALIGN_END);
+        for (auto* part : { fCards->play, fCards->position, fCards->played })
+            gtk_box_append(GTK_BOX(fCards->media), part);
+        for (auto* part : { fCards->picture, fCards->title, fCards->address, fCards->state, fCards->media, buttons })
             gtk_box_append(GTK_BOX(box), part);
         gtk_popover_set_child(GTK_POPOVER(popover), box);
         auto* motion = gtk_event_controller_motion_new();
@@ -338,9 +372,19 @@ void BrowserWindow::showTabCard(uint64_t id, bool focus)
         g_signal_connect(keys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint key, guint, GdkModifierType, BrowserWindow* self) -> gboolean {
             if (key != GDK_KEY_Tab && key != GDK_KEY_ISO_Left_Tab && key != GDK_KEY_Left && key != GDK_KEY_Right)
                 return FALSE;
-            auto* other = gtk_widget_has_focus(self->fCards->mute) ? self->fCards->pin : self->fCards->mute;
-            if (gtk_widget_get_sensitive(other))
-                gtk_widget_grab_focus(other);
+            // Left and Right move the position.
+            if (key != GDK_KEY_Tab && key != GDK_KEY_ISO_Left_Tab && gtk_widget_has_focus(self->fCards->position))
+                return FALSE;
+            std::vector<GtkWidget*> parts;
+            for (auto* part : { self->fCards->play, self->fCards->position, self->fCards->pin, self->fCards->mute })
+                if (gtk_widget_get_mapped(part) && gtk_widget_get_sensitive(part))
+                    parts.push_back(part);
+            if (parts.empty())
+                return TRUE;
+            const size_t at = std::find_if(parts.begin(), parts.end(), [](auto* part) { return gtk_widget_has_focus(part); }) - parts.begin();
+            const bool rightToLeft = gtk_widget_get_direction(self->fCards->media) == GTK_TEXT_DIR_RTL;
+            const bool back = key == GDK_KEY_ISO_Left_Tab || key == (rightToLeft ? GDK_KEY_Right : GDK_KEY_Left);
+            gtk_widget_grab_focus(parts[at == parts.size() ? 0 : (at + (back ? parts.size() - 1 : 1)) % parts.size()]);
             gtk_window_set_focus_visible(GTK_WINDOW(self->fWindow), TRUE);
             return TRUE;
         }), this);
@@ -401,6 +445,18 @@ void BrowserWindow::updateTabCard()
     gtk_button_set_label(GTK_BUTTON(fCards->pin), card.pinned ? "Unpin Tab" : "Pin Tab");
     gtk_widget_set_sensitive(fCards->pin, card.canPin);
     gtk_button_set_label(GTK_BUTTON(fCards->mute), card.muted ? "Unmute Tab" : "Mute Tab");
+    gtk_widget_set_visible(fCards->media, card.media);
+    gtk_button_set_icon_name(GTK_BUTTON(fCards->play), card.paused ? "media-playback-start-symbolic" : "media-playback-pause-symbolic");
+    gtk_widget_set_tooltip_text(fCards->play, card.paused ? "Play" : "Pause");
+    gtk_accessible_update_property(GTK_ACCESSIBLE(fCards->play), GTK_ACCESSIBLE_PROPERTY_LABEL, card.paused ? "Play" : "Pause", -1);
+    gtk_widget_set_sensitive(fCards->position, card.seekable);
+    gtk_label_set_text(GTK_LABEL(fCards->played), card.played.c_str());
+    // Not while it is being moved.
+    if (g_get_monotonic_time() - fCards->moved > G_USEC_PER_SEC) {
+        gtk_range_set_range(GTK_RANGE(fCards->position), 0, std::max(1.0, card.duration));
+        gtk_range_set_value(GTK_RANGE(fCards->position), card.time);
+    }
+    gtk_accessible_update_property(GTK_ACCESSIBLE(fCards->position), GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT, card.played.c_str(), -1);
     g_autoptr(GdkPaintable) picture = card.picture && !fModel->onScreen(*tab) ? CardPicture(*card.picture, kCardWidth, kCardHeight) : nullptr;
     gtk_picture_set_paintable(GTK_PICTURE(fCards->picture), picture);
     gtk_widget_set_visible(fCards->picture, card.pictured && !fModel->onScreen(*tab));

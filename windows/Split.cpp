@@ -354,9 +354,7 @@ bool Window::splitMouse(UINT msg, POINT point)
         SetCapture(hwnd);
     } else if (msg == WM_LBUTTONDBLCLK) {
         // Equal parts again.
-        tiling->lineShares.clear();
-        tiling->tileShares.clear();
-        tilingsChanged();
+        if (EqualizeTiles(*tiling, *under)) tilingsChanged();
     }
     return true;
 }

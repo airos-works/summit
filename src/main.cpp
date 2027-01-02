@@ -64,6 +64,7 @@
 #include "ui/Profiles.h"
 #include "ui/TorService.h"
 // Energy Saver and the task manager (#626, #640).
+#include "ui/PageWatcher.h"
 #include "ui/PowerSource.h"
 #include "ui/TaskManagerWindow.h"
 #include "core/EnergySaver.h"
@@ -84,6 +85,7 @@
 #include "core/Protocol.h"
 #include "core/ExtensionProxyStart.h"
 #include "core/QuitClearing.h"
+#include "core/SpaceLock.h"
 #include "core/Spelling.h"
 #include "core/TestingSwitches.h"
 #include "ui/Vpn.h"
@@ -277,6 +279,18 @@ public:
         // on a notification starts a Summit, which hands it to the one that
         // has the notification's profile (LockProfile; "--profile DIR" ends
         // the arguments of Summit's own notifications).
+        if (argc == 5 && !std::strcmp(argv[1], summit::PageWatcher::kClickArgument) && !std::strcmp(argv[3], "--profile")) {
+            BMessage open(summit::kPageWatch);
+            open.AddString("name", argv[2]);
+            if (fShared) PostMessage(&open);
+            else {
+                fProfile = argv[4];
+                fForwardedStarts.emplace_back(argv, argv + argc);
+                // When this start keeps the profile.
+                fClickedWatch = argv[2];
+            }
+            return;
+        }
         if (!fShared && argc >= 2 && (!std::strcmp(argv[1], summit::kNotificationClickArgument)
                 || !std::strcmp(argv[1], kExtensionNotificationClickArgument))) {
             if (argc >= 6 && !std::strcmp(argv[argc - 2], "--profile")) fProfile = argv[argc - 1];
@@ -613,6 +627,10 @@ public:
             }
             ScheduleSync();
         }
+        summit::vault::KeepPasswordFor([shared = fShared] {
+            return shared->Read([](const summit::Profile& profile) { return profile.spaceLocks.spaces.empty(); }) ? std::string()
+                : std::string("Turn off the locks of your spaces first.");
+        });
         // Install the route before any subscription worker can run. No
         // direct fallback, even while Tor is starting or missing (#417).
         fUpdatesThroughTor = TorSettings().updatesThroughTor;
@@ -726,6 +744,17 @@ public:
             });
         });
         AddHandler(fSitePermissions.get());
+        fPageWatcher = std::make_unique<summit::PageWatcher>(fShared,
+            [this](uint32 container) { return container ? summit::Containers::Shared().Context(container) : fWebKitContext; },
+            [this] { return !fQuitting && (!HasTorWindows() || std::any_of(fWindows.begin(), fWindows.end(), [](const auto& window) { return !window.tor; })); },
+            [this] { UpdateClosedSites(); ScheduleForgetting(); });
+        AddHandler(fPageWatcher.get());
+        fPageWatcher->Schedule();
+        if (!fClickedWatch.empty()) {
+            BMessage open(summit::kPageWatch);
+            open.AddString("name", std::exchange(fClickedWatch, {}).c_str());
+            PostMessage(&open);
+        }
         fSitePermissions->SetExtensionNames([this](const std::string& origin) { return ExtensionName(origin); });
         fWebKitContext->SetPermissionListener(BMessenger(fSitePermissions.get()));
         // readingList, power, system, fontSettings, browserSettings and
@@ -788,8 +817,9 @@ public:
         // Firefox's containers: a context for each, before windows restore
         // their tabs in them; last run's temporary ones go first (#634).
         PrepareTemporaryContainers();
+        summit::Containers::Shared().SetEarlierNames(fShared->Read([](const summit::Profile& profile) { return profile.earlierContainerNames; }));
         if (fWebKitContext->SetContainerListener(BMessenger(this)) == B_OK)
-            summit::Containers::Shared().Sync(fWebKitContext);
+            SyncContainers();
         // Those with a history of their own (#1318), before anything is
         // visited or cleared.
         std::vector<uint32_t> lasting;
@@ -1012,9 +1042,11 @@ public:
             // An extension made, changed or removed a container: a context
             // for a new one, and the windows redraw their tabs (and close
             // those of a removed one).
-            if (fWebKitContext && !fQuitting) summit::Containers::Shared().Sync(fWebKitContext);
+            if (fWebKitContext && !fQuitting) SyncContainers();
             // A removed container's rules, and the choice of it for new tabs, go (#634, #635).
             if (!strcmp(message->GetString("event", ""), "removed")) ForgetContainer(message->GetUInt32("container", 0));
+            // Nothing of an older one that had its number.
+            else if (!strcmp(message->GetString("event", ""), "created")) ForgetContainerRecords(message->GetUInt32("container", 0));
             ResolveContainerRules();
             SendPreferencesState();
             BMessage changed(summit::kContainersChanged);
@@ -1418,6 +1450,7 @@ public:
             options.newPageURL = message->GetString("new_page_url", "about:blank");
             options.container = message->GetUInt32("container", 0);
             options.popup = options.newPage && message->GetBool("popup", false);
+            if (const char* space = nullptr; message->FindString("owner_space", &space) == B_OK) options.ownerSpace = space;
             options.smallWindow = message->GetBool("small", false);
             if (options.smallWindow && !options.frame.IsValid()) options.frame = summit::SmallWindowFrame();
             if (fQuitting) {
@@ -1435,8 +1468,10 @@ public:
             summit::BrowserWindowOptions options;
             fShared->Change([&](summit::Profile& profile) -> uint32 {
                 auto& closed = profile.closedSessions;
-                auto last = std::find_if(closed.rbegin(), closed.rend(), [](const auto& session) { return session.window; });
+                auto last = std::find_if(closed.rbegin(), closed.rend(), [&](const auto& session) { return session.window && summit::spacelock::MayShow(profile, session); });
                 if (last == closed.rend()) return 0;
+                // Not outside a container that is gone.
+                std::erase_if(last->tabs, [](const auto& page) { return summit::ContainerOf(page) && !summit::Containers::Shared().Context(summit::ContainerOf(page)); });
                 options.session = summit::ReopenedWindow(std::move(last->tabs));
                 closed.erase(std::next(last).base());
                 return summit::SharedProfile::kClosedSessionsChanged;
@@ -1782,11 +1817,10 @@ public:
                     changed = true;
                 }
                 // Tabs (#632, #633, #645).
-                if (message->HasBool("tabs_next_to_current")) {
+                if (message->HasBool("tabs_return_to_opener")) {
                     auto& tabs = profile.tabPreferences;
                     const auto before = tabs;
                     tabs.shareAcrossWindows = message->GetBool("share_tabs", tabs.shareAcrossWindows);
-                    tabs.newTabsNextToCurrent = message->GetBool("tabs_next_to_current", false);
                     tabs.returnToOpener = message->GetBool("tabs_return_to_opener", false);
                     tabs.hoverCards = message->GetBool("tabs_hover_cards", tabs.hoverCards);
                     tabs.switcherCards = message->GetBool("tabs_switcher_cards", tabs.switcherCards);
@@ -2243,6 +2277,11 @@ public:
             return;
         }
         if (message->what == B_SOME_APP_LAUNCHED) {
+            // Locked spaces (#1377) too.
+            if (!strcasecmp(message->GetString("be:signature", ""), "application/x-vnd.Haiku.screenblanker") && fShared)
+                fShared->Change([](summit::Profile& profile) -> uint32 {
+                    return profile.spaceLocks.withScreen && summit::spacelock::LockAll(profile) ? summit::SharedProfile::kSettingsChanged : 0;
+                });
             if (const char* signature = message->GetString("be:signature", "");
                 !strcasecmp(signature, "application/x-vnd.Haiku.screenblanker")
                 && fShared->Read([](const summit::Profile& profile) { return profile.lockPrivateWindowsOnScreenSaver; })
@@ -2447,6 +2486,11 @@ public:
             return;
         }
 #endif
+        if (message->what == summit::kPageWatch) {
+            if (message->HasString("name")) OpenWatchedPage(*message);
+            else if (fPageWatcher) fPageWatcher->Schedule();
+            return;
+        }
         if (message->what == summit::kPreferencesUseCurrentPage) {
             if (!fWindows.empty()) FrontWindow().SendMessage(message);
             return;
@@ -2458,7 +2502,11 @@ public:
         }
         if (message->what == summit::kProfileChanged) {
 #if SUMMIT_MODERN_WEBKIT
-            if (message->GetUInt32("changes", 0) & summit::SharedProfile::kSettingsChanged) ApplyMcpSettings();
+            if (message->GetUInt32("changes", 0) & summit::SharedProfile::kSettingsChanged) {
+                ApplyMcpSettings();
+                // An unlocked space (#1377) falls shut by the same timer.
+                ScheduleForgetting();
+            }
             // readingList.onEntryAdded, ... (#394), for every change to the Reading List.
             if ((message->GetUInt32("changes", 0) & summit::SharedProfile::kReadingListChanged) && fNamespaces) fNamespaces->ReadingListChanged();
             if ((message->GetUInt32("changes", 0) & (summit::SharedProfile::kSettingsChanged | summit::SharedProfile::kShieldsChanged))
@@ -2675,6 +2723,10 @@ public:
                 }
                 RemoveHandler(fPermissionPrompts.get());
                 fPermissionPrompts.reset();
+            }
+            if (fPageWatcher) {
+                RemoveHandler(fPageWatcher.get());
+                fPageWatcher.reset();
             }
             if (fPrivateContext) EndPrivateSession();
             CancelLeavingDownloads();
@@ -3283,6 +3335,12 @@ private:
         if (message.what == B_WEBKIT_DOWNLOAD_FINISHED) PostMessage(kReleaseDownloadContexts);
         const uint64 identifier = message.GetUInt64("identifier", 0);
         if (!identifier) return;
+        // Nobody asked for what a page looked at out of sight starts (#1376).
+        if (BMessenger view; message.FindMessenger("view", &view) == B_OK && summit::PageWatcher::Owns(view)
+            && !summit::DownloadList::Default().FindByEngine(identifier)) {
+            if (const auto context = session.lock(); context && message.what != B_WEBKIT_DOWNLOAD_FINISHED) context->CancelDownload(identifier);
+            return;
+        }
         // Of an ended session only the downloads that were running still count.
         if (!active && !summit::DownloadList::Default().FindByEngine(identifier)) {
             if (message.what == B_WEBKIT_DOWNLOAD_STARTED)
@@ -4039,6 +4097,34 @@ private:
         if (!fWebKitContext || fWebKitContext->GetContainers(engine) != B_OK) return false;
         return std::any_of(engine.begin(), engine.end(), [&](const BWebKitContainer& entry) { return entry.identifier == container; });
     }
+    // The list again; the names containers had go into the profile.
+    void SyncContainers()
+    {
+        auto& containers = summit::Containers::Shared();
+        containers.Sync(fWebKitContext);
+        // Outside the profile's lock.
+        auto names = containers.EarlierNames();
+        fShared->Change([&](summit::Profile& profile) -> uint32 {
+            if (profile.earlierContainerNames == names) return 0;
+            profile.earlierContainerNames = std::move(names);
+            return summit::SharedProfile::kSettingsChanged;
+        });
+    }
+    // What is remembered of a container's pages, its closed tabs and what only it used.
+    void ForgetContainerRecords(uint32 container)
+    {
+        fShared->SinceLastVisit().ForgetContainer(container);
+        bool closed = false;
+        fShared->Change([&](summit::Profile& profile) -> uint32 {
+            closed = profile.ForgetContainers([&](uint32_t gone) { return gone == container; });
+            return closed ? summit::SharedProfile::kClosedSessionsChanged | summit::SharedProfile::kSettingsChanged : 0;
+        });
+        // The network process empties its file at about the same time and may
+        // write that; SharedProfile removes it at the next start.
+        std::error_code ignored;
+        std::filesystem::remove(NetworkFilesDirectory() / ("hsts-container-" + std::to_string(container) + ".txt"), ignored);
+        if (closed && fWebKitContext) fWebKitContext->NotifySessionsChanged();
+    }
     // A container that is gone: its rules, the choice of it for new tabs,
     // and its place in the list of temporary ones.
     void ForgetContainer(uint32 container)
@@ -4046,8 +4132,10 @@ private:
         if (!container) return;
         fTemporaryMade.erase(container);
         fShared->ForgetContainerHistory(container);
+        ForgetContainerRecords(container);
         std::vector<summit::ContainerRule> rules;
         std::set<uint32> temporary;
+        bool wasTemporary = false;
         fShared->Change([&](summit::Profile& profile) -> uint32 {
             const auto before = profile.containerRules.size();
             std::erase_if(profile.containerRules, [&](const summit::ContainerRule& rule) { return rule.container == container; });
@@ -4058,13 +4146,20 @@ private:
             }
             const auto was = profile.temporaryContainers.size();
             std::erase(profile.temporaryContainers, container);
-            changed = changed || was != profile.temporaryContainers.size();
+            wasTemporary = was != profile.temporaryContainers.size();
+            changed = changed || wasTemporary;
             rules = profile.containerRules;
             temporary.insert(profile.temporaryContainers.begin(), profile.temporaryContainers.end());
             return changed ? summit::SharedProfile::kSettingsChanged : 0;
         });
         summit::Containers::Shared().SetRules(std::move(rules));
         summit::Containers::Shared().SetTemporary(temporary, BMessenger(this));
+        // One that the person deleted leaves the copy beside the profile as
+        // well, once the windows have closed its tabs.
+        if (!wasTemporary) {
+            BMessage save(kSaveWithoutContainer);
+            fContainerSave = std::make_unique<BMessageRunner>(BMessenger(this), &save, 2000000, 1);
+        }
         // Its downloads cannot go on without it.
         for (const auto& entry : summit::DownloadList::Default().AllEntries()) {
             if (entry.container != container) continue;
@@ -4144,7 +4239,7 @@ private:
                 std::set<uint32> before;
                 for (const auto& info : summit::Containers::Shared().List()) before.insert(info.id);
                 ask("create", {"name", "color", "icon"});
-                summit::Containers::Shared().Sync(fWebKitContext);
+                SyncContainers();
                 for (const auto& info : summit::Containers::Shared().List())
                     if (!before.count(info.id)) { summit::McpReply(message, {{"container", info.id}}); return; }
                 summit::McpReplyError(message, "no container was made (name, color and icon are Firefox's)");
@@ -4206,6 +4301,10 @@ private:
         for (const auto& held : summit::Containers::Shared().Held()) result["held"].push_back(held);
         summit::McpReply(message, result);
     }
+    void SaveWithoutContainer()
+    {
+        if (std::exchange(fContainerSave, nullptr) && fShared) fShared->SaveRemoval();
+    }
     void ScheduleTemporaryContainersCheck()
     {
         // A moment later: a tab moved to another window is held again by then.
@@ -4246,6 +4345,7 @@ private:
             case summit::kNewTemporaryContainer: NewTemporaryContainer(*message); return true;
             case summit::kTemporaryContainersCheck: ScheduleTemporaryContainersCheck(); return true;
             case kRemoveUnusedTemporaryContainers: RemoveUnusedTemporaryContainers(); return true;
+            case kSaveWithoutContainer: SaveWithoutContainer(); return true;
             case summit::kManageContainers: ManageContainers(*message); return true;
         }
         return false;
@@ -4272,6 +4372,13 @@ private:
             uint32 made = 0;
             report(fWebKitContext->CreateContainer(message.GetString("name", ""), message.GetString("color", "blue"),
                 message.GetString("icon", "circle"), &made));
+            // The import (#1364) waits for it, to open tabs in it.
+            if (message.IsSourceWaiting()) {
+                SyncContainers();
+                BMessage reply(B_REPLY);
+                reply.AddUInt32("container", made);
+                const_cast<BMessage&>(message).SendReply(&reply);
+            }
         } else if (action == "update") {
             if (!report(fWebKitContext->UpdateContainer(container, message.GetString("name", nullptr), message.GetString("color", nullptr),
                 message.GetString("icon", nullptr)))) return;
@@ -4884,7 +4991,8 @@ private:
     }
     void UpdateClosedSites()
     {
-        const auto open = OpenSites();
+        auto open = OpenSites();
+        if (fPageWatcher && !fPageWatcher->Site().empty()) open.insert(fPageWatcher->Site());
         fShared->Read([&](const summit::Profile& profile) {
             fClosedSites.Update(open, std::time(nullptr), [&](const std::string& site) {
                 auto found = profile.siteShields.find(site);
@@ -5027,6 +5135,8 @@ private:
             return std::tuple { profile.lockPrivateWindowsMinutes, profile.closePrivateWindowsMinutes, end };
         });
         if (permissionsEnd) due = std::min(due, permissionsEnd);
+        // Locked spaces (#1377), by the system's time without input.
+        if (const int64 lock = LockUnusedSpaces()) due = std::min(due, std::max(lock, now + 5));
         // "This visit" answers end 10 s after their site's last tab closes.
         const std::pair<summit::SitePermissionService*, int> visits[] = {
             { fSitePermissions.get(), 0 }, { fPrivateSitePermissions.get(), 1 }, { fTorSitePermissions.get(), 2 } };
@@ -5045,6 +5155,20 @@ private:
         BMessage pulse(kForgettingPulse);
         fForgettingRunner = std::make_unique<BMessageRunner>(BMessenger(this), &pulse, bigtime_t(due - now) * 1000000, 1);
         fForgettingDue = due;
+    }
+    // When to look again, 0 without one that is unlocked.
+    int64 LockUnusedSpaces()
+    {
+        int64 next = 0;
+        fShared->Change([&](summit::Profile& profile) -> uint32 {
+            const int64 now = std::time(nullptr);
+            if (!summit::spacelock::NextLock(profile)) return 0;
+            summit::spacelock::Used(profile, now - idle_time() / 1000000);
+            const bool locked = summit::spacelock::LockUnused(profile, now);
+            next = summit::spacelock::NextLock(profile);
+            return locked ? summit::SharedProfile::kSettingsChanged : 0;
+        });
+        return next;
     }
     // Sync is serviced when its worker asks (Stores::wake, also when it
     // finishes) or its next automatic sync is due; every second only while
@@ -6087,6 +6211,7 @@ private:
         BMessage detach(summit::kDetachTab);
         detach.AddInt64("id", id);
         detach.AddMessenger("target", target);
+        if (const std::string space = message.GetString("space", ""); !space.empty()) detach.AddString("space", space.c_str());
         source.SendMessage(&detach);
     }
 #endif
@@ -6227,7 +6352,6 @@ private:
         {
             const auto tabs = fShared->Read([](const summit::Profile& profile) { return profile.tabPreferences; });
             state.shareAcrossWindows = tabs.shareAcrossWindows;
-            state.newTabsNextToCurrent = tabs.newTabsNextToCurrent;
             state.returnToOpener = tabs.returnToOpener;
             state.unreadBadges = tabs.unreadBadges;
             state.closeUnusedHours = tabs.closeUnusedHours;
@@ -6343,7 +6467,6 @@ private:
             state.AddBool("restore_session", profile.restoreSession);
             state.AddBool("recent_tab_order", profile.recentTabOrder);
             state.AddBool("share_tabs", profile.tabPreferences.shareAcrossWindows);
-            state.AddBool("tabs_next_to_current", profile.tabPreferences.newTabsNextToCurrent);
             state.AddBool("tabs_return_to_opener", profile.tabPreferences.returnToOpener);
             state.AddBool("tabs_unread_badges", profile.tabPreferences.unreadBadges);
             state.AddInt32("tabs_close_unused_hours", profile.tabPreferences.closeUnusedHours);
@@ -7583,6 +7706,7 @@ private:
     // person decides.
     void SaveForQuit()
     {
+        SaveWithoutContainer();
         while (fShared && !fShutdownRequest && !fSavingNotice.empty()) {
             std::string error;
             if (fShared->Save(error)) break;
@@ -7704,6 +7828,42 @@ private:
     bool fNewWindowRequested = false;
     bool fSessionWaits = false; // LetSessionWait
     std::vector<std::vector<std::string>> fForwardedStarts;
+    std::string fClickedWatch;
+    std::unique_ptr<summit::PageWatcher> fPageWatcher;
+    // A watched page's notification was clicked: the page in its container and
+    // space. Right after the start once there is a window.
+    void OpenWatchedPage(BMessage& message)
+    {
+        const std::string name = message.GetString("name", "");
+        for (const auto& watch : summit::pagewatch::Watches(fShared->SinceLastVisit()).List()) {
+            if (summit::PageWatcher::Name(watch) != name) continue;
+            const auto window = FrontNormalWindow();
+            if (!window.IsValid()) {
+                if (fBackground) LeaveBackground();
+                const int32 tries = message.GetInt32("tries", 0);
+                message.SetInt32("tries", tries + 1);
+                if (tries == 0 && !fWindows.empty()) OpenWindow(summit::BrowserWindowOptions { .frame = CascadedFrame() });
+                if (tries < 20) BMessageRunner::StartSending(BMessenger(this), &message, 500000, 1);
+                return;
+            }
+            BMessage open(summit::kPageWatch);
+            open.AddString("action", "open");
+            open.AddString("url", watch.Address().c_str());
+            open.AddUInt32("container", watch.container);
+            open.AddString("space", watch.space.c_str());
+            window.SendMessage(&open);
+            if (window.LockTarget()) {
+                BLooper* looper = nullptr;
+                window.Target(&looper);
+                if (auto* shown = dynamic_cast<BWindow*>(looper)) {
+                    if (shown->IsMinimized()) shown->Minimize(false);
+                    shown->Activate();
+                }
+                looper->Unlock();
+            }
+            return;
+        }
+    }
     bool ProfilesMessage(BMessage* message)
     {
         switch (message->what) {
@@ -7905,8 +8065,8 @@ private:
     // Temporary containers (#634): when each was made (one that no tab
     // holds yet is kept a moment), and the check after one lost a holder.
     std::map<uint32, bigtime_t> fTemporaryMade;
-    std::unique_ptr<BMessageRunner> fTemporaryCheck;
-    static constexpr uint32 kRemoveUnusedTemporaryContainers = 'rutc';
+    std::unique_ptr<BMessageRunner> fTemporaryCheck, fContainerSave;
+    static constexpr uint32 kRemoveUnusedTemporaryContainers = 'rutc', kSaveWithoutContainer = 'swct';
     // The saved session holds its temporary containers in Safe Mode.
     static constexpr uint64 kSavedSessionHolder = 1, kDownloadsHolder = 2;
 #endif

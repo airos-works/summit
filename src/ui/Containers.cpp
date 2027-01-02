@@ -1,5 +1,6 @@
 #include "Containers.h"
 #include "Messages.h"
+#include "core/Pins.h"
 #include <WebKit/WebKitContext.h>
 #include <OS.h>
 #include <cstdio>
@@ -20,7 +21,8 @@ void Containers::Sync(const std::shared_ptr<BWebKitContext>& profile)
         std::lock_guard lock(fLock);
         contexts = fContexts;
     }
-    if (profile && profile->GetContainers(engine) == B_OK) {
+    const bool read = profile && profile->GetContainers(engine) == B_OK;
+    if (read) {
         std::map<uint32, std::shared_ptr<BWebKitContext>> kept;
         std::set<uint32> temporary;
         {
@@ -47,11 +49,29 @@ void Containers::Sync(const std::shared_ptr<BWebKitContext>& profile)
     std::lock_guard lock(fLock);
     // Contexts of removed containers go when their last tab closes.
     if (profile) {
+        const auto before = LastingNames();
         fNames.clear();
         for (const auto& container : list) fNames[container.id] = container.name;
+        if (read) NoteContainerNames(fEarlierNames, before, LastingNames());
     }
     fList = std::move(list);
     fContexts = std::move(contexts);
+}
+std::map<uint32_t, std::string> Containers::LastingNames() const
+{
+    std::map<uint32_t, std::string> names;
+    for (const auto& [id, name] : fNames) if (!fTemporary.contains(id)) names[id] = name;
+    return names;
+}
+void Containers::SetEarlierNames(std::map<std::string, uint32_t> names)
+{
+    std::lock_guard lock(fLock);
+    fEarlierNames = std::move(names);
+}
+std::map<std::string, uint32_t> Containers::EarlierNames() const
+{
+    std::lock_guard lock(fLock);
+    return fEarlierNames;
 }
 std::shared_ptr<BWebKitContext> Containers::Context(uint32 id) const
 {
@@ -208,8 +228,7 @@ uint32 ContainerNumberOf(const std::string& name)
 {
     auto& containers = Containers::Shared();
     std::lock_guard lock(containers.fLock);
-    for (const auto& [id, each] : containers.fNames) if (each == name && !containers.fTemporary.contains(id)) return id;
-    return 0;
+    return ContainerNamed(name, containers.LastingNames(), containers.fEarlierNames);
 }
 std::string ContainerNameOf(uint32 id)
 {

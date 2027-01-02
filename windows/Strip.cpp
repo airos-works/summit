@@ -33,6 +33,18 @@ std::wstring Window::groupText(const TabStrip::Group& group) const
 
 bool Window::vertical() const { return app.profile.verticalTabs && !fullscreen && !compact; }
 
+bool Window::sideOnRight() const { return vertical() && app.profile.sidebarSide == "right"; }
+
+void Window::setSideOnRight(bool on)
+{
+    app.profile.sidebarSide = on ? "right" : "left";
+    for (auto& window : app.windows) {
+        window->layout();
+        window->invalidate();
+    }
+    app.schedule();
+}
+
 int Window::sideWidth() const
 {
     if (!vertical() || (reveal.hides() && !reveal.shown().side)) return 0;
@@ -186,6 +198,7 @@ void Window::layoutStrip()
             for (RECT* r : { &item.rect, &item.close, &item.audio })
                 if (!IsRectEmpty(r)) OffsetRect(r, vertical() ? 0 : -by, vertical() ? -by : 0);
     }
+    placeRowName();
 }
 
 int64_t Window::stripKey(int64_t id) const
@@ -366,12 +379,14 @@ void Window::paintTab(const Painter& paint, const Colors& usual, const StripItem
     if (shown.loading && shown.page) paint.text({ x, middle, x + size, middle + size }, icons, color.accent, L"\uE72C");
     else if (auto bitmap = icon(shown, size)) paint.icon(bitmap, size, x, middle, faded ? 110 : 255);
     else paint.text({ x - px(2), middle, x + size + px(2), middle + size }, icons, faded && !highContrast ? mix(color.soft, behind, 40) : color.soft, L"\uE80F");
+    if (shown.container && !shown.offTheRecord) paintContainerDot(paint, shown.container, x + size - px(6), middle + size - px(6), here ? color.bar : hoverItem == item.key ? color.over : color.strip);
     // A debugging client acts in it (docs/mcp.md).
     if (std::ranges::find(remoteTabs, shown.id) != remoteTabs.end()) {
         const RECT dot { x - px(4), middle - px(4), x + px(5), middle + px(5) };
         paint.fill(dot, here ? color.bar : color.strip, px(5));
         paint.fill({ dot.left + px(1), dot.top + px(1), dot.right - px(1), dot.bottom - px(1) }, RGB(240, 130, 20), px(4));
     }
+    if (leftPin(shown)) paintLeft(paint, color, behind, { x, middle, x + size, middle + size });
     const auto unread = entry->pinned && app.profile.tabPreferences.unreadBadges
             && !app.profile.tabPreferences.unreadBadgesOff.contains(AddressHost(shown.pinTarget.empty() ? shown.record.url : shown.pinTarget))
         ? ParseUnreadTitle(shown.record.title).count : 0;
@@ -422,7 +437,8 @@ void Window::paintStrip(const Painter& paint, const Colors& color)
 {
     if (!IsRectEmpty(&sideRect)) {
         paintSide(paint, sideRect);
-        paint.fill({ sideRect.right - 1, sideRect.top, sideRect.right, sideRect.bottom }, mix(color.strip, color.ink, 14));
+        const int line = sideOnRight() ? sideRect.left : sideRect.right - 1;
+        paint.fill({ line, sideRect.top, line + 1, sideRect.bottom }, mix(color.strip, color.ink, 14));
         if (!IsRectEmpty(&liveLine)) paint.fill(liveLine, mix(color.strip, color.ink, 14));
     }
     const int saved = SaveDC(paint.dc);
@@ -442,6 +458,13 @@ void Window::paintStrip(const Painter& paint, const Colors& color)
         const auto here = themed ? sideColors(&pinLine) : color;
         paint.fill(pinLine, mix(here.strip, here.ink, highContrast ? 100 : 20));
     }
+    if (rowName)
+        for (const auto& item : stripItems)
+            if (item.key == rowNamed) {
+                const auto field = nameRect(item);
+                paint.fill(field, color.input);
+                paint.frame(field, color.accent, px(1));
+            }
     // Also while something from another application is over it.
     if (drag.moving || !IsRectEmpty(&drag.marker)) paint.fill(drag.marker, color.accent, px(1));
     RestoreDC(paint.dc, saved);
@@ -556,7 +579,9 @@ void Window::endDrag(bool drop)
     if (GetCapture() == hwnd) ReleaseCapture();
     barDrag = {};
     tidyPins();
-    if (const auto* moved = done.moving && drop && done.key > 0 && !privateMode ? findTab(done.key) : nullptr; moved && dropOnBar(done.now, { moved->record })) {
+    if (done.moving && drop && done.mark) {
+        dropOnSpace(done.key, done.mark);
+    } else if (const auto* moved = done.moving && drop && done.key > 0 && !privateMode ? findTab(done.key) : nullptr; moved && dropOnBar(done.now, { moved->record })) {
         // A bookmark of it.
     } else if (RECT client; done.moving && drop && done.pin && GetClientRect(hwnd, &client) && PtInRect(&client, done.now) && !PtInRect(&pageRect, done.now)) {
         pinCommand(*done.pin);
@@ -576,12 +601,21 @@ void Window::endDrag(bool drop)
     } else if (done.moving && drop && !done.resizing && PtInRect(&pageRect, done.now)) {
         // Over the page, where it cannot be a pane.
     } else if (done.moving && drop && !done.resizing) {
+        auto* crossing = done.key > 0 ? findTab(done.key) : nullptr;
+        if (crossing && (!spacesOn() || inSpace(*crossing, activeSpace().id))) crossing = nullptr;
+        if (crossing) {
+            // The sidebar went to another space on the way (#1360).
+            changing("Move tab to space");
+            dropTile(done.key);
+            while (strip.Find(done.key)->group && strip.Ungroup({ done.key })) { }
+            crossing->space = activeSpace().id;
+        }
         auto next = strip;
         const bool folder = done.key < 0 && next.FindFolder(-done.key);
         const bool changed = done.key > 0 ? next.Drop(done.key, done.index, done.group)
             : folder ? next.MoveFolder(-done.key, done.index) : next.MoveGroup(-done.key, done.index, done.group);
         if (changed) {
-            changing(done.key > 0 ? "Move tab" : folder ? "Move folder" : "Move group");
+            if (!crossing) changing(done.key > 0 ? "Move tab" : folder ? "Move folder" : "Move group");
             strip = std::move(next);
             // Away from the tabs of its split view it leaves it.
             if (const auto* tiling = done.key > 0 ? tilingOf(done.key) : nullptr) {
@@ -590,7 +624,8 @@ void Window::endDrag(bool drop)
                 if (!beside) dropTile(done.key);
             }
             tilingsChanged();
-        }
+        } else if (crossing) tilingsChanged();
+        if (crossing) selectTab(done.key);
     }
     invalidate();
 }
@@ -617,10 +652,13 @@ void Window::releaseTabs()
 // for them.
 bool Window::stripMouse(UINT msg, POINT point)
 {
-    const bool onEdge = vertical() && point.x >= sideRect.right - px(5) && point.x < sideRect.right + px(2) && PtInRect(&sideRect, { sideRect.left, point.y });
+    const int inward = sideOnRight() ? sideRect.left - 1 - point.x : point.x - sideRect.right; // from the edge to the page
+    const bool onEdge = vertical() && inward >= -px(5) && inward < px(2) && PtInRect(&sideRect, { sideRect.left, point.y });
     if (msg == WM_MOUSEMOVE) {
         if (drag.resizing) {
-            const int width = MulDiv(point.x, 96, dpi);
+            RECT client {};
+            GetClientRect(hwnd, &client);
+            const int width = MulDiv(sideOnRight() ? client.right - point.x : point.x, 96, dpi);
             auto& profile = app.profile;
             const bool collapse = width < kSideCollapseBelow;
             const int wanted = std::clamp(width, kSideMinimum, kSideMaximum);
@@ -646,7 +684,7 @@ bool Window::stripMouse(UINT msg, POINT point)
             if (drag.moving) {
                 dragOverPage(point);
                 barDrag = {};
-                if (drag.tile || (drag.key > 0 && !privateMode && barPlace(point))) drag.marker = {}, drag.join = 0, drag.pin.reset();
+                if (overSpace(point) || drag.tile || (drag.key > 0 && !privateMode && barPlace(point))) drag.marker = {}, drag.join = 0, drag.pin.reset();
                 else dropPlace(point);
                 dragScroll(false);
                 invalidate();
@@ -697,7 +735,10 @@ bool Window::stripMouse(UINT msg, POINT point)
         endDrag(true);
         if (resized) app.schedule();
         else if (!moved && pinRowAt(key)) {
+            const auto* pressed = stripHit(point);
+            const auto back = pressed ? backIcon(*pressed) : RECT {};
             if (key < 0) chooseFolder(key);
+            else if (pressed && pressed->key == key && PtInRect(&back, point)) backToPin(*findTab(key));
             else selectTab(key);
         } else if (!moved && key < 0) {
             if (const auto* group = strip.FindGroup(-key)) collapse(group->id, !group->collapsed);
@@ -734,7 +775,16 @@ bool Window::stripMouse(UINT msg, POINT point)
     } else if (msg == WM_RBUTTONUP) {
         ClientToScreen(hwnd, &point);
         itemMenu(key, point);
-    } else if (msg == WM_LBUTTONDBLCLK && item->group()) nameGroup(-key);
+    } else if (msg == WM_LBUTTONDBLCLK && (item->pin >= 0 || item->group())) {
+        // A folder and a group take the second click as they took the first.
+        // On the name it is typed there.
+        const auto name = nameRect(*item);
+        const bool group = item->group(), named = PtInRect(&name, point) || (group && IsRectEmpty(&name));
+        const auto* row = pinRowAt(key);
+        if (const auto* closing = group ? strip.FindGroup(-key) : nullptr) collapse(closing->id, !closing->collapsed);
+        else if (row && row->folder && vertical() && row->space != kFavorites) chooseFolder(key);
+        if (named && !nameRow(key, false) && group) nameGroup(-key);
+    }
     return true;
 }
 }

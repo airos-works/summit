@@ -55,12 +55,15 @@ async function run() {
         return report('FAIL EME unavailable');
     }
     const capabilities = kind => test.tracks.filter(t => t.type.startsWith(kind))
-        .map(t => ({contentType: t.type, encryptionScheme: t.scheme, robustness: test.robustness}));
+        .map(t => ({contentType: t.type, encryptionScheme: t.scheme,
+            robustness: kind === 'audio' && test.robustness === '3000' ? '2000' : test.robustness}));
     const config = {initDataTypes: ['cenc'], sessionTypes: ['temporary'],
         videoCapabilities: capabilities('video'), audioCapabilities: capabilities('audio')};
     step = 'unsupported configurations';
     for (const change of [{sessionTypes: ['persistent-license']},
-        {videoCapabilities: [{contentType: 'video/mp4; codecs="avc1.42c01e"', robustness: '3000'}]},
+        {videoCapabilities: [{contentType: 'video/mp4; codecs="avc1.42c01e"', robustness: '9999'}]},
+        {videoCapabilities: [{contentType: 'video/mp4; codecs="avc1.42c01e"', robustness: '3000', encryptionScheme: 'cbcs'}]},
+        {audioCapabilities: [{contentType: 'audio/mp4; codecs="mp4a.40.2"', robustness: '3000'}]},
         {videoCapabilities: [], audioCapabilities: [{contentType: 'audio/mp4; codecs="ec-3"'}]}]) {
         const accepted = await navigator.requestMediaKeySystemAccess(system, [{...config, ...change}]).then(() => true, () => false);
         if (accepted) return report('FAIL accepted ' + JSON.stringify(change));
@@ -70,6 +73,8 @@ async function run() {
     // Two capability requests must not prompt. Only createMediaKeys asks.
     const [access] = await Promise.all([1, 2].map(() => navigator.requestMediaKeySystemAccess(system, [config])));
     const chosen = access.getConfiguration();
+    if (test.robustness === '3000' && !chosen.videoCapabilities?.some(c => c.robustness === '3000'))
+        return report('FAIL hardware robustness missing from selected configuration');
     report(`Access granted, identifier ${chosen.distinctiveIdentifier}, state ${chosen.persistentState}`);
     step = 'create MediaKeys';
     const keys = await access.createMediaKeys();

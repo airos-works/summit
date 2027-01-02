@@ -25,6 +25,7 @@
 #include "core/LinkPreview.h"
 #include "core/TabGroups.h"
 #include "core/FormResend.h"
+#include "core/SiteForgetting.h"
 #include "core/TabHygiene.h"
 #include "core/ChangeStack.h"
 #include "core/TabOrganizer.h"
@@ -143,6 +144,8 @@ struct BrowserWindowOptions {
     // A pop-up a page opened with a size (window.open() with width and
     // height): it may be small, and has no bookmarks bar (#95).
     bool popup = false;
+    // The space of the page that opened it (#1377).
+    std::optional<std::string> ownerSpace;
     // The container (Containers.h) newPage's page is in, 0 for none.
     uint32 container = 0;
     // An extension's windows.create({type: "popup"}): popup, and without
@@ -161,6 +164,12 @@ using BrowserWebView = BWebKitView;
 #else
 using BrowserWindowBase = BWebWindow;
 using BrowserWebView = BWebView;
+#endif
+#if SUMMIT_MODERN_WEBKIT
+// Whether a space is locked now, and whether a page's view belongs to one
+// (#1377). From any thread.
+bool AnySpaceShut();
+bool InLockedSpace(const BMessenger& view);
 #endif
 // Whether Summit has the command (core/Commands.h) on this system.
 bool HasCommand(std::string_view id);
@@ -318,6 +327,8 @@ private:
         double mediaPosition = -1, mediaDuration = -1;
         bool mediaPaused = false, mediaSession = false, mediaVideo = false;
         int32 mediaVolume = -1;
+        // Mute All Tabs muted it (BrowserWindowTabCommands.cpp).
+        std::shared_ptr<int> mutedByAll;
         bool mediaSeekable = false;
         void ResetMedia();
         // Page Tweaks (#637): the host whose text size was put on the tab
@@ -362,6 +373,12 @@ private:
         // (#821), and the address the user asked for last while that is under
         // way (the generation it was asked in): what Reload loads.
         bool hasPage = false;
+        // The last web page that its site answered with, also before a restart
+        // (ListedPage).
+        std::string answeredURL { }, answeredTitle { };
+        // The address of the page on show; url is one that was entered at once.
+        std::string shownPage { };
+        const std::string& PageOnShow() const { return hasPage && !shownPage.empty() ? shownPage : url; }
         std::string askedURL { };
         // Typed without a scheme and loaded over https, because the host has had
         // it: the http address its error page offers (#1016).
@@ -374,6 +391,8 @@ private:
         // a page), whether the person said no, and the list of a tab that
         // returned without its page, for "Send the Form Again…".
         LoadStart loadStart = LoadStart::Page;
+        // What forgetting its site loads is not recorded.
+        forgetting::LoadedByForgetting byForgetting;
         uint64 loadStartGeneration = 0;
         bool formRefused = false;
         std::string unsentForm { };
@@ -678,7 +697,23 @@ private:
 #if SUMMIT_MODERN_WEBKIT
     bool Unrecorded(const Tab& tab) const { return fPrivate || tab.offTheRecord; }
     bool Unrecorded(const Tab* tab) const { return fPrivate || (tab && tab->offTheRecord); }
+    // The session and the lists of closed tabs get nothing of a tab off the
+    // record, nor the address of one that asks or is on its way there.
+    // (A private window's stay in the window, all of them.)
+    bool LeavesNoRecord(const Tab& tab) const;
+    // What the lists of closed tabs and the other devices get of a tab. An https
+    // site can ask for no record when it answers: until then it is the page
+    // that answered before in the tab, or nothing.
+    std::optional<PageRecord> ListedPage(const Tab& tab) const;
+    // Nothing: and the clean-up leaves such a tab open.
+    bool Unanswered(const Tab& tab) const { return !ListedPage(tab); }
+    // For the clean-up. With the question open, over an earlier page too, the
+    // tab stays.
+    TabRecord MayRecord(const Tab& tab) const;
 #else
+    bool LeavesNoRecord(const Tab&) const { return false; }
+    std::optional<PageRecord> ListedPage(const Tab& tab) const { return PageRecord { tab.url, tab.title }; }
+    bool Unanswered(const Tab&) const { return false; }
     bool Unrecorded(const Tab&) const { return fPrivate; }
     bool Unrecorded(const Tab*) const { return fPrivate; }
 #endif
@@ -704,6 +739,11 @@ private:
     void ShowCertificate();
     void ProbeReader(Tab&);
     void ToggleReader();
+    void FillReaderLookMenu(BMenu* menu);
+    void ReaderLookMessage(const BMessage& message);
+    void ReadReaderLook();
+    ReaderLook fReaderLook;
+    BMenu* fReaderLookMenu = nullptr;
     void ReaderResult(const BMessage&);
     void ReaderResource(const BMessage&);
     uint64 fReaderRequest = 0;
@@ -849,6 +889,9 @@ private:
     void ApplyTweakTextSize(Tab& tab);
     void RunSiteScript(Tab&);
     void PageTweakChange(const BMessage& message);
+    void ExportPageTweaks(const std::string& host);
+    void PageTweaksFileMessage(const BMessage& message);
+    std::unique_ptr<BFilePanel> fTweaksExport, fTweaksImport;
     BMessenger fTweaksPanel;
     BButton* fTweaksButton = nullptr;
     int64 fTweaksPanelTab = 0;
@@ -1014,6 +1057,7 @@ private:
     // nearest first (kBackForwardMenu), and the same entries for a menu.
     void ShowBackForwardMenu(const BMessage&);
     void AddBackForwardItems(BMenu* menu, const Tab& tab, bool forward);
+    void OpenBeside(const Tab& tab, uint32 what, bool front);
     // Web Share (#153): a menu at the pointer for what a page shares with
     // navigator.share() (B_WEBKIT_SHARE_REQUESTED, answered when the menu
     // closes) or for the current page (kSharePage): copy the link or the
@@ -1134,11 +1178,20 @@ private:
     bool HoldPage(Tab&);
     void ShowUnloadedPage(Tab&);
     void RemoveUnloadedPage(Tab&);
-    void LoadHeldPage(int64 id);
+    void LoadHeldPage(int64 id, bool withoutContainer = false);
+    // Before a load in a tab whose container is missing: another address is a
+    // page of no container; false for its own, which has its question.
+    bool LeaveMissingContainer(Tab&, const std::string& url);
     void NoteHeldPageLoad(Tab&);
     // The engine context for a tab of container (0: the window's own); null
     // when that container is gone.
     std::shared_ptr<BWebKitContext> ContainerContext(uint32 container) const;
+    // Of a container that has been removed: a closed tab of it does not open again outside it.
+    bool GoneContainer(uint32 container) const;
+    // Where the pin opens (ContainerOfPin): kUnknownContainer asks first.
+    uint32 PinContainer(const std::string& pin) const;
+    void KeepPinAnswer(const std::string& pin, bool without);
+    void DropOfGoneContainers(std::vector<PageRecord>& pages);
     // kContainersChanged: tabs of a removed container close, the rest redraw.
     void ContainersChanged(const BMessage&);
     // A "New Container Tab" style submenu of the containers, each item
@@ -1218,11 +1271,19 @@ private:
     void UnloadTabGroup(int64 group);
     // The small window (#716). OpenInMainWindow: false when this is no small
     // window and the page may open here.
-    void SmallWindowCommand();
     void SetKeptAbove(bool above);
     void LookAbove();
     void OpenSmallWindow(const std::string& url);
     bool OpenInMainWindow(const std::string& url, bool background, uint32 container);
+    void SmallWindowCommand(const std::string& space);
+    void FillSmallWindowSpaces(BMenu*);
+    void RefreshSmallWindowSpaces();
+    // Closes a small window that nobody used for the hours of the setting.
+    void LookAtSmallWindow();
+    BButton* fOpenInMainButton = nullptr;
+    BMenu* fOpenInSpaceMenu = nullptr;
+    int64 fSmallUsed = 0;
+    std::unique_ptr<BMessageRunner> fSmallRunner;
     // Dark Pages (#739) and automatic Picture in Picture (#719).
     darkpages::Verdicts DarkVerdicts() const;
     void CountPrivateWindow(bool opened);
@@ -1242,6 +1303,8 @@ private:
     // The Search button beside selected text (#720) and the toolbar that goes while scrolling down (#732).
     void AddPageToolScripts(Tab&);
     void ReadPageToolPreferences();
+    void ApplyPageMinimap(Tab&);
+    bool fPageMinimap = false;
     bool PageToolMessage(Tab*, const std::string& name, const BMessage&);
     void ShowSearchButton(Tab&, const selectionsearch::Selection&);
     void HideSearchButton();
@@ -1435,6 +1498,7 @@ private:
     // The arrow keys, Escape and Tab in the field; true when used.
     bool AddressKey(char key);
     void ShowSuggestions(const std::string& typed, bool complete = false);
+    void RemoveSuggestion(const std::string& url, bool never);
     void HideSuggestions();
     // Has the network connect to the server of an address the user is likely
     // to go to next (DNS, TCP, TLS), so its first request leaves at once.
@@ -1608,6 +1672,7 @@ private:
     BGroupView* fTabActions = nullptr;
     BMenuItem* fVerticalTabsItem = nullptr;
     BMenuItem* fCollapseTabsItem = nullptr;
+    BMenuItem* fSidebarRightItem = nullptr;
     BGroupView* fBookmarkActions = nullptr;
     ToolButton* fExtensionActionsOverflow = nullptr;
     std::vector<ExtensionActionButton*> fExtensionActionButtons;
@@ -1637,6 +1702,12 @@ private:
     bool TrackChangesResult(const BMessage& result);
     bool CanTrackChanges(const Tab& tab) const;
     bool ChangesTracked(const Tab& tab) const;
+    // "Notify me when this page changes…" (#1376, BrowserWindowPageWatch.cpp).
+    bool CanWatchPage(const Tab& tab) const;
+    SinceLastVisitPreferences fTracking; // for that, which is asked while the profile is read
+    void PageWatchAction(const BMessage& message);
+    bool PageWatchResult(const BMessage& result);
+    BMessage fPageWatch; // what was chosen, until the page is read
     // group: the tab group it is in afterwards (a drag along the strip).
     void MoveTabTo(int64 id, size_t index, std::optional<int64> group = std::nullopt);
     void SetTabPinned(int64 id, bool pinned);
@@ -1672,6 +1743,9 @@ private:
     void RefreshRecentlyCleanedMenu();
     void NoteOpener(int64 nextIDBefore, int64 opener);
     int32 NewTabIndex() const;
+    // The group a new tab joins: the current tab's, 0 for none (#1372).
+    int64 NewTabGroup() const;
+    void JoinGroup(int64 tab, int64 group);
     summit::Profile::TabPreferences fTabPrefs;
     summit::OpenerReturn fOpenerReturn;
     struct ClosedForUndo {
@@ -1797,6 +1871,7 @@ private:
     // The folders of the space's pins that this window shows closed.
     std::set<std::string> fClosedPins;
     summit::PinMap fPins;
+    std::map<std::string, std::string> fPinsWithoutContainer; // Profile's
     std::vector<summit::PlacedPin> fPlacedPins;
     std::map<std::string, int64> fPinNumbers;
     // Pins without a tab, as tabs without a view; those that have one.
@@ -1976,6 +2051,27 @@ private:
     uint32 fUndoKeyAsked = 0;
     void ShowRenameTab(int64 id, bool icon);
     void TabNamed(const BMessage& message);
+    void TabCommand(const std::string& id);
+    bool TabCommandFits(const std::string& id);
+    int64 NeighbourTab(int64 id) const;
+    std::vector<int64> LeftPins() const;
+    void ReturnPins();
+    void ClearSpace(const std::string& space);
+    // Links as a list or a file, and a folder's pins at once (#1363).
+    std::map<std::string, std::vector<PageRecord>> TabsOfSpaces();
+    void CopyLinks(const std::vector<BookmarkNode>& links);
+    void CopySpaceLinks(const std::string& space);
+    void CopyGroupLinks(int64 group);
+    // answer: 0 not asked yet, 1 as they open by themselves, 2 those whose
+    // container is missing without one.
+    void OpenPinsIn(const std::string& folder, int32 answer);
+    void ExportSpaces();
+    void ExportSpacesTo(const BMessage& message);
+    void GoToPlace(const std::string& id, bool folder);
+    // The field shows the page's address again, and the page has the focus.
+    void RevertAddress();
+    void FillMoveToSpaceMenu(BMenu*, int64 tab);
+    bool NamePin(int64 id, const std::string& name);
     void TidyTabs();
     // Tidy Tabs, Undo and Redo of the last change, for a menu; without all
     // (a tab's long menu) no Redo, and Undo only when there is something.
@@ -2007,6 +2103,33 @@ private:
     // The tab is in the strip: not hidden by an extension, and in the
     // window's space (the selected tab always is).
     bool InStrip(const Tab&) const;
+    // Locked spaces (#1377, BrowserWindowSpaceLock.cpp).
+    bool SpaceShut(const std::string& space) const;
+    bool MayShow(const Tab&) const;
+    bool ReadSpaceLocks(); // false: as before
+    void SpaceLocksChanged();
+    void CoverLockedSpace();
+    void RemoveSpaceCover();
+    void PublishHiddenViews();
+    void AskForSpace(const std::string& space, const BMessage& then);
+    void AskForPrimaryPassword(const char* title, const char* text);
+    void SpaceUnlocked(const BMessage& message);
+    void LockSpaceNow(const std::string& space); // empty: all
+    void AskToLockSpace(const std::string& space);
+    bool SpaceLockAction(const BMessage& message, const std::string& space, const std::string& action);
+    void AddSpaceLockItems(BMenu* menu, const std::string& space);
+    void AddGoneSpaceItems(BMenu* menu);
+    std::string SpaceLabelText(const SpaceEntry&) const;
+    void ShowTabOfSpace();
+    std::set<std::string> fShutSpaces, fLockableSpaces;
+    std::optional<std::string> fOwnerSpace;
+    BView* fSpaceCover = nullptr;
+    // The tab that shows once the window's space is unlocked.
+    int64 fCoveredTab = 0;
+    BMessenger fSpaceQuestion;
+    std::string fAskedSpace;
+    std::vector<BMessage> fAfterUnlock;
+    int32 fSpaceQuestionNumber = 0;
     const summit::SpaceEntry& ActiveSpace() const;
     // Shows a space: its last selected tab, or a new tab when it has none.
     void SelectSpace(const std::string& id);
@@ -2014,6 +2137,7 @@ private:
     // window's: SelectTab switches to it first.
     void FollowTabToSpace(const Tab&);
     void MoveTabToSpace(int64 id, const std::string& space);
+    void DropInSpace(int64 id, const BMessage& message);
     void SpaceMessage(BMessage* message);
     void ShowSpaceMenu(const BMessage& message);
     void FillSpaceMenu(BMenu* menu, const std::string& id);
@@ -2118,11 +2242,11 @@ private:
     size_t TabIndexForStrip(size_t stripIndex, int64 id) const;
     // Remembers a closed tab, or a closed window's tabs, for
     // sessions.getRecentlyClosed (not of private windows).
-    bool HasClosedTab() const;
+    bool HasClosedTab();
     void ReopenProfileTab();
     void RecordClosedSession(const std::vector<PageRecord>& tabs, bool window, size_t index, uint64_t* batch = nullptr);
     // Reopen Closed Tab took url back.
-    void ForgetClosedSessionTab(const std::string& url);
+    void ForgetClosedSessionTab(const std::string& url, uint32 container);
     // Tells extensions how the bookmarks changed since the last report
     // (bookmarks.onCreated and the rest), whoever changed them. Windows call
     // it when the bookmarks change; the first report only remembers them.
@@ -2137,7 +2261,7 @@ private:
     // Hands tab id to target (another window), which adopts its live view.
     // command: an extension's tabs.move, answered by the window that takes
     // the tab once it is there (at index; -1 after the last).
-    void DetachTab(int64 id, const BMessenger& target, int32 index = -1, uint64 command = 0);
+    void DetachTab(int64 id, const BMessenger& target, int32 index = -1, uint64 command = 0, const std::string& space = {});
     void AdoptTab(BMessage& message);
     void TabTaken(bool late);
     void TabDraggedOut(int64 id, BPoint where);
@@ -2380,7 +2504,7 @@ public:
         // Preload pages and connect ahead (#416): the profile's choice, off
         // with Strict blocking and in private windows.
         bool preloadPages = true;
-        // Websites may ask for USB, HID and Bluetooth devices (#470): off
+        // Websites may ask for USB, serial, HID and Bluetooth devices (#470): off
         // in private and Tor windows.
         bool deviceAccess = true;
         // The WebRTC IP handling policy (#339; Profile::WebRTCIPPolicyValue).
@@ -2663,7 +2787,7 @@ private:
     bool BookmarkPageRequest(Tab& tab, const std::string& source, const std::string& url);
     void ExportBookmarks();
     void ExportBookmarksTo(const BMessage& message);
-    std::unique_ptr<BFilePanel> fExportPanel;
+    std::unique_ptr<BFilePanel> fExportPanel, fSpacesPanel;
     void IconLoaded(const BMessage& message);
 #if SUMMIT_MODERN_WEBKIT
     void FullScreenRequested(const BMessage&);
@@ -2710,6 +2834,7 @@ private:
     bool fVerticalTabs = false;
     bool fVerticalTabsCollapsed = false;
     int fVerticalTabsWidth = 0;
+    bool fSidebarRight = false;
     // The tabs are the sidebar (vertical tabs in a browser window): it has
     // the bookmarks bar's bookmarks and extension buttons, the bar goes.
     bool fTabSidebar = false;
@@ -2807,6 +2932,7 @@ private:
     void RefreshMobileChrome();
     void RefreshMobileEditing();
     void RefreshMobileTabs();
+    std::vector<int64> ClosableTabs() const;
     void RefreshMobileList();
     void RefreshMobileSettings();
     void AskMobileClearHistory();
@@ -2848,6 +2974,7 @@ private:
         size_t index = 0;
     };
     std::vector<ClosedTab> fClosedTabs;
+    std::vector<ClosedTab>::reverse_iterator LastClosedTab();
     // The tabs an extension closes with one call are one close.
     std::map<int64, std::shared_ptr<uint64_t>> fCommandCloses;
     // Temporary containers (#634): a closed tab of one stays in Reopen
@@ -2980,6 +3107,7 @@ private:
     std::filesystem::path ReadingListDirectory() const;
     // The summit:reading-list page (WriteInternalPage).
     std::string ReadingListPageHTML();
+    static const std::string& ReadingListSecret();
     // Feeds (#335, BrowserWindowFeeds.cpp): the address field's feed button,
     // the preview of a feed (summit:feed?url=) and the summit:feeds page.
     void ProbeFeeds(Tab& tab);
@@ -2997,6 +3125,12 @@ private:
     bool WriteFeedPreview(const std::string& feedURL);
     bool FeedsPageRequest(Tab& tab, const std::string& source, const std::string& url);
     std::string FeedsPageHTML();
+    // Recently Cleaned as a page (#1355).
+    bool ArchivePageRequest(Tab& tab, const std::string& source, const std::string& url);
+    std::string ArchivePageHTML();
+    void RefreshArchivePage();
+    // These of its tabs, by ArchiveID, each in its space again.
+    void ReopenCleanedTabs(const std::vector<std::string>& ids);
     void ReloadFeedPages(bool posts);
     FeedService& Feeds() const;
     struct FeedLink {
@@ -3039,6 +3173,7 @@ private:
     // The page area's hooks (TilePages).
     std::vector<TileSplitter> TileSplittersOnScreen();
     void MoveTileSplitterOnScreen(const TileSplitter& splitter, float position, bool done);
+    void EqualizeTilesOnScreen(const TileSplitter& splitter);
     std::optional<BRect> FocusedTileFrame();
     // Shows the cards of the tiling on screen (or the selected tab's alone)
     // and lays them out again.

@@ -20,10 +20,12 @@ one() {
     else
         echo "BROKEN $target"
         grep -aE '^(broken promise|SUMMARY|==[0-9]+==ERROR)|runtime error|terminate called|what\(\)|^    #[0-9]+ .*summit' "$log" | head -20 | sed 's/^/    /'
+        return 1
     fi
 }
 
 export -f one
 export program found crashes seconds corpus
-printf '%s\n' "$@" | xargs -P "$(nproc)" -I{} bash -c 'one {}'
-[ -z "$(ls "$crashes")" ]
+# xargs fails if any worker fails. A successful run can also leave a
+# slow-unit sample in the artifact directory.
+printf '%s\n' "$@" | xargs -P "$(nproc)" -I{} bash -c 'one "$1"' _ {}

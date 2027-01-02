@@ -16,6 +16,7 @@
 #include <QGridLayout>
 #include <QHeaderView>
 #include <QInputDialog>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMimeData>
 #include <QScrollArea>
@@ -66,7 +67,7 @@ public:
     QString title;
     QIcon icon, sign; // sign: its sound
     QString signSays, unread;
-    bool folder = false, closed = false, asleep = false, shown = false, open = false, badge = false;
+    bool folder = false, closed = false, asleep = false, shown = false, open = false, badge = false, left = false;
     int depth = 0;
 };
 
@@ -105,9 +106,16 @@ public:
     bool narrow = false, folders = false;
     QColor faded;
     std::string into; // the folder that a drag would go into
-    std::function<void(const std::string&)> activated, closing, muting;
+    std::function<void(const std::string&)> activated, closing, muting, rename, returning;
     std::function<void(const std::string&, QPoint)> menu;
     std::function<void()> above, below; // the keyboard leaves it
+    // For a field over its title (#1359).
+    QRect titleRect(const PinItem& item) const
+    {
+        const QRect at = visualItemRect(&item), row(0, at.top(), viewport()->width(), at.height());
+        const int left = 6 + item.depth * kIndent + (folders ? 14 : 0) + 20 + (item.left ? 13 : 0);
+        return at.isValid() ? QStyle::visualRect(layoutDirection(), row, row.adjusted(left, 3, -4, -3)) : QRect();
+    }
     int rowHeight() const { return std::max(34, fontMetrics().height() + 16); }
     PinItem* find(const std::string& id) const
     {
@@ -178,6 +186,11 @@ protected:
             left += 14;
         item->icon.paint(painter, place(QRect(left, middle - 7, 16, 16)));
         left += 22;
+        if (item->left) {
+            // It is on another page than its pin's (#1357).
+            this->left.paint(painter, place(QRect(left - 2, middle - 5, 11, 11)));
+            left += 13;
+        }
         int right = row.right() - 4;
         const auto button = [&](Part part, const QIcon& icon) {
             right -= kButton;
@@ -234,7 +247,21 @@ protected:
         m_from = event->position().toPoint();
         go(item);
     }
-    void mouseDoubleClickEvent(QMouseEvent* event) override { mousePressEvent(event); }
+    // On its title: that is edited. The first click opened or closed a folder,
+    // which this takes back.
+    void mouseDoubleClickEvent(QMouseEvent* event) override
+    {
+        mousePressEvent(event);
+        const auto* item = at(event->position().toPoint());
+        if (!item || narrow || event->button() != Qt::LeftButton || m_pressPart != Part::Row || !titleRect(*item).contains(event->position().toPoint()))
+            return;
+        m_press.clear();
+        QTimer::singleShot(0, this, [this, id = item->id, folder = item->folder] {
+            if (folder)
+                activated(id);
+            rename(id);
+        });
+    }
     void mouseMoveEvent(QMouseEvent* event) override
     {
         const QPoint point = event->position().toPoint();
@@ -242,7 +269,7 @@ protected:
             hover(point);
             return;
         }
-        if (m_pressPart != Part::Row || (point - m_from).manhattanLength() < QApplication::startDragDistance())
+        if ((m_pressPart != Part::Row && m_pressPart != Part::Back) || (point - m_from).manhattanLength() < QApplication::startDragDistance())
             return;
         const std::string id = std::exchange(m_press, {});
         auto* item = find(id);
@@ -266,7 +293,7 @@ protected:
         if (event->button() == Qt::MiddleButton && !item->folder)
             later(closing);
         else if (event->button() == Qt::LeftButton)
-            later(m_pressPart == Part::Close ? closing : m_pressPart == Part::Sign ? muting : activated);
+            later(m_pressPart == Part::Close ? closing : m_pressPart == Part::Sign ? muting : m_pressPart == Part::Back ? returning : activated);
     }
     void contextMenuEvent(QContextMenuEvent* event) override
     {
@@ -338,12 +365,13 @@ protected:
         case Qt::Key_Return:
         case Qt::Key_Enter:
         case Qt::Key_Space: return activated(std::string(item->id));
+        case Qt::Key_F2: return rename(std::string(item->id));
         default: QTreeWidget::keyPressEvent(event);
         }
     }
 
 private:
-    enum class Part { Row, Sign, Close };
+    enum class Part { Row, Sign, Close, Back };
     // The × of a loaded pin: while its row is selected or has the pointer on
     // it. Its place stays free, so that the title keeps its length.
     bool closable(const PinItem& item) const { return item.open && (item.shown || &item == m_hover); }
@@ -358,6 +386,10 @@ private:
         if (!item || narrow)
             return Part::Row;
         const QRect place = visualItemRect(item), row(0, place.top(), viewport()->width(), place.height());
+        // The icon, with the mark beside it.
+        const int icon = 6 + item->depth * kIndent + (folders ? 14 : 0);
+        if (item->left && QStyle::visualRect(layoutDirection(), row, QRect(icon - 2, row.top(), 35, row.height())).contains(point))
+            return Part::Back;
         for (const Part part : { Part::Close, Part::Sign })
             if ((part == Part::Close ? closable(*item) : !item->sign.isNull())
                 && QStyle::visualRect(layoutDirection(), row, buttonRect(row, *item, part)).contains(point))
@@ -370,7 +402,7 @@ private:
         m_part = partAt(point);
         const auto* item = static_cast<const PinItem*>(m_hover);
         viewport()->setToolTip(!item ? QString() : m_part == Part::Close ? QStringLiteral("Close Tab, Keep Pin")
-                : m_part == Part::Sign ? item->signSays : item->toolTip(0));
+                : m_part == Part::Sign ? item->signSays : m_part == Part::Back ? QStringLiteral("Back to Pinned Page") : item->toolTip(0));
         viewport()->update();
     }
     const QTreeWidgetItem* m_hover = nullptr; // compared alone: it may be gone
@@ -379,7 +411,7 @@ private:
     QPoint m_from;
 
 public:
-    QIcon close;
+    QIcon close, left;
     void forget() { m_hover = nullptr; } // before its rows are made again
     void hoverAgain() // after that
     {
@@ -419,6 +451,11 @@ void BrowserWindow::installPins(QWidget* sections)
         if (Tab* tab = m_model->tabOfPin(id))
             browser().setMuted(*tab, !tab->muted());
     };
+    tree->returning = [this](const std::string& id) {
+        if (Tab* tab = m_model->tabOfPin(id))
+            m_model->backToPin(*tab);
+    };
+    tree->rename = [this](const std::string& id) { renamePin(id); };
     tree->menu = [this](const std::string& id, QPoint global) { showPinMenu(id, global); };
     // One column for the keyboard: from the last pin to the tabs.
     tree->below = [this] { stepTabRow(true, true); };
@@ -541,6 +578,7 @@ void BrowserWindow::pinsChanged()
     m_pins->filling = false;
     layoutPinnedTiles();
     tree->hoverAgain();
+    placeNameSoon();
 }
 
 // A pin's tab looks different.
@@ -595,13 +633,24 @@ void BrowserWindow::fillPin(const Window::PinRow& row)
         says += QStringLiteral(", not loaded");
     if (unread > 0)
         says += QStringLiteral(", %1 unread").arg(unread);
+    const bool left = tab && tab->leftPin();
+    if (left)
+        says += QStringLiteral(", not on its pinned page");
     if (tab && tab->muted())
         says += QStringLiteral(", muted");
+    QIcon leftMark;
+    if (left) {
+        QColor faint = text;
+        faint.setAlphaF(0.7f);
+        leftMark = InkedIcon(QIcon::fromTheme(QStringLiteral("edit-undo-symbolic"), QIcon::fromTheme(QStringLiteral("edit-undo"))), QSize(11, 11), devicePixelRatioF(), faint, 1);
+        m_pins->tree->left = leftMark;
+    }
     const QString tip = (row.folder ? qt(row.says) : title).toHtmlEscaped();
     if (tile != m_pins->tiles.end()) {
         auto* button = tile->second;
         button->setIcon(icon);
         button->badge = sign;
+        button->left = leftMark;
         button->unread = unread || row.unread ? std::optional(badge) : std::nullopt;
         button->setToolTip(tip);
         button->setAccessibleName(says);
@@ -622,6 +671,7 @@ void BrowserWindow::fillPin(const Window::PinRow& row)
     item->badge = unread || row.unread;
     item->closed = row.closed;
     item->asleep = asleep;
+    item->left = left;
     item->shown = shown;
     item->open = tab && !tab->unloaded();
     // (It is closed with the tab in it that is on show below it.)
@@ -734,6 +784,18 @@ bool BrowserWindow::stepTabRow(bool down, bool fromPins)
 
 // ---------------------------------------------------------------- using one
 
+void BrowserWindow::showPinFolder(const std::string& id)
+{
+    if (!pinsShown())
+        return;
+    if (auto* item = m_pins->tree->find(id)) {
+        m_pins->tree->go(item);
+        m_pins->tree->setFocus(Qt::OtherFocusReason);
+    } else if (const auto tile = m_pins->tiles.find(id); tile != m_pins->tiles.end())
+        tile->second->setFocus(Qt::OtherFocusReason);
+    revealPin(id);
+}
+
 void BrowserWindow::openPin(const std::string& id)
 {
     const auto* row = pinRowOf(id);
@@ -757,6 +819,35 @@ void BrowserWindow::closePin(const std::string& id)
         m_model->closeByUser(*tab);
     else
         showNotice(QStringLiteral("This pinned tab is not open."));
+}
+
+std::string BrowserWindow::draggedPin(const QMimeData* data) { return DraggedPin(data); }
+
+// In its row, or for a tile or the narrow sidebar in a dialog.
+void BrowserWindow::renamePin(const std::string& id)
+{
+    const auto names = m_model ? m_model->pinNames(id) : std::nullopt;
+    if (!names)
+        return;
+    const QString says = names->folder ? QStringLiteral("Folder name") : QStringLiteral("Pin name");
+    auto* tree = m_pins->tree;
+    if (tree->find(id) && !tree->narrow) {
+        editName(tree->viewport(), [tree, id] {
+            const auto* item = tree->find(id);
+            return item && tree->isVisible() && !tree->narrow ? tree->titleRect(*item) : QRect();
+        }, names->shown, names->own, says, [this, id](const std::string& name) { m_model->renamePin(id, name); });
+        return;
+    }
+    QInputDialog dialog(this);
+    dialog.setWindowTitle(names->folder ? QStringLiteral("Name Folder") : QStringLiteral("Rename Pin"));
+    dialog.setLabelText(names->folder ? QStringLiteral("Folder name:") : QStringLiteral("Name (empty for the page's title):"));
+    dialog.setTextValue(qt(names->shown));
+    dialog.setOkButtonText(QStringLiteral("Rename"));
+    if (auto* field = dialog.findChild<QLineEdit*>())
+        field->setPlaceholderText(qt(names->own));
+    dialog.resize(420, dialog.sizeHint().height());
+    if (dialog.exec() == QDialog::Accepted && m_model && dialog.textValue() != qt(names->shown))
+        m_model->renamePin(id, dialog.textValue().toStdString());
 }
 
 void BrowserWindow::showPinMenu(const std::string& id, const QPoint& global)
@@ -866,6 +957,10 @@ bool BrowserWindow::pinTileEvent(QObject* object, QEvent* event)
             tile->click();
             return true;
         }
+        if (key->key() == Qt::Key_F2 && !key->modifiers()) {
+            QTimer::singleShot(0, this, [this, id] { renamePin(id); });
+            return true;
+        }
         const auto at = std::find(m_pins->tileOrder.begin(), m_pins->tileOrder.end(), id);
         if (key->key() == Qt::Key_Down && at != m_pins->tileOrder.end() && std::next(at) == m_pins->tileOrder.end() && !m_pins->rows.empty()) {
             m_pins->tree->go(m_pins->tree->topLevelItem(0));
@@ -925,7 +1020,10 @@ bool BrowserWindow::pinDropEvent(QObject* object, QEvent* event)
     auto* drag = static_cast<QDropEvent*>(event);
     const std::string pin = DraggedPin(drag->mimeData());
     const Tab* tab = pin.empty() ? draggedTab(drag->mimeData()) : nullptr;
-    if (pin.empty() && (!tab || object == tabStrip()))
+    // (A tab of this space goes through the strip by itself. One of another,
+    // whose mark showed this space, is dropped there, #1360.)
+    const bool other = tab && object == tabStrip() && !tab->pinned() && !m_model->inStrip(*tab);
+    if (pin.empty() && (!tab || (object == tabStrip() && !other)))
         return false;
     auto* over = static_cast<QWidget*>(object);
     const QPoint point = drag->position().toPoint();
@@ -963,6 +1061,10 @@ bool BrowserWindow::pinDropEvent(QObject* object, QEvent* event)
         QTimer::singleShot(0, this, [this, command = *command] {
             if (!m_model)
                 return;
+            if (command.what == Window::PinCommand::Do::PlaceTab && command.pin.empty()) {
+                m_model->dropOnSpace({}, m_model->find(command.tab), m_model->activeSpace().id, m_model->find(command.beforeTab));
+                return;
+            }
             m_model->pinCommand(command);
             if (Tab* tab = command.tab ? m_model->find(command.tab) : nullptr)
                 m_model->select(*tab);
@@ -974,7 +1076,7 @@ bool BrowserWindow::pinDropEvent(QObject* object, QEvent* event)
 std::optional<Window::PinCommand> BrowserWindow::pinDropAt(QWidget* over, QPoint point, const std::string& pin, const Tab* tab, bool show)
 {
     using Do = Window::PinCommand::Do;
-    if (tab && !m_model->mayPin(*tab))
+    if (tab && over != tabStrip() && !m_model->mayPin(*tab))
         return std::nullopt;
     const auto inWindow = [&](QWidget* widget, const QRect& rect) { return QRect(widget->mapTo(this, rect.topLeft()), rect.size()); };
     if (over == tabStrip()) {
@@ -991,7 +1093,7 @@ std::optional<Window::PinCommand> BrowserWindow::pinDropAt(QWidget* over, QPoint
         const auto next = after && place != strip.end() ? std::next(place) : place;
         if (show)
             markPinDrop(inWindow(over, QRect(row.left(), after ? row.bottom() - 1 : row.top(), row.width(), 2)), {});
-        return Window::PinCommand { .what = Do::PlaceTab, .pin = pin, .beforeTab = next == strip.end() ? 0 : (*next)->id() };
+        return Window::PinCommand { .what = Do::PlaceTab, .pin = pin, .tab = tab ? tab->id() : 0, .beforeTab = next == strip.end() ? 0 : (*next)->id() };
     }
     const bool tiles = over == m_pinnedGrid;
     const auto& rows = tiles ? m_pins->favorites : m_pins->rows;

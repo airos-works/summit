@@ -319,8 +319,8 @@ int main()
         CHECK(unpacked && read(unpacked->Path() / "manifest.json") == "{\"manifest_version\":2}");
     }
 #endif
-    fs::create_symlink(source, root / "linked.xpi");
-    CHECK(!catalog.Stage(root / "linked.xpi", error));
+    if (summit::MakeTestSymlink(source, root / "linked.xpi"))
+        CHECK(!catalog.Stage(root / "linked.xpi", error));
     CHECK(!catalog.Stage(root / "missing", error));
     CHECK(!catalog.Stage(root, error));
 #ifndef _WIN32
@@ -390,9 +390,10 @@ int main()
     CHECK(fs::exists(installedPath)); // Metadata removal does not delete package or runtime data.
     CHECK(!catalog.Forget(entry.identifier, error));
     fs::remove(storage / "catalog.json");
-    fs::create_symlink(root / "missing-catalog", storage / "catalog.json");
-    CHECK(!catalog.Load(entries, error));
-    fs::remove(storage / "catalog.json");
+    if (summit::MakeTestSymlink(root / "missing-catalog", storage / "catalog.json")) {
+        CHECK(!catalog.Load(entries, error));
+        fs::remove(storage / "catalog.json");
+    }
     { std::ofstream sparse(storage / "catalog.json"); sparse.seekp(4 * 1024 * 1024); sparse.put('x'); }
     CHECK(!catalog.Load(entries, error));
     fs::remove_all(root);

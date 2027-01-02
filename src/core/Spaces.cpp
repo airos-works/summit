@@ -190,6 +190,15 @@ bool SetSpaceColor(SpaceMap& spaces, const std::string& id, const std::string& c
     return true;
 }
 
+bool SetSpaceHours(SpaceMap& spaces, const std::string& id, int hours)
+{
+    const auto found = spaces.find(id);
+    hours = std::clamp(hours, -1, 365 * 24);
+    if (found == spaces.end() || found->second.hours == hours) return false;
+    found->second.hours = hours;
+    return true;
+}
+
 bool SetSpaceTheme(SpaceMap& spaces, const std::string& id, const SpaceTheme& theme)
 {
     auto found = spaces.find(id);

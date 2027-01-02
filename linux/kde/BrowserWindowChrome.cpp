@@ -94,7 +94,7 @@ void BrowserWindow::chromePointerEvent(QEvent* event)
         const auto at = static_cast<QMouseEvent*>(event)->position();
         const auto use = chromeExtent();
         const auto shown = m_model->chromeShown();
-        m_chromePressed = (shown.top && at.y() <= use.top) || (shown.side && at.x() <= use.side);
+        m_chromePressed = (shown.top && at.y() <= use.top) || (shown.side && (browser().sidebarOnRight() ? width() - at.x() : at.x()) <= use.side);
         break;
     }
     case QEvent::MouseButtonRelease:
@@ -110,7 +110,8 @@ BrowserWindow::ChromeInUse BrowserWindow::chromeExtent() const
 {
     ChromeInUse use;
     use.top = m_barsAway ? m_barsHeight : centralWidget()->y();
-    use.side = m_tabEdge->isVisible() ? m_tabEdge->mapTo(this, QPoint(m_tabEdge->width(), 0)).x() : 0;
+    use.side = !m_tabEdge->isVisible() ? 0
+        : browser().sidebarOnRight() ? width() - m_tabEdge->mapTo(this, QPoint(0, 0)).x() : m_tabEdge->mapTo(this, QPoint(m_tabEdge->width(), 0)).x();
     return use;
 }
 

@@ -61,7 +61,9 @@ const std::vector<Setting> kSettings {
     {"scroll-toolbar", "Hide the toolbar while scrolling down", "general", "auto-hide toolbar, auto hide, hide address bar, more room, compact", All4, "", "", "", "", "appearance"},
     {"tab-cards", "Show a card with the page when pointing at a tab", "general", "hover card, thumbnail, preview, memory use", All4, "", "", "", "", "tabs"},
     {"tabs-shared", "Show the same tabs in every window", "general", "shared tabs, multiple windows, mirror", All4, "", "", "", "", "tabs"},
-    {"tabs-next", "Open new tabs next to the current tab", "general", "new tab position, tab order", All4, "", "", "", "", "tabs"},
+    {"new-tab-place", "Where new tabs open", "general", "new tab position, tab order, top of the list, next to the current tab, at the end", A | L | W, "", "", "", "", "tabs"},
+    {"new-tabs-in-group", "Open new tabs in the group of the current tab", "general", "tab groups, new tab position", A | L | W, "", "", "", "", "tabs"},
+    {"sidebar-side", "Side of the sidebar", "general", "vertical tabs on the right, sidebar right, sidebar left", A | L | W, "", "", "", "Side of the vertical tabs", "appearance"},
     {"tabs-opener", "Return to the opener when closing a tab", "general", "close tab, parent tab", All4, "Closing a tab goes back to the tab that opened it", "", "", "", "tabs"},
     {"switch-open-field", "Switch to the tab that has a link's page open", "general", "duplicate tabs, already open, reuse tab, focus open tab, same page", All4,
         "A link to a page that is open", "Go to the tab that already shows a link", "Go to the tab that already shows a link", "Go to the tab that already shows a link", "tabs"},
@@ -71,6 +73,15 @@ const std::vector<Setting> kSettings {
     {"preview-click-field", "Preview links with", "general", "link preview, peek, glance", All4, "Preview a link with", "", "", "", "tabs"},
     {"pop-ups-tabs", "Open pop-up windows as tabs", "general", "popups, window.open, new window, sized window", All4, "", "", "", "", "tabs"},
     {"small-windows-above", "Keep small windows above other windows", "general", "always on top, stay on top, float, mini window, pin window", All4, "", "", "", "", "tabs"},
+    {"small-window-hours", "Close small windows not used for", "general", "mini window, little window, auto close", A | L | W, "", "", "", "", "tabs"},
+    {"reader-look", "Reader appearance", "general", "reader mode, article, sepia, colors, font, text size, width, lines, theme", A | L | W, "", "", "", "", "appearance"},
+    {"reader-font", "Reader font", "general", "reader mode, article, typeface, serif", W, "", "", "", "", "appearance"},
+    {"reader-size", "Reader text size", "general", "reader mode, article, font size, bigger text", W, "", "", "", "", "appearance"},
+    {"reader-width", "Reader text width", "general", "reader mode, article, column, line length", W, "", "", "", "", "appearance"},
+    {"never-suggest", "Sites never suggested", "privacy", "address field, suggestions, hide site, autocomplete", A | L | W},
+    {"page-watches", "Pages you hear about when they change", "general", "watched pages, watch page, notify, price, monitor, changes", A | L | W, "", "", "", "", "browsing"},
+    {"space-locks", "Lock spaces", "privacy", "locked space, locked spaces, password, hide space, screen lock, lock when the screen saver starts, minutes without input", A | L | W},
+    {"space-locks-screen", "Lock those spaces with the screen", "privacy", "locked space, screen lock, lock screen", L | W, "", "", "Also with the screen"},
     {"links-outside", "Open links from other applications in", "general", "external links, new window, private window, small window, mini window", L | W, "", "", "", "", "tabs"},
     {"mouse-gestures", "Mouse gestures", "shortcuts", "gestures, right button, draw, strokes, rocker, mouse buttons, back button, side buttons", All4,
         "Draw gestures with the right button held", "", "", "", "browsing"},
@@ -78,7 +89,7 @@ const std::vector<Setting> kSettings {
     {"mouse-buttons", "What gestures and mouse buttons do", "general", "extra mouse buttons, side buttons, back button", L | W, "", "Gestures and buttons", "Gestures and buttons…", "", "browsing"},
     {"check-for-updates", "Check for updates", "general", "update, upgrade, new version, automatic updates", All4,
         "Check for a new build of Summit once a day", "", "", "Automatically install updates"},
-    {"vertical-tabs", "Show vertical tabs on the left", "general", "sidebar, side tabs, tab list, appearance", All4, "", "", "", "", "appearance"},
+    {"vertical-tabs", "Show vertical tabs in a sidebar", "general", "sidebar, side tabs, tab list, appearance", All4, "", "", "", "Show vertical tabs", "appearance"},
     {"address-in-sidebar", "Show the address field in the sidebar", "general", "address bar, url field, location bar, hide toolbar, vertical tabs, appearance", All4, "", "", "", "", "appearance"},
     {"tab-icons-only", "Show only icons in the vertical tabs", "general", "collapse sidebar, narrow sidebar, tab icons, appearance", W},
     {"show-bookmarks-bar", "Show the bookmarks bar under the toolbar", "general", "favorites bar, bookmark toolbar, appearance", All4, "", "", "", "", "appearance"},
@@ -175,6 +186,7 @@ const std::vector<Setting> kSettings {
     {"shortcuts-search", "Keyboard shortcuts", "shortcuts", "keys, hotkeys, key bindings, record keys", All4, "", "Keyboard Shortcuts", "Reset All"},
     {"shortcuts-policy", "When a page uses the keys", "shortcuts", "shortcut conflict, press again, page keys, web app shortcuts", All4, "", "When a Page Uses the Same Keys", "When a page uses the same keys", "When a page uses the same keys"},
     {"shortcuts-extensions", "Extension shortcuts", "shortcuts", "add-on keys, extension keys, commands of extensions", All4, "Extension shortcuts", "Extension Shortcuts", "Extension Shortcuts"},
+    {"shortcuts-arc", "Use Arc’s shortcuts", "shortcuts", "preset, keys of another browser, familiar keys", A | L | W, "", "Use Arc’s Shortcuts", "Use Arc’s Shortcuts"},
     {"shortcuts-reset-all", "Reset all shortcuts", "shortcuts", "default keys", All4, "Reset all", "Reset All", "Reset All", "Reset all"},
 
     {"user-agent", "Browser identity (user agent)", "compatibility", "identify as, website compatibility, chrome, safari, firefox", All4,
@@ -201,7 +213,7 @@ const std::vector<Setting> kSettings {
         "certificate, root certificate, ca, company network, inspection, own server, self-signed, update-ca-certificates", L, "", "", "", "", "security"},
     {"hardened-field", "Hardened mode", "privacy", "lockdown mode, jit, javascript hardening, security", All4},
     {"preload-pages", "Preload pages and connect to sites ahead of time", "privacy", "prefetch, prerender, preconnect, faster pages", All4},
-    {"device-access", "Let websites ask to use USB, HID and Bluetooth devices", "privacy", "webusb, webhid, web bluetooth", A},
+    {"device-access", "Let websites ask to use USB, serial, HID and Bluetooth devices", "privacy", "webusb, web serial, webserial, webhid, web bluetooth", A},
     {"webrtc-ip-policy-field", "WebRTC may use", "privacy", "webrtc leak, ip address, calls, local address", All4},
     {"show-privacy-stats", "Show privacy statistics on the start page", "privacy", "privacy report, trackers blocked, start page", A},
     {"remove-tracking-parameters", "Remove tracking parameters from links", "privacy", "clean links, utm, fbclid, gclid, link tracking, links and network", D},
@@ -233,6 +245,7 @@ const std::vector<Setting> kSettings {
     {"own-connection-captive-portal", "Captive portal check", "privacy", "own connections, wi-fi sign-in page, hotel", D, "", kOwnGNOME, kOwnKDE},
     {"own-connection-feeds", "Feeds", "privacy", "own connections, rss, atom, refresh feeds", D, "", kOwnGNOME, kOwnKDE},
     {"own-connection-live-folders", "Live folders", "privacy", "own connections, github, gitlab, pull requests, merge requests, issues", D, "", kOwnGNOME, kOwnKDE},
+    {"own-connection-page-watch", "Watched pages", "privacy", "own connections, page changes, notify when a page changes, price", D, "", kOwnGNOME, kOwnKDE},
     {"own-connection-password-check", "Password breach check", "privacy", "own connections, have i been pwned, leaked passwords", D, "", kOwnGNOME, kOwnKDE},
 
     {"safe-browsing", "Warn about fraudulent and malicious websites", "security", "safe browsing, phishing, malware, scam, dangerous sites", All4},
@@ -255,12 +268,12 @@ const std::vector<Setting> kSettings {
     {"secure-dns-custom", "DNS over HTTPS address", "network", "custom dns, doh server", All4, "Address", "DNS over HTTPS address (https://…)"},
 
     // Containers.
-    {"container-new-tabs", "Container for new tabs", "containers", "temporary container, new tabs open in", D, "New tabs open in", "New tabs open in", "New tabs open in"},
-    {"container-create", "Containers", "containers", "new container, multi-account, separate cookies, contextual identities", D,
+    {"container-new-tabs", "Container for new tabs", "containers", "temporary container, new tabs open in", All4, "New tabs open in", "New tabs open in", "New tabs open in", "New tabs open in"},
+    {"container-create", "Containers", "containers", "new container, multi-account, separate cookies, contextual identities", All4,
         "New container", "New Container", "New Container"},
-    {"container-sites", "Sites that always open in a container", "containers", "assign site, always opens here", D, "Always opens here",
+    {"container-sites", "Sites that always open in a container", "containers", "assign site, always opens here", All4, "Always opens here",
         "Add a site that always opens here", "Add Site"},
-    {"container-history", "Own history of a container", "containers", "separate history, suggestions, form values, keep apart", D, "Own history", "New Container", "New Container"},
+    {"container-history", "Own history of a container", "containers", "separate history, suggestions, form values, keep apart", All4, "Own history", "New Container", "New Container", "Own history"},
 
     // History and data.
     {"clear-history", "Clear history", "data", "delete history, clear browsing data, erase", All4, "Clear history",
@@ -315,6 +328,9 @@ const std::vector<Setting> kSettings {
         "Allow remote automation (WebDriver) of this profile"},
     {"extension-developer-mode", "Extension developer mode", "developer", "unpacked extension, sideload, unsigned extension", D,
         "Extension developer mode: install extensions no store has signed"},
+
+    // Experimental.
+    {"page-minimap", "Show a page minimap while scrolling", "experimental", "mini map, page overview, scroll position", All4},
 };
 
 // Below a word's start a name counts (commands::Score's classes); less is

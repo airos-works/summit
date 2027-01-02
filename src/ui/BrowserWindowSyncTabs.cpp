@@ -188,7 +188,7 @@ void BrowserWindow::SyncTabsCommand(const BMessage& message)
         if (!mine || !sync::CanSendTab(url)) return;
         int64 before = fNextID;
         // One that waited for a window may be open: its notification's click.
-        const auto open = std::find_if(fTabs.begin(), fTabs.end(), [&](const auto& tab) { return tab.url == url; });
+        const auto open = std::find_if(fTabs.begin(), fTabs.end(), [&](const auto& tab) { return tab.url == url && !tab.container && !tab.offTheRecord; });
         if (message.GetBool("waited", false) && open != fTabs.end()) before = open->id;
         else CreateTab(url, false, nullptr, -1);
         const std::string from = message.GetString("from", "");

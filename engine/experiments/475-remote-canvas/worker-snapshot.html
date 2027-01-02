@@ -1,0 +1,202 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Worker canvas snapshots</title>
+<style>
+    body { margin: 0; background: #123; color: white; }
+    canvas { width: 280px; height: 168px; background: black; }
+</style>
+<canvas></canvas><canvas></canvas><canvas></canvas>
+<pre>Worker, drawImage, previous ImageBitmap</pre>
+<script>
+// A worker draws once per request. Test the final pixels after resize,
+// drawing into another canvas and keeping a picture across the next draw.
+const options = new URLSearchParams(location.search);
+const [source, copy, previous] = document.querySelectorAll('canvas');
+const black = options.has('black');
+const cpu = options.has('cpu');
+const sequence = options.has('sequence');
+const rate = sequence || options.has('rate');
+const height = [480, 720, 1080, 1440].includes(+options.get('height')) ? +options.get('height') : 480;
+const width = Math.round(height * 16 / 9);
+const statusLine = document.querySelector('pre');
+const palette = ['#ff0000', '#00ff00', '#0000ff', '#ffff00', '#00ffff', '#ff00ff'];
+const nextFrame = () => new Promise(requestAnimationFrame);
+function fail(error) {
+    document.title = 'FAIL';
+    statusLine.textContent = String(error);
+}
+function render() {
+    let canvas, ctx, colours, black, sequence, ended = false, count = 0, elapsed = 0;
+    function paint(index) {
+        const start = performance.now();
+        if (black) {
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+        } else
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = colours[index % colours.length];
+        ctx.fillRect(0, 0, canvas.width, Math.floor(canvas.height / 2));
+        ctx.fillStyle = colours[(index + 1) % colours.length];
+        ctx.globalAlpha = 0.5;
+        ctx.fillRect(0, Math.floor(canvas.height / 2), canvas.width, canvas.height);
+        ctx.globalAlpha = 1;
+        if (sequence) {
+            // Two copies of a frame number. Any mix of an old top and a
+            // new bottom, or an old bitmap with new colours, is visible.
+            for (let bit = 0; bit < 16; ++bit) {
+                ctx.fillStyle = (index >> bit) & 1 ? '#fff' : '#000';
+                const left = Math.floor(bit * canvas.width / 16);
+                const width = Math.ceil(canvas.width / 16);
+                ctx.fillRect(left, canvas.height / 8, width, canvas.height / 8);
+                ctx.fillRect(left, canvas.height * 5 / 8, width, canvas.height / 8);
+            }
+        }
+        elapsed += performance.now() - start;
+        postMessage({index, elapsed, count: ++count, ended});
+    }
+    function animate() {
+        if (ended)
+            return;
+        paint(count);
+        requestAnimationFrame(animate);
+    }
+    onmessage = ({data}) => {
+        if (data.stop && sequence) {
+            if (!ended) {
+                ended = true;
+                paint(count);
+            }
+            return;
+        }
+        if (data.canvas) {
+            canvas = data.canvas;
+            sequence = data.sequence;
+            colours = data.palette;
+            black = data.black;
+            ctx = canvas.getContext('2d', {willReadFrequently: data.cpu});
+            if (!ctx)
+                throw new Error('No worker 2D context');
+            if (data.rate)
+                return animate();
+        }
+        if (data.width) {
+            canvas.width = data.width;
+            canvas.height = data.height;
+        }
+        paint(data.index);
+    };
+}
+let last = {count: 0, elapsed: 0}, start;
+function begin() {
+    start = {...last, time: performance.now()};
+    return 1;
+}
+function measurement() {
+    const frames = last.count - start.count;
+    const elapsed = (performance.now() - start.time) / 1000;
+    return {frames, elapsed, fps: frames / elapsed, scriptMs: (last.elapsed - start.elapsed) / frames};
+}
+const state = window.snapshot = { checks: 0, frames: 0 };
+const output = copy.getContext('2d', {willReadFrequently: true});
+const saved = previous.getContext('2d', {willReadFrequently: true});
+function verify(ctx, index) {
+    for (const half of [0, 1]) {
+        const values = palette[(index + half) % palette.length].match(/[0-9a-f]{2}/g);
+        const expected = values.map(v => parseInt(v, 16) * (black && half ? .5 : 1));
+        expected.push(!black && half ? 128 : 255);
+        for (const x of [7, Math.floor(ctx.canvas.width / 2), ctx.canvas.width - 8]) {
+            const y = half ? ctx.canvas.height - 8 : 7;
+            const actual = ctx.getImageData(x, y, 1, 1).data;
+            if (!actual.every((c, i) => Math.abs(c - expected[i]) <= 1))
+                return 'Frame ' + index + ' at ' + [x, y] + ' showed ' + actual + ', expected ' + expected;
+        }
+    }
+    return '';
+}
+function draw(ctx, picture) {
+    ctx.canvas.width = picture.width;
+    ctx.canvas.height = picture.height;
+    ctx.drawImage(picture, 0, 0);
+}
+async function run() {
+    const url = URL.createObjectURL(new Blob(['(' + render + ')()'], {type: 'text/javascript'}));
+    const worker = new Worker(url);
+    URL.revokeObjectURL(url);
+    worker.onerror = event => fail(event.message);
+    source.width = width;
+    source.height = height;
+    const canvas = source.transferControlToOffscreen();
+    if (sequence)
+        window.stopSequence = () => worker.postMessage({stop: true});
+    let snapshot;
+    worker.onmessage = async ({data}) => {
+        last = data;
+        if (rate && !data.ended) {
+            if (data.count === 1)
+                document.title = 'Running';
+            return;
+        }
+        try {
+            const index = data.index;
+            // The worker's message can arrive before the frame.
+            let error = 'No worker frame';
+            for (let i = 0; i < 120 && error; ++i) {
+                await nextFrame();
+                draw(output, source);
+                error = verify(output, index);
+            }
+            if (error)
+                throw new Error(error);
+            state.checks += 6;
+            if (sequence) {
+                const final = await createImageBitmap(source);
+                worker.terminate();
+                await nextFrame();
+                draw(saved, final);
+                final.close();
+                const problem = verify(saved, index);
+                if (problem)
+                    throw new Error(problem);
+                state.checks += 6;
+                state.frames = data.count;
+                statusLine.textContent = 'Final frame ' + index + ', worker stopped';
+                document.title = 'Held ' + index;
+                return;
+            }
+            const delta = index - index % 3;
+            if (source.width !== width + delta || source.height !== height + delta)
+                throw new Error('Worker resize did not reach the placeholder');
+            if (snapshot) {
+                draw(saved, snapshot);
+                snapshot.close();
+                const old = verify(saved, index - 1);
+                if (old)
+                    throw new Error(old);
+                state.checks += 6;
+            }
+            state.frames++;
+            if (index === 15) {
+                worker.terminate();
+                await nextFrame();
+                draw(output, source);
+                const held = verify(output, index);
+                if (held)
+                    throw new Error(held);
+                state.checks += 6;
+                statusLine.textContent = JSON.stringify(state);
+                document.title = 'PASS';
+                return;
+            }
+            snapshot = await createImageBitmap(source);
+            const next = index + 1;
+            const resize = !(next % 3);
+            worker.postMessage({index: next, width: resize ? width + next : 0, height: height + next});
+        } catch (error) {
+            worker.terminate();
+            fail(error);
+        }
+    };
+    worker.postMessage({canvas, palette, black, cpu, rate, sequence, index: 0}, [canvas]);
+}
+run().catch(fail);
+</script>

@@ -8,6 +8,7 @@
 #include "Browser.h"
 #include "Certificates.h"
 #include "Clearing.h"
+#include "Containers.h"
 #include "DialogLook.h"
 #include "Downloads.h"
 #include "MainThread.h"
@@ -526,7 +527,10 @@ void Application::forgetSite(const std::string& site)
     for (const auto& window : windows) {
         if (window->privateMode || window->tor) continue;
         for (const auto& tab : window->tabs)
-            if (tab->page && !tab->apart() && !tab->failed && its(*tab)) tab->unload();
+            if (!tab->apart() && its(*tab)) {
+                if (tab->page && !tab->failed) tab->unload();
+                tab->quiet.Begin(); // those that are still to load too
+            }
         window->invalidate();
     }
     if (ownWorlds()) inOtherPages(*this, std::string(kStopFrames) + "(" + nlohmann::json(site).dump() + ")");
@@ -544,12 +548,17 @@ void Application::forgetSite(const std::string& site)
 void Application::forgetSiteData(const std::string& site, std::function<void()> done)
 {
     using Then = std::function<void()>;
+    // In its containers as well, also those without a tab since Summit started.
     static constexpr auto ask = [](const std::string& site, Then then) {
-        WKSummitForgetSite(shared->dataStore(false), wkString(wide(site)).get(), new Then(std::move(then)), [](void* context) {
-            const std::unique_ptr<Then> then(static_cast<Then*>(context));
-            // Not from inside the engine's answer.
-            onMain([then = std::move(*then)] { if (shared) then(); });
-        });
+        const auto stores = shared->storesForClearing();
+        auto left = std::make_shared<size_t>(stores.size());
+        const auto one = [left, then = std::move(then)] { if (!--*left) then(); };
+        for (auto* store : stores)
+            WKSummitForgetSite(store, wkString(wide(site)).get(), new Then(one), [](void* context) {
+                const std::unique_ptr<Then> then(static_cast<Then*>(context));
+                // Not from inside the engine's answer.
+                onMain([then = std::move(*then)] { if (shared) then(); });
+            });
     };
     // Twice: what a page had sent before it stopped can arrive behind the
     // first request, and is there by the time of the second.
@@ -593,8 +602,13 @@ void Application::forgetSiteRecords(const std::string& site)
         sync->forms().ForgetSites({ site });
         sync->forms().Flush();
     }
+    if (ownHistories) {
+        ownHistories->ForgetSite(site);
+        ownHistories->Flush();
+    }
     if (sinceLastVisit) sinceLastVisit->forgetSite(site);
     if (privacyReport) privacyReport->forgetSite(site);
+    if (cleanedPage) cleanedPage->changed();
     std::vector<uint64_t> gone;
     for (const auto& one : downloads->items())
         if (!one->active() && !one->isPrivate && (ofSite(CrossSiteCookieSite(one->record.url)) || ofSite(CrossSiteCookieSite(one->record.requestURL)))) gone.push_back(one->id);

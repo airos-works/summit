@@ -20,6 +20,9 @@
 #include "core/ContentBlockerService.h"
 #include "FingerprintingPreferences.h"
 #include "ForgettingPreferences.h"
+#include "NeverSuggestPreferences.h"
+#include "PageWatchPreferences.h"
+#include "SpaceLockPreferences.h"
 #include "TorPreferences.h"
 #include "TorService.h"
 #include "LinkPrivacyPreferences.h"
@@ -43,6 +46,7 @@
 #include "core/Address.h"
 #include "core/OwnConnections.h"
 #include "core/Profile.h"
+#include "core/TabHygiene.h"
 #include "core/UserAgent.h"
 #if SUMMIT_MODERN_WEBKIT
 #include <WebKit/WebKitEmbedding.h>
@@ -169,8 +173,6 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     // Tabs (#632, #633, #645).
     fShareTabs = new BCheckBox("tabs-shared", "Show the same tabs in every window", new BMessage(tabPreferenceChanged));
     fShareTabs->SetValue(state.shareAcrossWindows ? B_CONTROL_ON : B_CONTROL_OFF);
-    fTabsNextToCurrent = new BCheckBox("tabs-next", "Open new tabs next to the current tab", new BMessage(tabPreferenceChanged));
-    fTabsNextToCurrent->SetValue(state.newTabsNextToCurrent ? B_CONTROL_ON : B_CONTROL_OFF);
     fReturnToOpener = new BCheckBox("tabs-opener", "Closing a tab goes back to the tab that opened it",
         new BMessage(tabPreferenceChanged));
     fReturnToOpener->SetValue(state.returnToOpener ? B_CONTROL_ON : B_CONTROL_OFF);
@@ -188,7 +190,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         if (!menu->FindMarked()) menu->ItemAt(0)->SetMarked(true);
         return menu;
     };
-    fCloseUnused = choices("close-unused", {{"Never", "0"}, {"12 hours", "12"}, {"1 day", "24"}, {"7 days", "168"}, {"30 days", "720"}},
+    fCloseUnused = choices("close-unused", {{"Never", "0"}, {"8 hours", "8"}, {"12 hours", "12"}, {"1 day", "24"}, {"7 days", "168"}, {"30 days", "720"}},
         std::to_string(state.closeUnusedHours));
     fPinnedClose = choices("pinned-close", {{"Unloads it and goes back to its page", "reset"}, {"Unloads it", "unload"},
         {"Closes it", "close"}}, state.pinnedClose);
@@ -224,7 +226,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fUpdateInfo = new BStringView("updates-info", "");
     fUpdateInfo->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     ShowLastUpdateCheck(state.lastUpdateCheck);
-    fVerticalTabs = new BCheckBox("vertical-tabs", "Show vertical tabs on the left", new BMessage(verticalTabsToggled));
+    fVerticalTabs = new BCheckBox("vertical-tabs", "Show vertical tabs in a sidebar", new BMessage(verticalTabsToggled));
     fVerticalTabs->SetValue(state.verticalTabs ? B_CONTROL_ON : B_CONTROL_OFF);
     fBookmarksBar = new BCheckBox("show-bookmarks-bar", "Show the bookmarks bar under the toolbar",
         new BMessage(bookmarksBarToggled));
@@ -322,6 +324,13 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     locationHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     ShowSitePermissions({ });
 
+#if SUMMIT_MODERN_WEBKIT
+    // How Reader shows articles (#1366).
+    auto readerLook = [&](const char* name, const char* label, const std::vector<ProfileMenuField::Choice>& choices, std::string ReaderLook::*part) {
+        return new ProfileMenuField(name, label, choices, state.profile, [part](const Profile& profile) { return profile.readerLook.*part; },
+            [part](Profile& profile, const std::string& value) { profile.readerLook.*part = value; });
+    };
+#endif
     auto* general = new BGroupView("General", B_VERTICAL, 10);
     BLayoutBuilder::Group<>(general)
         .SetInsets(18)
@@ -382,7 +391,6 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fHoverCards)
             .Add(fSwitcherCards)
             .Add(fShareTabs)
-            .Add(fTabsNextToCurrent)
             .Add(fReturnToOpener)
 #if SUMMIT_MODERN_WEBKIT
             .Add(new ProfileCheckBox("auto-picture", "Move playing videos to picture in picture when leaving their tab", state.profile,
@@ -395,6 +403,23 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
                 [](const Profile& profile) { return profile.smallWindowsAbove; },
                 [](Profile& profile, bool on) { profile.smallWindowsAbove = on; }))
 #endif
+            .Add(new ProfileCheckBox("new-tabs-in-group", "Open new tabs in the group of the current tab", state.profile,
+                [](const Profile& profile) { return profile.tabPreferences.newTabsInGroup; },
+                [](Profile& profile, bool on) { profile.tabPreferences.newTabsInGroup = on; }))
+            .AddGroup(B_HORIZONTAL, 0)
+                .Add(new ProfileMenuField("new-tab-place", "Where new tabs open:", {{"At the end", "end"}, {"Next to the current tab", "next"}, {"At the top, below the pins", "top"}},
+                    state.profile,
+                    [](const Profile& profile) -> std::string {
+                        using Place = Profile::TabPreferences::Place;
+                        const auto place = profile.tabPreferences.NewTabPlace();
+                        return place == Place::Next ? "next" : place == Place::Top ? "top" : "end";
+                    },
+                    [](Profile& profile, const std::string& place) {
+                        using Place = Profile::TabPreferences::Place;
+                        profile.tabPreferences.SetNewTabPlace(place == "next" ? Place::Next : place == "top" ? Place::Top : Place::End);
+                    }))
+                .AddGlue()
+            .End()
             .AddGroup(B_HORIZONTAL, 0)
                 .Add(switchToOpenField)
                 .AddGlue()
@@ -404,6 +429,13 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
                 .AddGlue()
             .End()
             .Add(tabsHint)
+            .AddGroup(B_HORIZONTAL, 0)
+                .Add(new ProfileMenuField("small-window-hours", "Close small windows not used for:", {{"Never", "0"}, {"6 hours", "6"}, {"12 hours", "12"}, {"1 day", "24"}},
+                    state.profile,
+                    [](const Profile& profile) { return std::to_string(SmallWindowHours(profile.smallWindowHours)); },
+                    [](Profile& profile, const std::string& hours) { profile.smallWindowHours = atoi(hours.c_str()); }))
+                .AddGlue()
+            .End()
             .AddGroup(B_HORIZONTAL, 0)
                 .Add(pinnedCloseField)
                 .AddGlue()
@@ -415,12 +447,23 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .End()
         .End()
         .AddStrut(6)
+        .Add(SectionTitle("page-watches-title", "Pages you hear about when they change"))
+        .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .Add(new PageWatchPreferences(state.profile))
+        .End()
+        .AddStrut(6)
         .Add(SectionTitle("appearance-title", "Appearance"))
         .AddGroup(B_VERTICAL, 4).SetInsets(12, 0, 0, 0)
             .Add(fHaikuStyle)
             .Add(fSafariStyle)
             .Add(fVerticalTabs)
 #if SUMMIT_MODERN_WEBKIT
+            .AddGroup(B_HORIZONTAL, 0).SetInsets(B_USE_BIG_INSETS, 0, 0, 0)
+                .Add(fSidebarSide = new ProfileMenuField("sidebar-side", "Side of the sidebar:", {{"Left", "left"}, {"Right", "right"}}, state.profile,
+                    [](const Profile& profile) { return profile.sidebarSide; },
+                    [](Profile& profile, const std::string& side) { profile.sidebarSide = side; }))
+                .AddGlue()
+            .End()
             .AddGroup(B_HORIZONTAL, 0).SetInsets(B_USE_BIG_INSETS, 0, 0, 0)
                 .Add(fAddressInSidebar = new ProfileCheckBox("address-in-sidebar", "Show the address field in the sidebar", state.profile,
                     [](const Profile& profile) { return profile.addressInSidebar; },
@@ -436,6 +479,17 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(new ProfileCheckBox("scroll-toolbar", "Hide the toolbar while scrolling down", state.profile,
                 [](const Profile& profile) { return profile.hideToolbarWhileScrolling; },
                 [](Profile& profile, bool on) { profile.hideToolbarWhileScrolling = on; }))
+            .AddStrut(2)
+            .Add(new BStringView("reader-look", "Reader appearance:"))
+            .AddGroup(B_HORIZONTAL, 0).AddGrid(B_USE_SMALL_SPACING, B_USE_SMALL_SPACING).SetInsets(B_USE_BIG_INSETS, 0, 0, 0)
+                .AddMenuField(readerLook("reader-theme", "Colors:", {{"Same as system", "auto"}, {"Light", "light"}, {"Sepia", "sepia"}, {"Gray", "gray"}, {"Dark", "dark"}}, &ReaderLook::theme), 0, 0)
+                .AddMenuField(readerLook("reader-font", "Font:", {{"Serif", "serif"}, {"Sans serif", "sans"}, {"System font", "system"}}, &ReaderLook::font), 0, 1)
+                .AddMenuField(new ProfileMenuField("reader-size", "Text size:", {{"70 %", "70"}, {"80 %", "80"}, {"90 %", "90"}, {"100 %", "100"},
+                        {"110 %", "110"}, {"125 %", "125"}, {"150 %", "150"}, {"175 %", "175"}, {"200 %", "200"}, {"250 %", "250"}}, state.profile,
+                    [](const Profile& profile) { return std::to_string(profile.readerLook.size); },
+                    [](Profile& profile, const std::string& size) { profile.readerLook.size = atoi(size.c_str()); }), 0, 2)
+                .AddMenuField(readerLook("reader-width", "Lines:", {{"Narrow", "narrow"}, {"Normal", "normal"}, {"Wide", "wide"}}, &ReaderLook::width), 0, 3)
+            .End().AddGlue().End()
             .AddStrut(2)
             .Add(fVpnButton)
             .Add(fVpnLock)
@@ -456,6 +510,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
 #if SUMMIT_MODERN_WEBKIT
     // It has a place there only with vertical tabs.
     fAddressInSidebar->SetEnabled(state.verticalTabs);
+    fSidebarSide->SetEnabled(state.verticalTabs);
 #endif
     auto* data = new BGroupView("History and data", B_VERTICAL, 10);
     BLayoutBuilder::Group<>(data)
@@ -682,8 +737,8 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fPreloadPages->SetValue(B_CONTROL_ON);
     auto* preloadHint = new BStringView("preload-pages-hint", "Faster pages; sites may see a connection for a page you "
         "never open. Always off in private windows and with Strict blocking.");
-    // WebUSB, WebHID and Web Bluetooth (#470).
-    fDeviceAccess = new BCheckBox("device-access", "Let websites ask to use USB, HID and Bluetooth devices", new BMessage(deviceAccessToggled));
+    // WebUSB, Web Serial, WebHID and Web Bluetooth (#470).
+    fDeviceAccess = new BCheckBox("device-access", "Let websites ask to use USB, serial, HID and Bluetooth devices", new BMessage(deviceAccessToggled));
     fDeviceAccess->SetValue(B_CONTROL_ON);
     auto* deviceHint = new BStringView("device-access-hint", "For keyboards, headsets (WebHID) and device tools; a site "
         "asks for each device. Always off in private and Tor windows.");
@@ -860,6 +915,16 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(sitesHint)
         .End()
         .AddStrut(6)
+        .Add(SectionTitle("never-suggest-title", "Sites never suggested"))
+        .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .Add(new NeverSuggestPreferences(state.profile))
+        .End()
+        .AddStrut(6)
+        .Add(SectionTitle("space-locks-title", "Locked spaces"))
+        .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .Add(new SpaceLockPreferences(state.profile))
+        .End()
+        .AddStrut(6)
         .Add(SectionTitle("own-connections-title", "Summit's own connections"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(ownConnectionsHint)
@@ -878,6 +943,16 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     AddSection("sites", sites);
     AddSection("links", protocols);
     AddSection("developer", developer);
+#if SUMMIT_MODERN_WEBKIT
+    auto* experimental = new BGroupView("Experimental", B_VERTICAL, B_USE_DEFAULT_SPACING);
+    BLayoutBuilder::Group<>(experimental).SetInsets(B_USE_WINDOW_SPACING)
+        .Add(SectionTitle("experimental-title", "Experimental"))
+        .Add(new ProfileCheckBox("page-minimap", "Show a page minimap while scrolling", state.profile,
+            [](const Profile& profile) { return profile.pageMinimap; },
+            [](Profile& profile, bool on) { profile.pageMinimap = on; }))
+        .AddGlue();
+    AddSection("experimental", experimental);
+#endif
     fSections->ItemAt(0)->SetMarked(true);
     fSearch = new SettingsSearch(state.profile);
     pages->AddChild(fSearch);
@@ -1454,6 +1529,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             changed.AddBool("vertical_tabs", fVerticalTabs->Value() == B_CONTROL_ON);
 #if SUMMIT_MODERN_WEBKIT
             fAddressInSidebar->SetEnabled(fVerticalTabs->Value() == B_CONTROL_ON);
+            fSidebarSide->SetEnabled(fVerticalTabs->Value() == B_CONTROL_ON);
 #endif
             fOwner.SendMessage(&changed);
             break;
@@ -1680,6 +1756,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 fVerticalTabs->SetValue(vertical ? B_CONTROL_ON : B_CONTROL_OFF);
 #if SUMMIT_MODERN_WEBKIT
                 fAddressInSidebar->SetEnabled(vertical);
+                fSidebarSide->SetEnabled(vertical);
 #endif
             }
             bool bar = false;
@@ -2012,7 +2089,6 @@ void PreferencesWindow::SendTabPreferences()
     };
     BMessage changed(kPreferencesChanged);
     changed.AddBool("share_tabs", fShareTabs->Value() == B_CONTROL_ON);
-    changed.AddBool("tabs_next_to_current", fTabsNextToCurrent->Value() == B_CONTROL_ON);
     changed.AddBool("tabs_return_to_opener", fReturnToOpener->Value() == B_CONTROL_ON);
     changed.AddBool("tabs_unread_badges", fUnreadBadges->Value() == B_CONTROL_ON);
     changed.AddInt32("tabs_close_unused_hours", atoi(marked(fCloseUnused)));
@@ -2032,7 +2108,6 @@ void PreferencesWindow::ShowTabPreferences(const BMessage& message)
     };
     bool flag = false;
     if (message.FindBool("share_tabs", &flag) == B_OK) fShareTabs->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
-    if (message.FindBool("tabs_next_to_current", &flag) == B_OK) fTabsNextToCurrent->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
     if (message.FindBool("tabs_return_to_opener", &flag) == B_OK) fReturnToOpener->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
     if (message.FindBool("tabs_unread_badges", &flag) == B_OK) fUnreadBadges->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);
     if (message.FindBool("tabs_hover_cards", &flag) == B_OK) fHoverCards->SetValue(flag ? B_CONTROL_ON : B_CONTROL_OFF);

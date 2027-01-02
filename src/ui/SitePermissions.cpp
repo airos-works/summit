@@ -1,5 +1,7 @@
 #include "SitePermissions.h"
 #include "AppNetwork.h"
+#include "PageWatcher.h"
+#include "BrowserWindow.h"
 #include "core/Address.h"
 #include "core/ExtensionShortcut.h"
 #include "core/Profile.h"
@@ -113,7 +115,7 @@ static bool SharesCoveredWindows()
 // Permissions answered by choosing a device, for this browsing session only.
 bool DeviceChooser(const std::string& permission)
 {
-    return permission == "usb" || permission == "hid" || permission == "bluetooth";
+    return permission == "serial" || permission == "usb" || permission == "hid" || permission == "bluetooth";
 }
 
 // getDisplayMedia(): which screen or window to share, asked every time, and
@@ -124,6 +126,7 @@ class DevicePermissionPicker final : public BWindow {
 public:
     DevicePermissionPicker(const BMessage& request, const std::string& question, BMessenger service)
         : BWindow(BRect(0, 0, 380, 260), std::strcmp(request.GetString("permission", ""), "bluetooth") == 0 ? "Connect Bluetooth device"
+            : std::strcmp(request.GetString("permission", ""), "serial") == 0 ? "Connect serial port"
             : std::strcmp(request.GetString("permission", ""), "usb") == 0 ? "Connect USB device"
             : std::strcmp(request.GetString("permission", ""), "hid") == 0 ? "Connect HID device" : "Share your screen", B_FLOATING_WINDOW_LOOK, B_FLOATING_APP_WINDOW_FEEL,
             B_NOT_ZOOMABLE | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
@@ -133,7 +136,9 @@ public:
         , fIdentifier(request.GetUInt64("identifier", 0))
     {
         auto* text = new BStringView("question", question.c_str());
-        auto* note = new BStringView("note", DeviceChooser(fPermission)
+        auto* note = new BStringView("note", fPermission == "serial"
+            ? "Choose again after closing or unplugging the port."
+            : DeviceChooser(fPermission)
             ? "Access lasts for this browsing session."
             : SharesCoveredWindows()
                 ? "The page sees everything in it while you share. A shared window's tab turns green."
@@ -466,7 +471,9 @@ void SitePermissionService::Ask(const BMessage& request)
     if (!context || !identifier) return;
     // No location in a Tor window: the lookup itself goes over the clear
     // network, and the answer tells the site where the user is.
-    if (permission.empty() || origin.empty() || (fTor && permission == "geolocation")) {
+    BMessenger asker;
+    request.FindMessenger("view", &asker);
+    if (permission.empty() || origin.empty() || (fTor && permission == "geolocation") || PageWatcher::Owns(asker)) {
         context->RespondToPermissionRequest(identifier, false);
         return;
     }
@@ -499,6 +506,7 @@ void SitePermissionService::Ask(const BMessage& request)
     }
     if (permission == "screen" || DeviceChooser(permission)) {
         std::string question = Asker(origin) + (permission == "bluetooth" ? " wants to connect to a Bluetooth device."
+            : permission == "serial" ? " wants to connect to a serial port."
             : permission == "usb" ? " wants to connect to a USB device."
             : permission == "hid" ? " wants to connect to a HID device."
             : " wants to see your screen.");
@@ -757,13 +765,18 @@ void SitePermissionService::ShowNotification(const BMessage& message)
     const std::string title = DisplayText(message.GetString("title", ""), 100);
     const std::string body = DisplayText(message.GetString("body", ""), 300);
     if (!identifier) return;
+    BMessenger view;
+    message.FindMessenger("view", &view);
+    if (PageWatcher::Owns(view)) return;
+    // Nothing of a page whose space is locked (#1377).
+    const bool locked = InLockedSpace(view);
     BNotification notification(B_INFORMATION_NOTIFICATION);
     notification.SetGroup("Summit");
-    notification.SetTitle(HostOf(origin).c_str());
-    notification.SetContent((title.empty() ? body : body.empty() ? title : title + "\n" + body).c_str());
+    notification.SetTitle(locked ? "Locked space" : HostOf(origin).c_str());
+    notification.SetContent((locked ? std::string("A page there has a message for you.") : title.empty() ? body : body.empty() ? title : title + "\n" + body).c_str());
     // A notification with the tag of an earlier one replaces it.
     notification.SetMessageID((tag.empty() ? "summit:" + std::to_string(identifier) : "summit:" + origin + "#" + tag).c_str());
-    if (auto icon = fFavicons->Icon(origin + "/")) notification.SetIcon(icon.get());
+    if (auto icon = locked ? nullptr : fFavicons->Icon(origin + "/")) notification.SetIcon(icon.get());
     // A click starts this executable with the identifier; as Summit is
     // running, the system hands the arguments to it (ArgvReceived).
     app_info info;
@@ -777,8 +790,6 @@ void SitePermissionService::ShowNotification(const BMessage& message)
         notification.AddOnClickArg("--profile");
         notification.AddOnClickArg(ProfileDirectory(CurrentProfileID()).c_str());
     }
-    BMessenger view;
-    message.FindMessenger("view", &view);
     fNotifications[identifier] = {view};
     if (Tracing())
         std::fprintf(stderr, "Summit permissions: notification %llu shown for %s (%s)\n",

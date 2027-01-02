@@ -13,6 +13,15 @@ the underlying GPU model. Use a fresh process for each driver. With
 
 For --no-gpu-devices also set SUMMIT_TEAM_RESTRICTIONS=test,
 SUMMIT_TEST_WEB_NO_GPU=1, SUMMIT_HARDWARE_VIDEO=0 and SUMMIT_CANVAS_ACCELERATION=0.
+Use it alone for the three rectangles or alongside another fixture check.
+The remote canvas experiment can also run it with SUMMIT_CANVAS_ACCELERATION=1.
+
+For --measure-display webgl or webgpu, open the corresponding
+tools/bench/pages/webgl-display.html or webgpu-display.html in a fresh
+instance. Use localhost or HTTPS and SUMMIT_WEBGPU=1 for WebGPU.
+After two seconds to warm up, print a single JSON record on stdout.
+The page counts draws. The view counts frames delivered to its window.
+CPU covers the web and GPU processes, in percent of one core.
 
 For --raster-loss use tests/fixtures/gpu/canvas-recovery.html and
 SUMMIT_CANVAS_RASTER_LOSE_AFTER=40. For --still-canvas use the same forced
@@ -48,6 +57,12 @@ For --video-planes, serve tests/fixtures/gpu/video-planes.html over HTTPS
 or localhost. Use a view at least 800 by 480 CSS pixels. Pass a PNG path
 to --save-video for the control or --compare-video to check the same
 fixture, scale and driver with the compositor in the GPU process.
+For generated video add ?grid to check the displayed RGB values against
+the signal. Combine with &nv12, &full, &even, &1080p, &2160p, &bt601 or &bt709.
+For ?file= clips, use --require-video-format NV12 to reject an RGB
+fallback. Use --require-video-decoder TEXT to check the decoder name.
+For the clips from make-gpu-color-videos.py, add &grid to the URL to
+verify all 128 patches against the range and matrix in the filename.
 For --worker-canvas use tests/fixtures/gpu/worker-placeholder.html. Repeat
 with ?small and ?cpu for the smaller and CPU canvases. Add &busy to
 hold up the page while the worker draws.
@@ -69,6 +84,20 @@ For --webgpu-reset, serve tests/fixtures/gpu/webgpu-reset.html from
 localhost or HTTPS. Set SUMMIT_WEBGPU=1 and SUMMIT_FINGERPRINTING_PROTECTION=0
 in a fresh test profile. Use a 768 by 170 CSS pixel view or larger. Repeat
 with ?worker for OffscreenCanvas transfers and retained bitmaps.
+For --webgpu-history, serve tests/fixtures/gpu/webgpu-history.html from
+localhost or HTTPS with SUMMIT_WEBGPU=1 and SUMMIT_FINGERPRINTING_PROTECTION=0
+in a fresh test profile. Use a view at least 780 by 341 CSS pixels.
+Repeat with ?immediate, ?worker and ?hold. Also add translucent to vary
+the alpha of live and saved images. For ?hold end the GPU process
+after "Holding pictures" and run with --after-gpu-restart. With remote
+compositing, SUMMIT_WEBGPU_REUSE_BITMAP=1 and SUMMIT_GPU_DISPLAY_TRACE=1,
+use --require-reused-bitmap to verify reuse in a fresh process. Add
+--require-reused-mapping to check the web process kept its read-only mapping.
+Use --webgl-history with the same fixture and ?gl for WebGL 2, or
+?gl&webgl1. Add worker, immediate, straight, opaque or hold as needed.
+Use SUMMIT_WEBGL_REUSE_BITMAP=1 and --require-reused-bitmap to verify
+WebGL bitmap reuse with SUMMIT_WEBGL_SHARED_IMAGE=0. Use
+--require-reused-mapping to check the read-only mapping as well.
 For --webgpu-frames, serve tests/fixtures/gpu/webgpu-frames.html from
 localhost or HTTPS and enable SUMMIT_WEBGPU=1. Add ?mixed to include
 WebGL in the same GPU process. Use a viewport at least 768 by 384. After
@@ -146,21 +175,87 @@ import argparse
 import base64
 import io
 import json
+import math
 import os
+import re
 from pathlib import Path
 import sys
 import time
 from urllib.parse import parse_qs, urlsplit
 
-from PIL import Image
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'interop2026'))
 from mcp import Client, text_of
 
 
+def video_grid_signal(params):
+    if 'file' in params:
+        match = re.fullmatch(r'(?:mse-)?(?:(?:avc|hevc)-(?:480|720)|avc-1080)-(full|limited)-(601|709)\.mp4', params['file'][0])
+        if not match:
+            raise SystemExit('Use a clip from make-gpu-color-videos.py with ?grid&file=')
+        return match[1] == 'full', match[2] == '709'
+    hd = any(key in params for key in ('even', '1080p', '2160p'))
+    return 'full' in params, 'bt709' in params or (hd and 'bt601' not in params)
+
+
+def check_video_grid(picture, params):
+    # video-planes.html fills 752 x 426 CSS pixels centred in an 800 x
+    # 480 box. Sample inside each patch, away from chroma interpolation.
+    luma = (0, 15, 16, 17, 32, 64, 96, 128, 160, 192, 224, 234, 235, 236, 240, 255)
+    chroma = ((128, 128), (80, 128), (176, 128), (128, 80),
+              (128, 176), (64, 160), (192, 96), (112, 144))
+    full, hd = video_grid_signal(params)
+    kr, kb = (0.2126, 0.0722) if hd else (0.299, 0.114)
+    scale = 1 if full else 255 / 224
+    for row, (cb, cr) in enumerate(chroma):
+        y = round((27 + (row + 0.5) * 426 / len(chroma)) * picture.height / 480)
+        for col, level in enumerate(luma):
+            x = round((24 + (col + 0.5) * 752 / len(luma)) * picture.width / 800)
+            grey = level if full else (level - 16) * 255 / 219
+            red = grey + (cr - 128) * scale * 2 * (1 - kr)
+            blue = grey + (cb - 128) * scale * 2 * (1 - kb)
+            green = (grey - kr * red - kb * blue) / (1 - kr - kb)
+            expected = tuple(max(0, min(255, round(c))) for c in (red, green, blue))
+            actual = picture.getpixel((x, y))
+            if any(abs(a - b) > 1 for a, b in zip(actual, expected)):
+                raise SystemExit(f'Video patch YCbCr {level, cb, cr} gave RGB {actual}, expected {expected}')
+    print('Verified all 128 video colour patches')
+
+
+def check_video_player(page, report, pixel_format, decoder):
+    players = [element.get('player') for process in report.get('processes', [])
+               if process.get('team') == page['webProcess']
+               for element in process.get('media', {}).get('elements', [])
+               if element.get('document') == page['url'] and element.get('kind') == 'video'
+               and element.get('connected')]
+    if len(players) != 1 or not isinstance(players[0], dict):
+        raise SystemExit('Expected one connected video player in the selected fixture')
+    player = players[0]
+    filename = parse_qs(urlsplit(page['url']).query).get('file', [''])[0]
+    if filename.startswith('mse-'):
+        if player.get('engine') != 'Haiku MSE' or not isinstance(player.get('video'), dict):
+            raise SystemExit('Expected a Media Source video player')
+        video = player['video']
+        actual = video.get('pixelFormat')
+        name = video.get('decoder', '')
+        frames = video.get('presentedFrames')
+    else:
+        actual = player.get('pixelFormat')
+        name = player.get('videoDecoder', '')
+        frames = player.get('decodedFrames')
+    if not actual or not name or not frames:
+        raise SystemExit('Missing decoder details or decoded frames for this video')
+    if pixel_format and actual != pixel_format:
+        raise SystemExit(f'Expected video format {pixel_format}, saw {actual} from {name}')
+    if decoder and decoder.casefold() not in name.casefold():
+        raise SystemExit(f'Expected video decoder containing {decoder!r}, saw {name}')
+    print(f'Video decoder {name} produced {actual}')
+
+
 def check(options):
     fixture = 'deferred-display.html'
-    if options.still_canvas:
+    if options.measure_display:
+        fixture = options.measure_display + '-display.html'
+    elif options.still_canvas:
         fixture = 'canvas-still-loss.html'
     elif options.raster_loss:
         fixture = 'canvas-recovery.html'
@@ -182,6 +277,8 @@ def check(options):
         fixture = 'webgpu-usage.html'
     elif options.webgpu_reset:
         fixture = 'webgpu-reset.html'
+    elif options.webgpu_history or options.webgl_history:
+        fixture = 'webgpu-history.html'
     elif options.webgpu_frames:
         fixture = 'webgpu-frames.html'
     elif options.webgl_retained:
@@ -231,17 +328,18 @@ def check(options):
         trace = text_of(call('logs', filter=marker))
         return [line.split(marker, 1)[1].strip() for line in trace.splitlines() if marker in line]
 
+    status = sys.stderr if options.measure_display else sys.stdout
     if options.require_renderer:
         deadline = time.monotonic() + 5
         while not (renderers := compositor_renderers()):
             if time.monotonic() >= deadline:
                 raise SystemExit('Missing GPU compositor renderer trace. Set SUMMIT_GPU_DISPLAY_TRACE=1')
             time.sleep(0.1)
-        expected = options.require_renderer.casefold()
+        expected = options.require_renderer.strip().casefold()
         names = renderers[:1] if options.frame_wait == 'software' else renderers
         if any(not name.casefold().startswith(expected) for name in names):
             raise SystemExit(f'Expected compositor renderer prefix {options.require_renderer!r}, saw {renderers}')
-        print(f'GPU compositor uses {names[0]}')
+        print(f'GPU compositor uses {names[0]}', file=status)
 
     def check_canvas_moves(page, first, last, expected):
         trace = text_of(call('logs', filter='is drawn on the CPU now'))
@@ -259,6 +357,28 @@ def check(options):
                 if (message in layers) != wanted:
                     raise SystemExit(f'Unexpected layer choice for {width} x 480, expected layer={wanted}')
 
+    restricted = set()
+
+    def checked_tab(tab):
+        if not options.no_gpu_devices:
+            return tab
+        team = tab['webProcess']
+        check_display(team, 0)
+        if team not in restricted:
+            # A spare can pass the same test. Check the page's own team
+            # and require a graphics node even on a system with decoders.
+            prefix = f'Summit team restrictions: web process {team}: '
+            trace = text_of(call('logs', filter=prefix))
+            graphics = ('/dev/dri/', '/dev/graphics/', '/dev/nvidia')
+            denied = any(prefix + 'ok: cannot open ' + path in trace for path in graphics)
+            passed = any(prefix + 'passed (' in line and ' checks, 0 failed)' in line
+                         for line in trace.splitlines())
+            if not denied or not passed or prefix + 'FAILED' in trace:
+                raise SystemExit(f'Missing a successful graphics device denial test for {team}')
+            restricted.add(team)
+            print(f'Web process {team} passed the graphics device denial test', file=status)
+        return tab
+
     def wait_for(title, expected, stripes=None, native_grid=False):
         titles = (title,) if isinstance(title, str) else title
         deadline = time.monotonic() + (90 if options.read_frames else 25)
@@ -274,9 +394,10 @@ def check(options):
                 raise SystemExit(f"Fixture failed in web process {tab['webProcess']}")
             if tab['title'] in titles and not tab['loading']:
                 if expected is None:
-                    return tab
+                    return checked_tab(tab)
                 if native_grid and (tab['view']['width'] < 1024 or tab['view']['height'] < 512):
                     raise SystemExit('Use a viewport at least 1024 by 512 CSS pixels')
+                from PIL import Image
                 limit = 0 if stripes is not None or native_grid else 1600
                 frame = call('page_frame', tab=tab['id'], max_width=limit)['content'][0]
                 image = Image.open(io.BytesIO(base64.b64decode(frame['data']))).convert('RGB')
@@ -312,7 +433,7 @@ def check(options):
                     if not colors or {rgb for count, rgb in colors} != {(0, 0, 255), (255, 255, 255)}:
                         actual.append('blurred or missing stripes')
                 if actual == expected:
-                    return tab
+                    return checked_tab(tab)
             time.sleep(0.2)
         if native_grid and not options.webgl_edges:
             for position, wanted, got in zip(positions, expected, actual):
@@ -343,6 +464,77 @@ def check(options):
         marker = "marking the raster thread's GL context lost"
         if marker not in text_of(call('logs', filter=marker)):
             raise SystemExit('Missing the forced raster context loss')
+
+    def check_reuse(api):
+        if options.require_reused_bitmap or options.require_reused_mapping:
+            marker = f'Summit {api}: reused a released display bitmap'
+            if marker not in text_of(call('logs', filter=marker)):
+                raise SystemExit(f'No {api} display bitmap was reused')
+        if options.require_reused_mapping:
+            marker = f'Summit {api}: kept the read-only display mapping'
+            if marker not in text_of(call('logs', filter=marker)):
+                raise SystemExit(f'No {api} display mapping was reused')
+
+    if options.measure_display:
+        api = 'WebGL' if options.measure_display == 'webgl' else 'WebGPU'
+        title = 'WebGL display throughput' if api == 'WebGL' else 'Running'
+        seconds = options.seconds or 5
+        page = wait_for(title, None)
+        if page['view']['hidden']:
+            raise SystemExit('Keep the test tab visible')
+
+        def gpu_team():
+            info = json.loads(text_of(call('summit_info')))
+            teams = [p['team'] for p in info['processes'] if p['role'] == 'gpu']
+            if len(teams) != 1:
+                raise SystemExit('Expected a single GPU process')
+            return teams[0]
+
+        def evaluate(expression):
+            reply = call('evaluate', tab=page['id'], expression=expression)
+            return json.loads(text_of(reply)).get('value')
+
+        time.sleep(2)
+        web, gpu = page['webProcess'], gpu_team()
+        if evaluate('begin()') != 1:
+            raise SystemExit('The display benchmark did not start')
+        sample = json.loads(text_of(call('processes', sample_ms=1000 * seconds)))
+        result = evaluate('measurement()')
+        # The worker can draw faster than the compositor presents. Ask
+        # for the full sample window instead of tabs' last second.
+        view = json.loads(text_of(call('frame_stats', tab=page['id'], seconds=seconds)))['frames']
+        shown = wait_for(title, None)
+        if gpu_team() != gpu or any(page[key] != shown[key] for key in ('id', 'webProcess', 'url', 'view')):
+            raise SystemExit('The tab, view or a process changed during the sample')
+        if (not isinstance(result, dict) or result.get('lost') is not False
+                or not all(type(result.get(key)) in (int, float) and math.isfinite(result[key])
+                           and result[key] > 0 for key in ('frames', 'fps', 'elapsed', 'width', 'height'))):
+            raise SystemExit('Missing canvas frames or a lost context')
+        if not view.get('frames'):
+            raise SystemExit('No frames delivered to the view')
+        if view['frames'] >= 1024:
+            raise SystemExit('Full frame history. Try a shorter sample')
+        if (sample.get('sampleMs') != seconds * 1000 or view.get('windowSeconds') != seconds
+                or not seconds - 0.1 <= result['elapsed'] <= seconds + 1
+                or not math.isclose(result['frames'], result['fps'] * result['elapsed'])
+                or not math.isclose(view['frames'], view['fps'] * seconds)):
+            raise SystemExit('Inconsistent measurement intervals')
+        cpu = {p['team']: round(100 * p['cores'], 1) for p in sample['processes']}
+        if web not in cpu or gpu not in cpu:
+            raise SystemExit('Missing web or GPU process CPU sample')
+        total = round(cpu[web] + cpu[gpu], 1)
+        check_reuse(api)
+        if options.require_renderer:
+            if set(compositor_renderers()) != {names[0]}:
+                raise SystemExit('The compositor renderer changed during the sample')
+            result['renderer'] = names[0]
+        print(json.dumps(dict(result, api=api, query=urlsplit(page['url']).query,
+                              viewFrames=view['frames'], viewFps=view['fps'],
+                              viewGapP95Ms=view.get('gapP95Ms'), webPercent=cpu[web],
+                              gpuPercent=cpu[gpu], totalPercent=total,
+                              cpuMsPerFrame=round(10 * total / result['fps'], 2),
+                              cpuMsPerViewFrame=round(10 * total / view['fps'], 2)), allow_nan=False))
+        return
 
     red = (255, 0, 0)
     if options.read_reset:
@@ -399,10 +591,16 @@ def check(options):
         print(f"Web process {page['webProcess']} displayed worker frame {serial} and its exact copy")
         return
     if options.video_planes:
-        from PIL import ImageChops
+        from PIL import Image, ImageChops
         page = wait_for('Playing', None)
         if page['view']['width'] < 800 or page['view']['height'] < 480:
             raise SystemExit('Use a viewport at least 800 by 480 CSS pixels')
+        params = parse_qs(urlsplit(page['url']).query, keep_blank_values=True)
+        if options.require_video_format or options.require_video_decoder:
+            if 'file' not in params:
+                raise SystemExit('Decoder checks need a video-planes.html?file= clip')
+            report = json.loads(text_of(call('media', tab=page['id'])))
+            check_video_player(page, report, options.require_video_format, options.require_video_decoder)
         pictures = []
         for phase in range(3):
             call('evaluate', tab=page['id'], expression=f'showFrame({phase})')
@@ -415,6 +613,8 @@ def check(options):
             picture = image.crop((0, 0, round(800 * scale), round(480 * scale)))
             if picture.getcolors(32) is not None or (pictures and not ImageChops.difference(pictures[-1], picture).getbbox()):
                 raise SystemExit(f'Missing video or transform in picture {phase}')
+            if not phase and 'grid' in params:
+                check_video_grid(picture, params)
             pictures.append(picture)
         call('evaluate', tab=page['id'], expression='showFrame(-1)')
         w, h = pictures[0].size
@@ -462,6 +662,42 @@ def check(options):
             if title != 'PASS':
                 call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
         print(f"Web process {page['webProcess']} displayed six WebGPU canvases before and after reset")
+        return
+    if options.webgpu_history or options.webgl_history:
+        api = 'WebGL' if options.webgl_history else 'WebGPU'
+        page = wait_for('Holding pictures' if options.after_gpu_restart else ('PASS', 'Holding pictures'), None)
+        if page['title'] == 'Holding pictures':
+            if not options.after_gpu_restart:
+                raise SystemExit('End the GPU process and repeat the history check with --after-gpu-restart')
+            call('evaluate', tab=page['id'], expression='document.querySelector("button").click()')
+        query = parse_qs(urlsplit(page['url']).query, keep_blank_values=True)
+        if ('gl' in query) != bool(options.webgl_history):
+            raise SystemExit(f'Expected the {api} history fixture')
+        worker = 'worker' in query
+        colours = None
+        if not worker:
+            if page['view']['width'] < 780 or page['view']['height'] < 341:
+                raise SystemExit('Use a viewport at least 780 by 341 CSS pixels')
+            positions, colours = [], []
+            for i in range(18):
+                frame = 12 * (i // 3) + 5 * (i % 3)
+                colour = ((43 * frame + 21) % 256, (37 * frame + 61) % 256, (89 * frame + 82) % 256)
+                if 'translucent' in query:
+                    opaque = 'opaque' in query if options.webgl_history else frame // 12 % 2
+                    factor = 3 if opaque else 1 + frame % 3
+                    colour = tuple(channel // 3 * factor for channel in colour)
+                for dx in (10, 65, 120):
+                    for dy in (13, 40, 66):
+                        positions.append((130 * (i % 6) + dx, 101 + 80 * (i // 6) + dy))
+                        colours.append(colour)
+        shown = wait_for('PASS', colours)
+        if (page['id'], page['webProcess']) != (shown['id'], shown['webProcess']):
+            raise SystemExit('The tab or web process changed')
+        result = json.loads(text_of(call('evaluate', tab=page['id'], expression='window.historyResult')))['value']
+        if result != dict(checks=810, images=18, lost=int(options.after_gpu_restart), errors=[]):
+            raise SystemExit(f'Unexpected {api} history result {result}')
+        check_reuse(api)
+        print(f"Web process {page['webProcess']} verified 72 live frames and 18 retained {api} images")
         return
     if options.webgpu_frames:
         positions = [(256 * (i % 3) + x, 128 * (i // 3) + y)
@@ -714,7 +950,8 @@ def check(options):
                 if time.monotonic() >= deadline:
                     raise SystemExit(f'Expected hardware and then software GL, saw {renderers}')
                 time.sleep(.2)
-            check_display(page['webProcess'], 0)
+            if not options.no_gpu_devices:
+                check_display(page['webProcess'], 0)
         before = stats('window.timing')
         time.sleep(.65)
         after = stats('finish()')
@@ -924,7 +1161,8 @@ def check(options):
         if 'a CPU canvas of 720 x 480 has its own layer' not in trace:
             raise SystemExit('The CPU canvas did not get a layer before the reset')
     if not options.raster_loss:
-        check_display(team, 0)
+        if not options.no_gpu_devices:
+            check_display(team, 0)
         if 'frames are stored' not in text_of(call('logs', filter='GPU compositor')):
             raise SystemExit('Missing GPU compositor frame trace')
     call('evaluate', tab=first['id'], expression='document.querySelector("button").click()')
@@ -936,11 +1174,6 @@ def check(options):
         print(f'Web process {team} handled the reset on the page and in the worker')
         return
     if options.no_gpu_devices:
-        check_display(team, 0)
-        prefix = f'Summit team restrictions: web process {team}: '
-        trace = text_of(call('logs', filter=prefix))
-        if prefix + 'passed (' not in trace or prefix + 'ok: cannot open /dev/' not in trace:
-            raise SystemExit(f'Missing a successful graphics device denial test for {team}')
         print(f'Web process {team} presented all three rectangles with graphics devices denied')
         return
     check_display(team, 1)
@@ -950,8 +1183,10 @@ def check(options):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
-    group.add_argument('--no-gpu-devices', action='store_true',
-                       help='require a successful kernel denial test and no local EGL')
+    group.add_argument('--measure-display', choices=('webgl', 'webgpu'),
+                       help='measure canvas draws, frames delivered to the view and process CPU')
+    parser.add_argument('--seconds', type=int, choices=range(1, 11), metavar='N',
+                        help='measure for 1 to 10 seconds with --measure-display (default 5)')
     group.add_argument('--raster-loss', action='store_true',
                        help='check idle canvas events, cancellation and the next frame')
     group.add_argument('--read-reset', action='store_true',
@@ -974,6 +1209,10 @@ if __name__ == '__main__':
                         help='check WebGPU canvas texture usage and presentation')
     group.add_argument('--webgpu-reset', action='store_true',
                        help='verify WebGPU buffer replacement and OffscreenCanvas transfers')
+    group.add_argument('--webgl-history', action='store_true',
+                       help='check retained WebGL images across display and resizing')
+    group.add_argument('--webgpu-history', action='store_true',
+                       help='check live and retained images across WebGPU display, resizing and reconfiguration')
     group.add_argument('--webgpu-frames', action='store_true',
                        help='verify WebGPU formats, alpha modes and resize')
     group.add_argument('--webgl-retained', action='store_true',
@@ -1012,6 +1251,8 @@ if __name__ == '__main__':
                        help='check repeated tile updates, clears and changing dirty areas')
     group.add_argument('--cpu-canvas', action='store_true',
                        help='check migration, direct presentation and pixelated scaling')
+    parser.add_argument('--no-gpu-devices', action='store_true',
+                        help='require a successful kernel graphics denial test and no local EGL for the selected fixture')
     parser.add_argument('--require-renderer', metavar='PREFIX',
                         help='require the GL renderer in the GPU compositor trace to begin with PREFIX')
     parser.add_argument('--require-cpu-layer', action='store_true',
@@ -1020,6 +1261,10 @@ if __name__ == '__main__':
                         help='require direct WebGL or WebGPU bitmap conversion')
     parser.add_argument('--after-gpu-restart', action='store_true',
                         help='verify restored WebGL, WebGPU or GPU worker frames')
+    parser.add_argument('--require-reused-bitmap', action='store_true',
+                        help='verify use of a released display bitmap in a history or display measurement')
+    parser.add_argument('--require-reused-mapping', action='store_true',
+                        help='require the original read-only mapping in a history or display measurement')
     parser.add_argument('--require-webgpu-identifier', action='store_true',
                         help='with --webgpu-frames, require compositing by frame identifier')
     parser.add_argument('--require-async-webgpu', action='store_true',
@@ -1038,14 +1283,21 @@ if __name__ == '__main__':
                         help='with --tile-edges, require one upload for a tile and its edges')
     parser.add_argument('--require-layer-budget', action='store_true',
                         help='with --tiny-canvases, require the expected layer counts')
+    parser.add_argument('--require-video-format', choices=('NV12', 'I420', 'BGRA'),
+                        help='with --video-planes and ?file=, require this decoded format')
+    parser.add_argument('--require-video-decoder', metavar='TEXT',
+                        help='with --video-planes and ?file=, require this text in the decoder name')
     reference = parser.add_mutually_exclusive_group()
     reference.add_argument('--save-video', type=Path, help='write a reference PNG with --video-planes')
     reference.add_argument('--compare-video', type=Path, help='check a reference PNG with --video-planes')
     options = parser.parse_args()
     if options.require_renderer is not None and not options.require_renderer.strip():
         parser.error('--require-renderer needs a nonempty prefix')
-    if (options.save_video or options.compare_video) and not options.video_planes:
-        parser.error('--save-video and --compare-video need --video-planes')
+    if options.require_video_decoder is not None and not options.require_video_decoder.strip():
+        parser.error('--require-video-decoder needs a nonempty name')
+    if (options.save_video or options.compare_video or options.require_video_format
+            or options.require_video_decoder) and not options.video_planes:
+        parser.error('Video comparisons and decoder checks need --video-planes')
     if options.require_strided_read and not options.readback_rects:
         parser.error('--require-strided-read needs --readback-rects')
     if options.require_frame_stream and not options.frame_transport:
@@ -1056,8 +1308,13 @@ if __name__ == '__main__':
         parser.error('--require-combined-upload needs --tile-edges')
     if options.require_layer_budget and not options.tiny_canvases:
         parser.error('--require-layer-budget needs --tiny-canvases')
-    if options.after_gpu_restart and not (options.webgl_retained or options.webgpu_frames or options.worker_gpu or options.worker_held):
-        parser.error('--after-gpu-restart needs --webgl-retained, --webgpu-frames, --worker-gpu or --worker-held')
+    if options.after_gpu_restart and not (options.webgl_retained or options.webgpu_frames or options.webgpu_history or options.webgl_history or options.worker_gpu or options.worker_held):
+        parser.error('--after-gpu-restart needs --webgl-retained, --webgpu-frames, --webgpu-history, --webgl-history, --worker-gpu or --worker-held')
+    if options.seconds is not None and not options.measure_display:
+        parser.error('--seconds needs --measure-display')
+    if (options.require_reused_bitmap or options.require_reused_mapping) and not (
+            options.webgpu_history or options.webgl_history or options.measure_display):
+        parser.error('Checking bitmap reuse requires --webgpu-history, --webgl-history or --measure-display')
     if options.require_async_webgpu and not options.webgpu_frames:
         parser.error('--require-async-webgpu needs --webgpu-frames')
     if options.require_webgpu_identifier and not options.webgpu_frames:

@@ -66,6 +66,9 @@ object SummitCore {
   @JvmStatic external fun hasOwnHistory(container: Int): Boolean
   @JvmStatic external fun setOwnHistory(container: Int, on: Boolean, merge: Boolean): String
   @JvmStatic external fun history(limit: Int, source: Int): String
+  @JvmStatic external fun readerLook(): String
+  @JvmStatic external fun setReaderLook(look: String): String
+  @JvmStatic external fun withReaderLook(html: String): String
   @JvmStatic external fun removeHistory(url: String, container: Int)
   @JvmStatic external fun clearOwnHistory(container: Int, since: Long)
   /** Called by the profile's writer, on its thread: why saving fails, once, and "" when it works again (#837). */
@@ -104,7 +107,7 @@ object SummitCore {
   @JvmStatic external fun sidebar(): String
   @JvmStatic external fun editSidebar(request: ByteArray): String
   @JvmStatic external fun sidebarLocation(): String
-  @JvmStatic external fun importSidebar(path: String, shown: String, previewId: Long): String
+  @JvmStatic external fun importSidebar(path: String, shown: String, previewId: Long, asOpen: Boolean): String
   @JvmStatic external fun discardSidebar(previewId: Long)
   @JvmStatic external fun undoSidebar()
   @JvmStatic external fun setSession(session: String)

@@ -31,6 +31,13 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   val recorded get() = !private && !tor && visit == null
   /** HTTPS can still ask for an off-the-record visit until the response commits. */
   var awaitingResponse = false
+  /** Restored before its site ever answered: until a page of it is there, it counts as one that still waits. */
+  internal var neverAnswered = false
+  /**
+   * A site has answered in the tab at least once: lastCommittedUrl is the last that did. Not yet one that waits, was
+   * stopped before, or has not begun to load.
+   */
+  internal val hasAnswered get() = !neverAnswered && (lastCommittedUrl.isNotEmpty() || !url.startsWith("https://"))
   /** The previous page is still safe to restore if Android stops us during that load. */
   var lastCommittedUrl = ""
   internal var safetyWarning by mutableStateOf<SafeBrowsing.Warning?>(null)
@@ -115,6 +122,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   var pinId by mutableStateOf("")
   var pinned by mutableStateOf(false)
   var pinTarget by mutableStateOf("")
+  /** At another page than its pin's (#1357): it has a mark then. */
+  val leftPin by androidx.compose.runtime.derivedStateOf { pinned && pinTarget.isNotEmpty() && TabRules.leftPin(pinTarget, this.url) }
   /** The group the tab is in (#741); its tabs are next to each other. Pinned tabs are in none. */
   var group by mutableStateOf<TabGroup?>(null)
     internal set
@@ -213,6 +222,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   /** Who wanted the load (#912, FormResends), and the page's no to a form sent again, until another page shows. */
   internal var loadStart = FormResends.PAGE
   internal var formRefused = false
+  /** What Forget This Site loads in the tab is not recorded. */
+  internal val byForgetting = LoadedByForgetting()
   /** The page stays loaded until then (uptime): a form has changes, or the page did not answer. */
   internal var formKeptUntil = 0L
   /** Whether something was typed in the page, as it said since the tab was last shown (HiddenPages). */
@@ -227,8 +238,11 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
 
   val live: Boolean get() = page != null
 
-  /** As kept with closed tabs. */
-  internal fun closedRecord() = org.json.JSONObject().put("url", url).put("title", title).put("name", name).put("icon", emblem)
+  private val onItsWay get() = awaitingResponse && hasAnswered && lastCommittedUrl.isNotEmpty()
+
+  /** As kept with closed tabs: the last page that answered while the next is on its way. One without any is in no file. */
+  internal fun closedRecord() = org.json.JSONObject().put("url", if (onItsWay) lastCommittedUrl else url).put("title", if (onItsWay) "" else title)
+    .put("unanswered", !hasAnswered).put("name", name).put("icon", emblem)
     .put("space", space).put("pinTitle", pinTitle).put("state", textOf(state)).put("pinned", pinned).put("pinTarget", pinTarget).put("container", container?.id ?: 0)
     .put("group", group?.let { org.json.JSONObject().put("title", it.title).put("color", it.color) })
 

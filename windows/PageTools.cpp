@@ -10,6 +10,7 @@
 #include "Palette.h"
 #include "PictureInPicture.h"
 #include "Script.h"
+#include "core/PageMinimap.h"
 #include "core/ScrollChrome.h"
 #include "core/SyncVault.h"
 #include "ui/PageScripts.h"
@@ -75,7 +76,7 @@ bool runInWorld(WKPageRef page, WKFrameInfoRef frame, const char* world, const s
 }
 
 PageTools::PageTools(Application& app)
-    : fApp(app), fDark(darkMode())
+    : fApp(app), fDark(darkMode()), fMinimap(app.profile.pageMinimap)
 {
 }
 
@@ -153,6 +154,13 @@ void PageTools::update(Controller& controller, bool again)
 
 void PageTools::changed()
 {
+    if (fMinimap != fApp.profile.pageMinimap) {
+        fMinimap = fApp.profile.pageMinimap;
+        eachPage([this](Tab& tab) {
+            if (!tab.window.tor && ownWorlds())
+                askWorld(tab, wide(minimap::kWorldName).c_str(), fMinimap ? minimap::kScript : minimap::kStopScript, {});
+        });
+    }
     fDark = darkMode();
     for (auto& controller : fControllers) {
         update(controller);
@@ -202,6 +210,8 @@ void PageTools::starting(Tab& tab)
 
 void PageTools::committed(Tab& tab)
 {
+    if (fMinimap && !tab.window.tor && ownWorlds())
+        askWorld(tab, wide(minimap::kWorldName).c_str(), minimap::kScript, {});
     fPictures.PageGone(uint64_t(tab.id));
     fFrames.erase(tab.id);
     applyBackground(tab);
@@ -261,7 +271,7 @@ bool Window::barsHeld() const
 {
     if (finding || replacing || editing || drag.key || drag.resizing || media || panel || asking || (palette && palette->visible())) return true;
     const auto focus = GetFocus();
-    if (focus == address || focus == find || (focus == hwnd && focusKey)) return true;
+    if (focus == address || focus == find || (rowName && focus == rowName) || (focus == hwnd && focusKey)) return true;
     GUITHREADINFO thread { sizeof(thread) };
     if (GetGUIThreadInfo(GetCurrentThreadId(), &thread) && (thread.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE))) return true;
     return false;

@@ -7,6 +7,7 @@ option(SUMMIT_MODERN_WEBKIT "Build Summit with the native multiprocess WebKit AP
 # Clang): .github/workflows/unit-tests.yml.
 option(SUMMIT_TESTS_ONLY "On Haiku: the shared core and its tests, without the engine and the browser" OFF)
 option(SUMMIT_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(SUMMIT_COVERAGE "Measure shared core coverage with GCC" OFF)
 option(SUMMIT_FUZZ "Build summit_fuzz with libFuzzer (Clang)" OFF)
 if(SUMMIT_FUZZ)
     set(SUMMIT_SANITIZE ON)
@@ -33,13 +34,20 @@ add_library(summit_core src/core/SavedDetails.cpp src/core/LocalSignIns.cpp src/
     src/core/Address.cpp src/core/Bangs.cpp src/core/Calculator.cpp src/core/UnitConversion.cpp src/core/Commands.cpp src/core/SettingsIndex.cpp src/core/SiteSearch.cpp src/core/SearchSuggest.cpp src/core/AddressField.cpp src/core/Shortcuts.cpp src/core/FirstRun.cpp src/core/PageLinks.cpp src/core/AutoFill.cpp src/core/PaymentCards.cpp src/core/Protocol.cpp src/core/HistoryVisits.cpp src/core/FrequentSites.cpp src/core/HttpsOnly.cpp src/core/Profile.cpp src/core/ProfileWriter.cpp src/core/Bookmarks.cpp src/core/BookmarkIO.cpp src/core/ImportDatabase.cpp src/core/BrowserImport.cpp src/core/BrowserImportChromium.cpp src/core/BrowserImportFirefox.cpp src/core/BrowserImportArc.cpp src/core/BrowserImportZen.cpp src/core/BrowserImportArdia.cpp src/core/SidebarImport.cpp src/core/BrowserImportStore.cpp src/core/EngineCookies.cpp src/core/BookmarkKeywords.cpp src/core/BookmarkQueries.cpp src/core/ExtensionBrowserData.cpp src/core/ExtensionPrivacy.cpp src/core/ExtensionArchiveInstall.cpp src/core/ExtensionCatalog.cpp src/core/ExtensionIdentity.cpp src/core/ExtensionStore.cpp src/core/ExtensionBlocklist.cpp
     src/core/ExtensionShortcut.cpp src/core/ExtensionUpdate.cpp src/core/ExtensionUpdateCheck.cpp src/core/ExtensionManagement.cpp src/core/UserAgent.cpp
     src/core/ExtensionPackage.cpp src/core/StoreOffer.cpp src/core/DownloadText.cpp src/core/DownloadPlace.cpp src/core/UploadFolder.cpp src/core/CrashReport.cpp src/core/DownloadHistory.cpp src/core/FormHistory.cpp src/core/ContainerHistory.cpp src/core/Favicon.cpp src/core/LogText.cpp src/core/InternalPages.cpp src/core/Zoom.cpp src/core/Suggest.cpp src/core/DevTools.cpp src/core/DevToolsFormat.cpp src/core/DevToolsElements.cpp src/core/PageSource.cpp
-    src/core/Mcp.cpp src/core/McpHttp.cpp src/core/McpClients.cpp src/core/McpAgent.cpp src/core/McpInspector.cpp src/core/WebAppManifest.cpp src/core/Wording.cpp src/core/WebAppIcon.cpp src/core/Feeds.cpp src/core/FeedPages.cpp src/core/TabTiling.cpp src/core/TabHygiene.cpp src/core/TabOrganizer.cpp src/core/TabStrip.cpp src/core/LinkRouting.cpp src/core/MouseGestures.cpp src/core/PagePinch.cpp src/core/MemorySaver.cpp src/core/CloseQuestions.cpp src/core/SiteDefaults.cpp src/core/TabGroups.cpp src/core/LiveFolders.cpp src/core/Spaces.cpp src/core/SpaceTheme.cpp src/core/Pins.cpp src/core/UpdateCheck.cpp src/core/ReleaseSignature.cpp src/core/ListsManifest.cpp src/core/Spelling.cpp src/core/PageLanguage.cpp src/core/TranslationModels.cpp src/core/LoadError.cpp src/core/TestingSwitches.cpp src/core/ProfileLock.cpp src/core/BrowserProfiles.cpp
+    src/core/Mcp.cpp src/core/McpHttp.cpp src/core/McpClients.cpp src/core/McpAgent.cpp src/core/McpInspector.cpp src/core/WebAppManifest.cpp src/core/Wording.cpp src/core/WebAppIcon.cpp src/core/Feeds.cpp src/core/FeedPages.cpp src/core/TabTiling.cpp src/core/TabHygiene.cpp src/core/TabOrganizer.cpp src/core/TabStrip.cpp src/core/LinkRouting.cpp src/core/MouseGestures.cpp src/core/PagePinch.cpp src/core/MemorySaver.cpp src/core/CloseQuestions.cpp src/core/SiteDefaults.cpp src/core/TabGroups.cpp src/core/LiveFolders.cpp src/core/Spaces.cpp src/core/SpaceLock.cpp src/core/PageWatch.cpp src/core/PlaceLinks.cpp src/core/ReaderLook.cpp src/core/SpaceTheme.cpp src/core/Pins.cpp src/core/UpdateCheck.cpp src/core/ReleaseSignature.cpp src/core/ListsManifest.cpp src/core/Spelling.cpp src/core/PageLanguage.cpp src/core/TranslationModels.cpp src/core/LoadError.cpp src/core/TestingSwitches.cpp src/core/ProfileLock.cpp src/core/BrowserProfiles.cpp
     src/core/SafeBrowsing.cpp src/core/PasswordHealth.cpp src/core/PasswordReport.cpp src/core/PasswordSuggestion.cpp src/core/ReadingList.cpp src/core/ContentBlocker.cpp src/core/ContentBlockerService.cpp src/core/FilterListText.cpp src/core/BlockElement.cpp src/core/Connection.cpp src/core/CertificateWarning.cpp src/core/Fingerprinting.cpp src/core/PrivacyStats.cpp src/core/LinkPrivacy.cpp src/core/NetworkSettings.cpp src/core/BeforeContact.cpp src/core/ProxyScript.cpp src/core/RequestRoute.cpp src/core/SiteForgetting.cpp
     src/core/PageProtections.cpp src/core/Tor.cpp src/core/PrivacyTest.cpp src/core/RequestOtr.cpp src/core/SinceLastVisit.cpp src/core/SinceLastVisitScript.cpp src/core/PageTweaks.cpp
     src/core/FindReplace.cpp
     src/core/AutoPictureInPicture.cpp src/core/DarkPages.cpp src/core/PageCapture.cpp src/core/PageSelection.cpp src/core/ScrollChrome.cpp src/core/SelectionSearch.cpp src/core/VideoCodecHelp.cpp
     src/core/CertificateRevocations.cpp src/core/ContainerRules.cpp src/core/EnergySaver.cpp)
 target_compile_features(summit_core PUBLIC cxx_std_20)
+if(SUMMIT_COVERAGE)
+    if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        message(FATAL_ERROR "SUMMIT_COVERAGE requires GCC")
+    endif()
+    target_compile_options(summit_core PRIVATE --coverage "-fprofile-filter-files=src/core/.*")
+    target_link_options(summit_core INTERFACE --coverage)
+endif()
 target_link_libraries(summit_core PUBLIC OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS})
 target_link_libraries(summit_core PRIVATE summit_cld2)
 if(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
@@ -81,6 +89,7 @@ endif()
 # Single-process allocation measurements. Only the standalone benchmark
 # replaces operator new, never the browser or the test suite.
 add_executable(summit_core_memory EXCLUDE_FROM_ALL tools/bench/core-memory.cpp)
+target_include_directories(summit_core_memory PRIVATE tests)
 target_link_libraries(summit_core_memory PRIVATE summit_core)
 enable_testing()
 if(APPLE AND (NOT CMAKE_CROSSCOMPILING OR CMAKE_CROSSCOMPILING_EMULATOR))
@@ -152,6 +161,7 @@ find_program(SUMMIT_NODE node)
 if(SUMMIT_NODE AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME summit_saved_details_focus COMMAND ${SUMMIT_NODE}
         ${CMAKE_SOURCE_DIR}/tests/sync/focus.js $<TARGET_FILE:summit_saved_detail_tests>)
+    add_test(NAME summit_page_watch_script COMMAND ${SUMMIT_NODE} ${CMAKE_SOURCE_DIR}/tests/page-watch.mjs $<TARGET_FILE:summit_page_watch_tests>)
     add_test(NAME summit_translation_order COMMAND ${SUMMIT_NODE}
         ${CMAKE_SOURCE_DIR}/tests/translation/order.js ${CMAKE_SOURCE_DIR}/resources/translation/document.js)
     add_test(NAME summit_picture_window COMMAND ${SUMMIT_NODE}
@@ -184,6 +194,8 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME summit_chrome_version COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_chrome_version.py)
     add_test(NAME summit_airos_build_list COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_airos_build_list.py)
     add_test(NAME summit_package_install COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tests/test_package_vm.py InstallTest)
+    add_test(NAME summit_website_runner COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tests/browser/test_webcheck.py)
+    set_tests_properties(summit_website_runner PROPERTIES LABELS loopback)
     add_test(NAME summit_windows_build_list COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_windows_build_list.py)
     add_test(NAME summit_own_requests COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_own_requests.py)
     # It runs the Android build script, which is for Linux.
@@ -198,6 +210,35 @@ add_test(NAME summit_core COMMAND summit_tests)
 add_executable(summit_session_state_tests tests/SessionStateTests.cpp)
 target_link_libraries(summit_session_state_tests PRIVATE summit_core)
 add_test(NAME summit_session_state COMMAND summit_session_state_tests)
+add_executable(summit_browser_workflow_tests tests/BrowserWorkflowTests.cpp)
+target_link_libraries(summit_browser_workflow_tests PRIVATE summit_core)
+add_test(NAME summit_browser_workflows COMMAND summit_browser_workflow_tests)
+
+# Register individual cases without running a target binary on the build host.
+set(scenario_sources
+    tests/scenarios/Extensions.cpp
+    tests/scenarios/Navigation.cpp
+    tests/scenarios/Profiles.cpp
+    tests/scenarios/Sync.cpp
+    tests/scenarios/Inspector.cpp
+    tests/scenarios/Blocking.cpp
+    tests/scenarios/SmartFolders.cpp
+)
+add_executable(summit_scenarios tests/scenarios/Main.cpp ${scenario_sources})
+target_link_libraries(summit_scenarios PRIVATE summit_core)
+foreach(source IN LISTS scenario_sources)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${source}")
+    file(STRINGS "${source}" cases REGEX "^SCENARIO\\(")
+    foreach(declaration IN LISTS cases)
+        if(NOT declaration MATCHES "^SCENARIO\\(([a-z0-9_]+)\\)$")
+            message(FATAL_ERROR "Invalid scenario in ${source}: ${declaration}")
+        endif()
+        set(case_name "${CMAKE_MATCH_1}")
+        add_test(NAME summit_case_${case_name} COMMAND summit_scenarios ${case_name} "${CMAKE_SOURCE_DIR}/tests/fixtures")
+        set_tests_properties(summit_case_${case_name} PROPERTIES LABELS scenarios)
+    endforeach()
+endforeach()
+
 add_executable(summit_history_page_tests tests/HistoryPageTests.cpp)
 target_link_libraries(summit_history_page_tests PRIVATE summit_core)
 add_test(NAME summit_history_page COMMAND summit_history_page_tests)
@@ -462,6 +503,9 @@ add_test(NAME summit_mcp_clients COMMAND summit_mcp_clients_tests)
 add_executable(summit_tab_hygiene_tests tests/TabHygieneTests.cpp)
 target_link_libraries(summit_tab_hygiene_tests PRIVATE summit_core)
 add_test(NAME summit_tab_hygiene COMMAND summit_tab_hygiene_tests)
+add_executable(summit_windows_pending_page_tests tests/WindowsPendingPageTests.cpp windows/PendingPage.cpp)
+target_link_libraries(summit_windows_pending_page_tests PRIVATE summit_core)
+add_test(NAME summit_windows_pending_page COMMAND summit_windows_pending_page_tests)
 add_executable(summit-cli tools/cli/summit-cli.cpp src/core/CommandLine.cpp)
 if(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
     target_link_libraries(summit-cli PRIVATE network)
@@ -491,11 +535,14 @@ target_link_libraries(summit_tab_groups_tests PRIVATE summit_core)
 add_test(NAME summit_tab_groups COMMAND summit_tab_groups_tests)
 # The parsers that read outside data: their saved inputs here, on every
 # platform; the search for new ones with -DSUMMIT_FUZZ=ON (Clang).
-add_executable(summit_fuzz_corpus_tests tests/fuzz/FuzzCorpusTests.cpp tests/fuzz/FuzzTargets.cpp)
+add_executable(summit_fuzz_corpus_tests tests/fuzz/FuzzCorpusTests.cpp tests/fuzz/FuzzTargets.cpp windows/PendingPage.cpp)
 target_link_libraries(summit_fuzz_corpus_tests PRIVATE summit_core)
 add_test(NAME summit_fuzz_corpus COMMAND summit_fuzz_corpus_tests ${CMAKE_SOURCE_DIR}/tests/fuzz/corpus)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME summit_fuzz_runner COMMAND ${CMAKE_SOURCE_DIR}/tools/ci/test-fuzz.sh)
+endif()
 if(SUMMIT_FUZZ)
-    add_executable(summit_fuzz tests/fuzz/LibFuzzer.cpp tests/fuzz/FuzzTargets.cpp)
+    add_executable(summit_fuzz tests/fuzz/LibFuzzer.cpp tests/fuzz/FuzzTargets.cpp windows/PendingPage.cpp)
     target_link_libraries(summit_fuzz PRIVATE summit_core)
     target_link_options(summit_fuzz PRIVATE -fsanitize=fuzzer)
 endif()
@@ -586,6 +633,21 @@ add_test(NAME summit_spaces COMMAND summit_spaces_tests)
 add_executable(summit_container_history_tests tests/ContainerHistoryTests.cpp)
 target_link_libraries(summit_container_history_tests PRIVATE summit_core)
 add_test(NAME summit_container_history COMMAND summit_container_history_tests)
+add_executable(summit_archive_tests tests/ArchiveTests.cpp)
+target_link_libraries(summit_archive_tests PRIVATE summit_core)
+add_test(NAME summit_archive COMMAND summit_archive_tests)
+add_executable(summit_place_links_tests tests/PlaceLinksTests.cpp)
+target_link_libraries(summit_place_links_tests PRIVATE summit_core)
+add_test(NAME summit_place_links COMMAND summit_place_links_tests)
+add_executable(summit_page_watch_tests tests/PageWatchTests.cpp)
+target_link_libraries(summit_page_watch_tests PRIVATE summit_core)
+add_test(NAME summit_page_watch COMMAND summit_page_watch_tests)
+add_executable(summit_space_lock_tests tests/SpaceLockTests.cpp)
+target_link_libraries(summit_space_lock_tests PRIVATE summit_core)
+add_test(NAME summit_space_lock COMMAND summit_space_lock_tests)
+add_executable(summit_older_version_tests tests/OlderVersionTests.cpp)
+target_link_libraries(summit_older_version_tests PRIVATE summit_core)
+add_test(NAME summit_older_version COMMAND summit_older_version_tests)
 add_executable(summit_space_theme_tests tests/SpaceThemeTests.cpp)
 target_link_libraries(summit_space_theme_tests PRIVATE summit_core)
 add_test(NAME summit_space_theme COMMAND summit_space_theme_tests)

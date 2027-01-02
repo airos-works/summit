@@ -39,8 +39,12 @@ constexpr Entry entries[] = {
     { "new-small-window", NewSmallWindow }, { "small-window", OpenInSmallWindow },
     { "show-bookmarks", ShowBookmarks }, { "add-reading-list", AddReading }, { "show-reading-list", ShowReading }, { "feeds", ShowFeeds }, { "install-app", InstallApp }, { "privacy-report", ShowPrivacyReport }, { "bookmarks-bar", BookmarksBar }, { "show-history", HistoryMenu }, { "clear-history", ClearHistory }, { "downloads", Downloads }, { "save-page", SavePage }, { "view-source", ViewSource }, { "print", PrintPage }, { "save-pdf", SavePDF }, { "copy-highlight-link", CopyHighlightLink }, { "start-speaking", ReadAloud }, { "task-manager", ShowTasks }, { "page-tweaks", ShowPageTweaks }, { "responsive-design", ResponsiveMode }, { "new-tor-circuit", TorNewConnection }, { "compact-mode", CompactModeOn }, { "focus-mode", FocusModeOn }, { "lock-private-windows", LockPrivate },
     { "extensions", ManageExtensions }, { "copy-address", CopyAddress }, { "copy-clean-link", CopyCleanLink },
-    { "copy-markdown", CopyMarkdown }, { "email-page", EmailPage }, { "share", SharePage }, { "vertical-tabs", VerticalTabs },
-    { "preferences", Preferences }, { "reader", ReaderView }, { "picture-in-picture", PopVideo }, { "media-controls", MediaMenu }, { "rename-tab", RenameTab }, { "tab-icon", TabIcon }, { "tidy-tabs", TidyTabs }, { "mute-site", MuteSite }, { "merge-windows", MergeWindows }, { "jump-to-selection", JumpToSelection }, { "find-selection", FindSelection }, { "translate-page", TranslatePage }, { "split-view", SplitView }, { "next-pane", NextPane }, { "previous-pane", PreviousPane }, { "add-search-engine", AddEngine },
+    { "copy-markdown", CopyMarkdown }, { "email-page", EmailPage }, { "share", SharePage }, { "vertical-tabs", VerticalTabs }, { "sidebar-side", SidebarSide },
+    { "preferences", Preferences }, { "reader", ReaderView }, { "picture-in-picture", PopVideo }, { "media-controls", MediaMenu }, { "rename-tab", RenameTab }, { "tab-icon", TabIcon }, { "tidy-tabs", TidyTabs }, { "mute-site", MuteSite }, { "merge-windows", MergeWindows }, { "jump-to-selection", JumpToSelection }, { "find-selection", FindSelection }, { "translate-page", TranslatePage }, { "split-view", SplitView }, { "pane-left", PaneLeft }, { "pane-right", PaneRight }, { "pane-up", PaneUp }, { "pane-down", PaneDown }, { "mute-all-tabs", MuteAllTabs }, { "pause-all-media", PauseAllMedia },
+    { "new-space", NewSpace }, { "space-1", GoToSpace }, { "space-2", GoToSpace + 1 }, { "space-3", GoToSpace + 2 }, { "space-4", GoToSpace + 3 }, { "space-5", GoToSpace + 4 }, { "space-6", GoToSpace + 5 }, { "space-7", GoToSpace + 6 }, { "space-8", GoToSpace + 7 }, { "space-9", GoToSpace + 8 },
+    { "move-to-space", MoveToSpace }, { "clear-space", ClearSpace }, { "lock-space", LockSpace }, { "lock-spaces", LockSpaces }, { "copy-space-links", CopySpaceLinks }, { "export-spaces", ExportSpaces }, { "watch-page", WatchPage }, { "show-archive", ShowCleaned }, { "pin-tab", PinTab }, { "favorite-tab", FavoriteTab }, { "back-to-pin", BackToPin }, { "return-pins", ReturnPins }, { "new-pin-folder", NewPinFolderHere },
+    { "close-other-tabs", CloseOtherTabs }, { "close-duplicate-tabs", CloseDuplicateTabs }, { "sort-tabs-site", SortBySite }, { "sort-tabs-title", SortByTitle }, { "unload-tab", UnloadTab },
+    { "next-pane", NextPane }, { "previous-pane", PreviousPane }, { "add-search-engine", AddEngine },
 };
 
 }
@@ -173,6 +177,19 @@ void copyText(HWND owner, const std::wstring& text)
     CloseClipboard();
 }
 
+std::wstring clipboardText(HWND owner)
+{
+    std::wstring text;
+    if (!IsClipboardFormatAvailable(CF_UNICODETEXT) || !OpenClipboard(owner)) return text;
+    if (const auto memory = GetClipboardData(CF_UNICODETEXT))
+        if (const auto* data = static_cast<const wchar_t*>(GlobalLock(memory))) {
+            text.assign(data, wcsnlen(data, GlobalSize(memory) / sizeof(wchar_t)));
+            GlobalUnlock(memory);
+        }
+    CloseClipboard();
+    return text;
+}
+
 void Window::runScript(const char* script)
 {
     if (tab()) askWorld(*tab(), L"summit-scroll", script, {});
@@ -191,6 +208,7 @@ bool Window::available(std::string_view id) const
 {
     const auto* command = commands::Find(id);
     if (!command || !commands::Available(*command, { webPage(), privateMode, tor })) return false;
+    if (const auto offered = offersTabCommand(commandNumber(id))) return *offered;
     if (id == "small-window") return canBeSmall();
     if (id == "install-app") return webApp.empty() && !unrecorded() && !tab()->record.url.starts_with("file:");
     if (compact && (id == "split-view" || id == "pin-tab" || id == "rename-tab" || id == "tab-icon" || id == "group-tab" || id == "next-tab" || id == "previous-tab")) return false;
@@ -208,11 +226,12 @@ bool Window::available(std::string_view id) const
     if (id == "redo-tabs") return changes.CanRedo();
     if (id == "back") return tab()->canGoBack();
     if (id == "forward") return tab()->page && WKPageCanGoForward(tab()->page);
-    if (id == "reopen-closed-tab") return !privateMode && !app.profile.closedSessions.empty();
+    if (id == "reopen-closed-tab") return !privateMode && !app.closedID().empty();
     if (id == "reader") return tab()->readerAvailable || tab()->readerActive;
     if (id == "translate-page") return !tor && !tab()->readerActive;
     if (id == "next-pane" || id == "previous-pane") return shownTiling();
     if (id == "extensions") return !privateMode && app.extensions;
+    if (!app.containers && (id == "settings:containers" || id.find("container-") != id.npos)) return false;
     if (commands::IsSettings(*command)) return !preferencePageFor(commands::Section(*command)).empty();
     if (commands::IsSetting(*command)) {
         const auto* setting = settings::Find(commands::SettingID(*command));
@@ -277,6 +296,7 @@ bool Window::pageCommand(unsigned id)
         sendChosen(*this, id - SendToDevice);
         return true;
     }
+    if (tabCommand(id)) return true;
     auto* current = tab();
     const auto& record = current->record;
     switch (id) {

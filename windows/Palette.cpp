@@ -1,9 +1,11 @@
 #include "Palette.h"
 #include "DialogLook.h"
+#include "Menu.h"
 #include "core/AddressField.h"
 #include "core/Bangs.h"
 #include "core/Commands.h"
 #include "core/InternalPages.h"
+#include "core/SpaceLock.h"
 #include "core/Tor.h"
 #include <commctrl.h>
 #include <ctime>
@@ -28,6 +30,8 @@ const wchar_t* glyph(PaletteRow::Kind kind)
     case PaletteRow::Kind::Calculator: return L"\uE8EF";
     case PaletteRow::Kind::Create: return L"\uE710";
     case PaletteRow::Kind::Site: return L"\uE774";
+    case PaletteRow::Kind::Space: return L"\uF168";
+    case PaletteRow::Kind::Folder: return L"\uE8B7";
     }
     return L"\uE721";
 }
@@ -39,19 +43,20 @@ std::vector<OpenTab> openTabs(const Window& window)
     for (const auto& tab : window.tabs) {
         const auto space = utf8(window.spaceWords(*tab));
         if (space.empty()) ++position;
-        if (tab.get() == window.tab()) continue;
+        if (tab.get() == window.tab() || tab->lockedAway()) continue;
         auto where = space.empty() ? "Tab " + std::to_string(position) : "Space " + space;
         if (auto* item = window.strip.Find(tab->id))
             if (auto* group = window.strip.FindGroup(item->group); group && !group->title.empty()) where += " · " + group->title;
+        if (const auto words = containerWords(*tab); !words.empty()) where += " · " + utf8(words);
         auto title = tab->record.title;
         if (auto name = utf8(label(*tab)); name != title) title = title.empty() ? name : name + " — " + title;
-        result.push_back({ tab->id, tab->record.url, title, where });
+        result.push_back({ tab->id, tab->record.url, title, where, {}, window.tab() && window.tab()->container != tab->container });
     }
     // Pins that have no tab here yet, after them (Pins.cpp).
     if (window.pinsOn())
         for (const auto& place : window.app.placedPins()) {
             const auto item = window.listed(window.pinKey(place.id));
-            if (!item.key || item.tab || item.url.empty()) continue;
+            if (!item.key || item.tab || item.url.empty() || !spacelock::MayShow(window.app.profile, place)) continue;
             result.push_back({ item.key, item.url, utf8(item.title), place.space == kFavorites ? "Favorite"
                 : "Space " + DisplayText(ResolveSpace(window.app.spaces(), place.space).space.name, 60) + " · Pinned" });
         }
@@ -145,7 +150,7 @@ void Palette::build(bool complete)
     const auto now = std::time(nullptr);
     static const std::vector<PageRecord> none;
     // Private and Tor windows do not show where ordinary ones have been.
-    const auto& history = window.privateMode ? none : profile.history;
+    const auto& history = window.privateMode ? none : window.app.historyOf(window.tab()).history;
     if (site.Active()) {
         PaletteRow search;
         search.title = wide(DisplayText(trimmed, 200));
@@ -158,14 +163,15 @@ void Palette::build(bool complete)
         return;
     }
     const auto keyword = profile.bookmarks.ResolveKeyword(trimmed);
-    auto matches = MatchAddress(history, profile.bookmarks.Pages(), text, now, kPages, complete && !keyword);
-    if (!window.unrecorded() && !keyword) AddTypedRedirects(matches, profile.typedRedirects, text, kPages, complete);
+    auto matches = MatchAddress(history, profile.bookmarks.Pages(), text, now, kPages, complete && !keyword, profile.neverSuggest);
+    if (!window.unrecorded() && !keyword) AddTypedRedirects(matches, window.app.historyOf(window.tab()).typedRedirects, text, kPages, complete, profile.neverSuggest);
     const auto provider = SuggestionSearchEngine(window.tor, window.unrecorded());
     if (!keyword) {
         AddEmailSite(matches, trimmed, kPages);
         const auto tabs = openTabs(window);
         AddOpenTabs(matches, tabs, trimmed, kPages);
         if (profile.openTabFirst) PreferOpenTab(matches, tabs, trimmed, kPages);
+        if (window.pinsOn()) AddPlaces(matches, profile, trimmed, kPages, window.activeSpace().id);
     }
     fill = matches.fill;
     suggestSearches(matches);
@@ -280,6 +286,15 @@ PaletteRow Palette::row(const AddressRow& from) const
         }
         break;
     case What::Page:
+        if (item.kind == Suggestion::Kind::Space || item.kind == Suggestion::Kind::PinFolder) {
+            const bool folder = item.kind == Suggestion::Kind::PinFolder;
+            row.kind = folder ? Kind::Folder : Kind::Space;
+            row.title = wide(DisplayText(item.title, 200));
+            row.detail = folder ? L"Folder of pinned tabs" + (item.label.empty() ? L"" : L" · " + wide(DisplayText(item.label, 60))) : std::wstring(L"Go to space");
+            row.place = item.command;
+            row.text = text; // the field keeps what was typed
+            break;
+        }
         if (item.tabID) {
             row.kind = Kind::Tab;
             row.title = wide(DisplayText(item.title.empty() ? ShortAddress(item.url) : item.title, 200));
@@ -369,6 +384,53 @@ bool Palette::move(unsigned key)
     return true;
 }
 
+// What can be done with a suggested page (#1365): Shift+Delete, or its menu.
+bool Palette::removePage(int index)
+{
+    if (!visible() || index < 0 || size_t(index) >= rows.size() || window.privateMode) return false;
+    const auto& row = rows[size_t(index)];
+    if (!row.page()) return false;
+    // From the history that the rows are of.
+    auto& app = window.app;
+    const auto* tab = window.tab();
+    const auto remove = [&](Profile& records) { return records.RemoveSuggestion(row.text); };
+    if (!(tab && app.hasOwnHistory(tab->container) ? app.changeHistory(*tab, remove, true) : remove(app.profile))) return false;
+    window.announce(L"Removed from history");
+    rebuild();
+    app.scheduleRemoval();
+    return true;
+}
+
+// The list again for what was typed, without completing it: the page that went
+// may be what the field was filled with.
+void Palette::rebuild()
+{
+    const auto typed = text;
+    window.fillAddress(wide(typed));
+    const auto end = GetWindowTextLengthW(window.address);
+    SendMessageW(window.address, EM_SETSEL, end, end);
+    text = typed;
+    build(false);
+}
+
+void Palette::rowMenu(int index, POINT screen)
+{
+    if (index < 0 || size_t(index) >= rows.size() || window.privateMode || !rows[size_t(index)].page()) return;
+    const auto url = rows[size_t(index)].text;
+    const auto host = AddressHost(url);
+    PopupMenu menu;
+    menu.add(L"&Remove from history\tShift+Del", [this, index, url] {
+        if (size_t(index) < rows.size() && rows[size_t(index)].text == url) removePage(index);
+    }, std::ranges::any_of(window.app.historyOf(window.tab()).history, [&](const auto& page) { return page.url == url; }));
+    menu.add(L"&Never suggest this site", [this, url] {
+        if (!window.app.profile.NeverSuggest(url)) return;
+        window.announce(L"This site is no longer suggested");
+        rebuild();
+        window.app.schedule();
+    }, !host.empty());
+    menu.show(window.hwnd, screen);
+}
+
 bool Palette::escape()
 {
     if (!visible()) return false;
@@ -438,6 +500,13 @@ void Palette::choose(int index, Where where)
         run(row.command);
         return;
     }
+    if (!row.place.empty()) {
+        hide();
+        window.editing = false;
+        window.leaveAddress();
+        window.showPlace(row.place, row.kind == PaletteRow::Kind::Folder);
+        return;
+    }
     if (row.tab) {
         hide();
         window.editing = false;
@@ -504,6 +573,55 @@ void Palette::go(const std::string& value, Where where)
     else showMessage(window.hwnd, wide(result.error).c_str(), L"Summit", MB_ICONWARNING);
 }
 
+bool Palette::wouldSearch(const std::string& value) const
+{
+    const auto trimmed = Trim(value);
+    if (fs::path(wide(trimmed)).is_absolute() || window.app.profile.bookmarks.ResolveKeyword(trimmed) || summit::tor::OnionAddress(trimmed)) return false;
+    const auto result = window.resolve(trimmed);
+    return result.error.empty() && (result.search || !result.bang.empty());
+}
+
+// The field's menu: what Windows' own has for text, and Paste and go (#1370).
+void Palette::fieldMenu(POINT screen)
+{
+    const auto field = window.address;
+    SetFocus(field);
+    if (screen.x == -1 && screen.y == -1) {
+        RECT area;
+        GetWindowRect(field, &area);
+        screen = { area.left, area.bottom };
+    }
+    DWORD start = 0, end = 0;
+    SendMessageW(field, EM_GETSEL, WPARAM(&start), LPARAM(&end));
+    const auto length = GetWindowTextLengthW(field);
+    // One line: an address that was broken into several is joined, words are not.
+    const auto copied = clipboardText(field);
+    std::wstring joined, spaced;
+    for (const auto c : copied) {
+        if (c != L'\r' && c != L'\n') joined += c, spaced += c;
+        else if (!spaced.empty() && spaced.back() != L' ') spaced += L' ';
+    }
+    const bool usable = !Trim(utf8(joined)).empty() && joined.size() <= 65536;
+    const bool search = usable && wouldSearch(utf8(joined));
+    const auto text = utf8(search ? spaced : joined);
+    const auto send = [field](UINT message, WPARAM w = 0, LPARAM l = 0) { return [=] { SendMessageW(field, message, w, l); }; };
+    PopupMenu menu;
+    menu.add(L"&Undo\tCtrl+Z", send(EM_UNDO), SendMessageW(field, EM_CANUNDO, 0, 0));
+    menu.separator();
+    menu.add(L"Cu&t\tCtrl+X", send(WM_CUT), start != end);
+    menu.add(L"&Copy\tCtrl+C", send(WM_COPY), start != end);
+    menu.add(L"&Paste\tCtrl+V", send(WM_PASTE), !copied.empty());
+    menu.add(search ? L"Paste and &search" : L"Paste and &go", [this, text] {
+        leaveSite();
+        go(text, Where::Here);
+    }, usable);
+    menu.add(L"&Delete\tDel", send(WM_CLEAR), start != end);
+    menu.separator();
+    menu.add(L"Select &all\tCtrl+A", send(EM_SETSEL, 0, -1), length && (start || int(end) < length));
+    hide();
+    menu.show(window.hwnd, screen);
+}
+
 void Palette::open(const std::string& url, Where where, bool typed, const std::string& title, const std::string& http)
 {
     if (url.empty()) return;
@@ -512,7 +630,8 @@ void Palette::open(const std::string& url, Where where, bool typed, const std::s
         const auto id = window.tab()->id;
         window.navigate(url);
         if (auto* tab = window.findTab(id)) tab->typedHttp = http;
-        if (typed && !window.unrecorded()) window.app.typedWatch.Typed(id, url, int64_t(GetTickCount64()));
+        // Where an address leads in a container, ordinary tabs are not told.
+        if (typed && !window.unrecorded() && !window.tab()->container) window.app.typedWatch.Typed(id, url, int64_t(GetTickCount64()));
         return;
     }
     PageRecord record;
@@ -520,7 +639,7 @@ void Palette::open(const std::string& url, Where where, bool typed, const std::s
     record.title = title;
     window.editing = false;
     // A new tab of the person's own: not after its opener's tabs.
-    if (auto* tab = window.open(std::move(record), where == Where::NewTab)) tab->typedHttp = http;
+    if (auto* tab = window.open(std::move(record), where == Where::NewTab, nullptr, nullptr, window.tab()->container)) tab->typedHttp = http;
     window.leaveAddress();
 }
 
@@ -654,6 +773,13 @@ LRESULT CALLBACK Palette::listProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT
         self.choose(rowAt(), behind ? GetKeyState(VK_SHIFT) < 0 ? Where::NewTab : Where::Behind : Where::Here);
         return 0;
     }
+    case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: return 0;
+    case WM_RBUTTONUP: {
+        POINT at { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+        ClientToScreen(hwnd, &at);
+        self.rowMenu(rowAt(), at);
+        return 0;
+    }
     case WM_NCPAINT: {
         const auto result = DefSubclassProc(hwnd, msg, w, l);
         if (auto dc = GetWindowDC(hwnd)) {
@@ -689,6 +815,7 @@ LRESULT CALLBACK Palette::fieldProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UIN
         EndPaint(hwnd, &ps);
         return 0;
     }
+    if (msg == WM_CONTEXTMENU) return self.fieldMenu({ GET_X_LPARAM(l), GET_Y_LPARAM(l) }), 0;
     if (msg == WM_SETFOCUS && !drawn.empty()) InvalidateRect(hwnd, nullptr, TRUE);
     if (msg == WM_IME_STARTCOMPOSITION) self.composing = true;
     else if (msg == WM_IME_ENDCOMPOSITION) self.composing = false;

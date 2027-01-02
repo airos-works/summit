@@ -90,6 +90,11 @@ public:
     }
     bool FilterNavigation(const BWebKitNavigationFilterRequest& request, std::string& replacement) override
     {
+        // A tab that Forget This Site loaded is the person's again (LoadedByForgetting).
+        if (!fPrivate && request.userGesture && !request.redirect) {
+            BMessage message(kPersonNavigates);
+            SendToWindow(request.view, message);
+        }
         auto cleaned = Clean(request);
         if (auto rewritten = OtherName(request, cleaned ? *cleaned : std::string(request.url ? request.url : ""))) cleaned = std::move(rewritten);
         if (Route(request, cleaned ? *cleaned : std::string(request.url ? request.url : ""))) {

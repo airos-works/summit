@@ -130,6 +130,7 @@ public:
                 TruncateString(&detail, B_TRUNCATE_END, right - x);
                 SetHighColor(selected ? Mix(selectedText, selectedBackground, 0.25f)
                     : row.kind == SuggestionRow::Kind::Search || row.kind == SuggestionRow::Kind::Command
+                        || row.kind == SuggestionRow::Kind::Space || row.kind == SuggestionRow::Kind::PinFolder
                         || row.kind == SuggestionRow::Kind::Calculator ? Mix(background, text, 0.55f) : link);
                 DrawString(detail.String(), BPoint(x, baseline));
             }
@@ -149,6 +150,15 @@ public:
     {
         const int32 row = RowAt(where);
         if (row < 0) return;
+        if (Window()->CurrentMessage()->GetInt32("buttons", 0) == B_SECONDARY_MOUSE_BUTTON) {
+            if (!fRows[row].avoidable) return;
+            BMessage menu(kSuggestionMenu);
+            menu.AddString("url", fRows[row].url.c_str());
+            menu.AddBool("removable", fRows[row].removable);
+            menu.AddPoint("where", ConvertToScreen(where));
+            fOwner.SendMessage(&menu);
+            return;
+        }
         BMessage chosen(kSuggestionChosen);
         chosen.AddInt32("index", row);
         chosen.AddInt64("tabID", fRows[row].tabID);
@@ -166,7 +176,8 @@ private:
         return where.y >= 0 && row < static_cast<int32>(fRows.size()) ? row : -1;
     }
     // A clock for history, a star for bookmarks, a magnifier for a search,
-    // a prompt for a command, an equals sign for the calculator.
+    // a prompt for a command, an equals sign for the calculator, a ring with a
+    // dot for a space, a folder for a folder of pinned tabs.
     void DrawGlyph(SuggestionRow::Kind kind, BRect frame, rgb_color color)
     {
         SetHighColor(color);
@@ -210,6 +221,19 @@ private:
             StrokeEllipse(center, radius * 0.38f, radius * 0.85f);
             StrokeLine(BPoint(center.x - radius * 0.85f, center.y), BPoint(center.x + radius * 0.85f, center.y));
             break;
+        case SuggestionRow::Kind::Space:
+            // As in the sidebar's row of spaces.
+            StrokeEllipse(center, radius * 0.85f, radius * 0.85f);
+            FillEllipse(center, radius * 0.35f, radius * 0.35f);
+            break;
+        case SuggestionRow::Kind::PinFolder: {
+            const BRect body(center.x - radius * 0.9f, center.y - radius * 0.45f, center.x + radius * 0.9f, center.y + radius * 0.75f);
+            StrokeRoundRect(body, 1.5f, 1.5f);
+            StrokeLine(body.LeftTop(), BPoint(body.left + radius * 0.2f, body.top - radius * 0.3f));
+            StrokeLine(BPoint(body.left + radius * 0.2f, body.top - radius * 0.3f), BPoint(center.x - radius * 0.1f, body.top - radius * 0.3f));
+            StrokeLine(BPoint(center.x - radius * 0.1f, body.top - radius * 0.3f), BPoint(center.x + radius * 0.1f, body.top));
+            break;
+        }
         case SuggestionRow::Kind::Visit:
         case SuggestionRow::Kind::History:
             StrokeEllipse(center, radius * 0.85f, radius * 0.85f);

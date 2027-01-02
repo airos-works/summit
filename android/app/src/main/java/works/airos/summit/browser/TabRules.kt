@@ -13,11 +13,19 @@ object TabRules {
 
   /** The tabs to archive now, {"due": [ids], "delay": seconds until the next or -1} (#741). */
   @JvmStatic external fun archiveDue(tabs: String): String
+  /** The unpinned tabs of a space that close with Close Unpinned Tabs (#1356). */
+  @JvmStatic external fun toClear(tabs: String, space: String): LongArray
+  /** Whether [page] is another page than the pin's (#1357). */
+  @JvmStatic external fun leftPin(pin: String, page: String): Boolean
   @JvmStatic external fun recordArchived(pages: String)
   /** [{"url", "title", "time"}], newest first. */
   @JvmStatic external fun archived(): String
   /** Takes one off the list; "" clears it. */
-  @JvmStatic external fun removeArchived(url: String, time: Long)
+  /** "" for all. */
+  @JvmStatic external fun removeArchived(id: String)
+  @JvmStatic external fun archivedCount(): Int
+  /** Whether a link leads from a pinned tab's site to another (#632). */
+  @JvmStatic external fun leavesPinnedSite(page: String, destination: String): Boolean
   /** The tab that already shows url (#731) by the profile's setting, 0 for none. */
   @JvmStatic external fun findOpenTab(tabs: String, url: String, container: Int): Long
 

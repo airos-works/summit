@@ -383,6 +383,19 @@ void Tabs()
     Expect(PreferOpenTab(matches, tabs, "news.example/today", 8), "a page, whatever its fragment");
     Expect(!PreferOpenTab(matches, tabs, "github.com/a", 8) && !PreferOpenTab(matches, tabs, "github", 8) && !PreferOpenTab(matches, tabs, "", 8)
         && !PreferOpenTab(matches, tabs, "!gh a", 8) && !PreferOpenTab(matches, {}, "github.com", 8), "no tab");
+    // In another container: a row to choose, beside the page's own.
+    auto other = tabs[1];
+    other.elsewhere = true;
+    matches = {};
+    Suggestion page = Row("a");
+    page.url = DisplayAddress(other.url);
+    matches.pages = {page};
+    AddOpenTabs(matches, {other}, "github", 8);
+    Expect(matches.pages.size() == 2 && matches.pages[0].tabID == 4 && !matches.pages[1].tabID, "the page's row stays");
+    Expect(!PreferOpenTab(matches, {other}, "github.com", 8) && PreferOpenTab(matches, {other, tabs[1]}, "github.com", 8), "Return stays in the container");
+    matches.pages = {page};
+    AddOpenTabs(matches, {tabs[1]}, "github", 8);
+    Expect(matches.pages.size() == 1 && matches.pages[0].tabID == 4, "in the same one the tab's row stands for it");
 }
 
 void Hold()
@@ -432,8 +445,36 @@ void Undo()
 }
 }
 
+// #1365: a site that is never suggested, and a page taken out of the list.
+static void Never()
+{
+    Profile profile;
+    const auto page = [](const char* url, const char* title) { PageRecord page { url, title }; page.visited = 1000; page.visits = 5; return page; };
+    profile.history = { page("https://www.gifts.test/list", "Gift list"), page("https://shop.gifts.test/", "Gift shop"), page("https://gifts.test:8443/", "Gift test"), page("https://giftshop.test/", "Gift shop two") };
+    const std::vector<PageRecord> bookmarks { { "https://gifts.test/saved", "Gift saved" } };
+    profile.typedRedirects = { { "https://gift.test/", "https://gifts.test/", "Gift", 3, 1000 } };
+    const auto offered = [&](const char* typed) {
+        auto matches = MatchAddress(profile.history, bookmarks, typed, 2000, 8, true, profile.neverSuggest);
+        AddTypedRedirects(matches, profile.typedRedirects, typed, 8, true, profile.neverSuggest);
+        return matches;
+    };
+    Expect(offered("gift").pages.size() == 6 && offered("gifts").fill.text == "gifts.test/", "offered at first");
+    Expect(profile.NeverSuggest("https://www.gifts.test/list") && !profile.NeverSuggest("gifts.test") && !profile.NeverSuggest("") && !profile.NeverSuggest("a/b"), "a site");
+    auto matches = offered("gift");
+    Expect(matches.pages.size() == 1 && matches.pages[0].url == "https://giftshop.test/" && matches.fill.text == "giftshop.test/", "its pages and subdomains aren't offered, others are");
+    Expect(offered("gifts.test/l").fill.Empty() && profile.history.size() == 4, "nor completed, and the history stays");
+    std::vector<OpenTab> tabs { { 1, "https://gifts.test/list", "Gift list", {} } };
+    AddOpenTabs(matches, tabs, "gift", 8);
+    Expect(matches.pages.size() == 2, "an open tab is");
+    Expect(profile.ForgetSite("gifts.test") && profile.neverSuggest.empty(), "forgotten with the site");
+
+    Expect(profile.RemoveSuggestion("https://www.gifts.test/list") && !profile.RemoveSuggestion("https://www.gifts.test/list") && profile.history.size() == 3, "one page");
+    Expect(profile.RemoveSuggestion("https://gifts.test/") && profile.typedRedirects.empty(), "where a typed address led");
+}
+
 int main()
 {
+    Never();
     LiteralAddresses();
     Undo();
     Order();

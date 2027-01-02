@@ -13,7 +13,7 @@ namespace summit {
 // One line of the list under the address field.
 struct SuggestionRow {
     // Command and Calculator: the command palette (#631, core/Commands.h).
-    enum class Kind { Visit, Search, History, Bookmark, Extension, Command, Calculator, Site };
+    enum class Kind { Visit, Search, History, Bookmark, Extension, Command, Calculator, Site, Space, PinFolder };
     Kind kind = Kind::History;
     std::string title;
     // Dimmer text after the title: the short address, or "Search with …".
@@ -35,6 +35,9 @@ struct SuggestionRow {
     std::vector<Run> runs;
     std::string content;
     bool deletable = false;
+    // A page that Shift+Delete takes out of the history, and one whose site
+    // need not be suggested again (#1365).
+    bool removable = false, avoidable = false;
     int64 tabID = 0;
     std::string engineID;
     // Kind::Command: the command's id, and its keys, drawn at the row's end.

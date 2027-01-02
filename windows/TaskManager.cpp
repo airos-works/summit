@@ -109,7 +109,8 @@ private:
                 entry.id = std::to_string(tab->id);
                 // A private window's tab is named, never shown.
                 entry.privateWindow = tab->unrecorded();
-                if (!entry.privateWindow) {
+                if (tab->lockedAway()) entry.title = "A tab in a locked space";
+                else if (!entry.privateWindow) {
                     entry.title = DisplayText(tab->record.title, 200);
                     entry.url = DisplayText(tab->record.url, 200);
                 }
@@ -220,6 +221,7 @@ private:
             for (auto* tab : tabs) {
                 if (tab->page) {
                     tab->loadStart = LoadStart::Person;
+                    tab->quiet.Starts(true);
                     WKPageReload(tab->page);
                 }
                 else if (!tab->record.url.empty()) tab->navigate(tab->record.url);

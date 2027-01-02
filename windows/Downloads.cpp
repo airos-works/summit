@@ -1,6 +1,7 @@
 #include "Downloads.h"
 #include "Extensions.h"
 #include "OffTheRecord.h"
+#include "Containers.h"
 #include "DownloadPanel.h"
 #include "MainThread.h"
 #include "Menu.h"
@@ -291,7 +292,7 @@ std::wstring DownloadList::statusText(const Item& item) const
     return wide(DownloadStatusText(status));
 }
 
-void DownloadList::track(WKDownloadRef download, bool isPrivate, bool isTor, std::shared_ptr<SecureFile> secure, Tab* from, std::shared_ptr<OffTheRecordVisit> visit, const std::string& page)
+void DownloadList::track(WKDownloadRef download, bool isPrivate, bool isTor, std::shared_ptr<SecureFile> secure, Tab* from, std::shared_ptr<OffTheRecordVisit> visit, const std::string& page, uint32_t container)
 {
     if (!download) return;
     // One that a page or its menu began: it has gone out as it is (over http
@@ -305,6 +306,7 @@ void DownloadList::track(WKDownloadRef download, bool isPrivate, bool isTor, std
     if (from) visit = from->offTheRecord;
     if (visit) asking.visit = visit;
     asking.page = from ? from->record.url : page;
+    asking.container = from ? from->container : container;
     if (from) {
         asking.tab = from->id;
         const auto last = std::exchange(from->downloadInput, from->window.lastInput);
@@ -326,11 +328,11 @@ void DownloadList::track(WKDownloadRef download, bool isPrivate, bool isTor, std
 
 // Keep the extension's actual request and let the ordinary Windows client
 // handle redirects, safe filenames, partial files and Attachment Services.
-uint64_t DownloadList::fromExtension(WKDownloadRef download, WKStringRef filename, bool saveAs)
+uint64_t DownloadList::fromExtension(WKDownloadRef download, WKStringRef filename, bool saveAs, uint32_t container)
 {
     if (fQuitting || !download) return 0;
     const auto url = urlString(adopt(WKURLRequestCopyURL(adopt(WKDownloadCopyRequest(download)).get())).get());
-    track(download, false, false);
+    track(download, false, false, nullptr, nullptr, nullptr, {}, container);
     auto* item = listWithoutAnswer(download, url);
     fAsking.erase(download);
     WKRetain(download);
@@ -356,6 +358,7 @@ DownloadList::Item* DownloadList::listWithoutAnswer(WKDownloadRef key, const std
     made->secure = asked->second.secure;
     made->tab = asked->second.tab;
     made->page = asked->second.page;
+    made->record.container = asked->second.container;
     made->record.url = made->record.requestURL = url;
     auto name = url.substr(0, url.find_first_of("?#"));
     name = name.substr(name.rfind('/') + 1);
@@ -373,6 +376,7 @@ bool DownloadList::mayFollow(WKDownloadRef key)
     const auto asking = std::pair(found->second.isPrivate, found->second.isTor);
     const auto kind = BrowsingKindOf(asking.first, asking.second);
     const auto site = found->second.site;
+    const auto container = found->second.container;
     // Those of the page's own session: a visit does not share them.
     const auto of = found->second.visit;
     auto visit = of ? of->lock() : nullptr;
@@ -388,7 +392,7 @@ bool DownloadList::mayFollow(WKDownloadRef key)
     }
     if (const auto held = waiting.find(site); held != waiting.end()) {
         const auto url = urlString(adopt(WKURLRequestCopyURL(adopt(WKDownloadCopyRequest(key)).get())).get());
-        if (held->second.size() < 20 && (url.starts_with("https://") || url.starts_with("http://"))) held->second.emplace_back(url, found->second.page);
+        if (held->second.size() < 20 && (url.starts_with("https://") || url.starts_with("http://"))) held->second.push_back({ url, found->second.page, container });
         fAsking.erase(found);
         return false;
     }
@@ -405,15 +409,15 @@ bool DownloadList::mayFollow(WKDownloadRef key)
     if (!shared || fQuitting) return false;
     visit = of ? of->lock() : nullptr;
     const bool open = of ? !!visit : kind == BrowsingKind::Ordinary || windowOpen(asking.second);
-    std::vector<std::pair<std::string, std::string>> held;
+    std::vector<HeldDownload> held;
     if (!of || visit)
         if (auto left = (visit ? visit->heldDownloads : fHeld[kind]).extract(site)) held = std::move(left.mapped());
     if (open) (visit ? visit->downloadSites : fSites[kind])[site] = allow;
     if (!allow) fAsking.erase(key);
     else if (open)
-        for (const auto& [url, page] : held) {
-            if (asking.second || fApp.siteHttpsOnly(url)) startSecure(std::make_shared<SecureFile>(url, kind, true), page, visit);
-            else start(url, page, asking.first, visit);
+        for (const auto& [url, page, container] : held) {
+            if (asking.second || fApp.siteHttpsOnly(url)) startSecure(std::make_shared<SecureFile>(url, kind, true), page, visit, container);
+            else start(url, page, asking.first, visit, container);
         }
     return allow;
 }
@@ -506,6 +510,7 @@ WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef respon
             made->isTor = asked.mapped().isTor;
             made->leaves = made->isPrivate && (asked.mapped().visit ? asked.mapped().visit->expired() : !windowOpen(made->isTor));
             made->visit = asked.mapped().visit;
+            made->record.container = asked.mapped().container;
             made->secure = asked.mapped().secure;
             made->tab = asked.mapped().tab;
             made->page = asked.mapped().page;
@@ -717,11 +722,12 @@ Owned<WKDownloadRef> startDownload(WKWebsiteDataStoreRef store, const std::strin
     return adopt(offset ? WKSummitResumeDownload(context, store, address.get(), offset, check.get()) : WKSummitStartDownload(context, store, address.get()));
 }
 
-bool DownloadList::start(const std::string& url, const std::string& page, bool isPrivate, const std::shared_ptr<OffTheRecordVisit>& visit)
+bool DownloadList::start(const std::string& url, const std::string& page, bool isPrivate, const std::shared_ptr<OffTheRecordVisit>& visit, uint32_t container)
 {
-    auto download = startDownload(visit ? visit->store.get() : fApp.dataStore(isPrivate), url, page);
+    if (!visit && container && !(fApp.containers && fApp.containers->store(container))) return false;
+    auto download = startDownload(visit ? visit->store.get() : fApp.dataStore(isPrivate, false, container), url, page);
     if (!download) return false;
-    track(download.get(), isPrivate, false, nullptr, nullptr, visit, page);
+    track(download.get(), isPrivate, false, nullptr, nullptr, visit, page, container);
     WKRetain(download.get());
     fAsking[download.get()].handle.reset(download.get());
     return true;

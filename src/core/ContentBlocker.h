@@ -388,6 +388,22 @@ std::string ConversionKey(const std::vector<std::string_view>& texts);
 // for are kept as CrossSiteCookieSite() makes them, Profile.h).
 bool HostInSite(std::string_view host, std::string_view site);
 
+namespace detail {
+
+// The two host indexes can hold hundreds of thousands of these. Store
+// all 64 digest bits without padding each list number to eight bytes.
+struct IndexedHost {
+    IndexedHost(uint64_t, uint16_t);
+    uint64_t Digest() const;
+    bool operator<(const IndexedHost&) const;
+    bool operator==(const IndexedHost&) const;
+    unsigned char bytes[sizeof(uint64_t)];
+    uint16_t list;
+};
+static_assert(sizeof(IndexedHost) == 10);
+
+}
+
 // Which list a blocked request's rule most likely came from (#319, #342),
 // from the host-name rules of the lists (||host^ and hosts files): the
 // shield panel says why, the privacy statistics tell ads from trackers.
@@ -404,7 +420,7 @@ public:
     void clear();
 
 private:
-    std::vector<std::pair<uint64_t, uint16_t>> fEntries;
+    std::vector<detail::IndexedHost> fEntries;
     std::vector<std::string> fNames;
 };
 
@@ -427,7 +443,7 @@ public:
     std::string ListFor(std::string_view url) const;
     // Whole hosts (||host^$document) and the other patterns.
     size_t Hosts() const { return fHosts.size(); }
-    size_t Patterns() const { return fPatterns.size(); }
+    size_t Patterns() const { return fAnchored.size() + fFree.size(); }
     void clear();
 
 private:
@@ -445,12 +461,15 @@ private:
     static uint16_t Trigram(std::string_view text, size_t at);
     bool Matches(const Pattern&, std::string_view url, const uint64_t* trigrams) const;
     // Host digest and list, sorted; exceptions' list is kException.
-    std::vector<std::pair<uint64_t, uint16_t>> fHosts;
+    std::vector<detail::IndexedHost> fHosts;
     // Patterns anchored at a host (||host/path...), by its digest, sorted,
     // and the others.
-    std::vector<std::pair<uint64_t, uint32_t>> fAnchored;
-    std::vector<uint32_t> fFree;
-    std::vector<Pattern> fPatterns;
+    struct AnchoredPattern {
+        uint64_t digest;
+        Pattern pattern;
+    };
+    std::vector<AnchoredPattern> fAnchored;
+    std::vector<Pattern> fFree;
     std::string fText;
     std::vector<std::string> fNames;
     static constexpr uint16_t kException = 0xffff;

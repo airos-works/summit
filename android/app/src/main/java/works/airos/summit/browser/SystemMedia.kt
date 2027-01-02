@@ -78,7 +78,7 @@ class SystemMedia(private val context: Context, private val browser: Browser) {
     }
   }
 
-  private fun secret(tab: Tab) = tab.private || tab.tor || tab.visit != null
+  private fun secret(tab: Tab) = tab.private || tab.tor || tab.visit != null || browser.hides(tab)
 
   private fun show(tab: Tab, state: JSONObject) {
     val duration = state.optDouble("duration", -1.0)

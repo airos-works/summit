@@ -74,6 +74,9 @@ line, page menus. Clicking in a tile focuses it before the page gets the
 click. **Window › Tiling › Next Tile** (Command-Option-]) and **Previous
 Tile** (Command-Option-[) move the focus from the keyboard.
 
+A double click on the line between two tiles makes them equal (#1369). The commands **Pane on the Left**, **on the Right**, **Above** and
+**Below** move the focus that way (#1354).
+
 Selecting a tiled tab in the strip shows its whole tiling, focused on that
 tab. Selecting a tab that is not in the tiling shows that tab alone (or its
 own tiling); the tiling comes back when one of its tabs is selected again.
@@ -161,6 +164,9 @@ line).
 - `TileFrames` gives every tile whole-pixel frames, 6 pixels apart and 3 from
   the page area's edges. `TileSplitters` gives the gaps; `MoveTileSplitter`
   trades space between the two parts beside a gap.
+- `EqualizeTiles` makes the two sides of a gap, and all others in its line,
+  equal (a double click on it). `TileTowards` finds the tile on one side of
+  another: the one that shares most of that edge (#1369).
 - `TileDropSide` picks the side of a tile nearest the pointer, measured as a
   share of the tile's size, so that wide tiles do not favour top and bottom.
   The drop target on the page appears only where `AddTile` has room.

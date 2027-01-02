@@ -255,7 +255,7 @@ Tab& ResolveTab(Browser& browser, const std::string& id)
             continue;
         // (A pin without a tab in the window gets it, #1030.)
         if (Tab* tab = windowId || window.get() == FrontWindow(browser) ? window->listedTab(tabId) : window->find(tabId)) {
-            if (tab->mirror()) continue;
+            if (tab->mirror() || !browser.mayShow(*tab)) continue;
             if (window->isPrivate() && !gPrivateAllowed)
                 throw ToolError("That tab is in a private window, which the tools do not reach (Preferences › Developer).");
             return Acted(*tab);
@@ -1198,7 +1198,7 @@ void McpService::registerTools()
                         for (const auto& space : browser.spaces())
                             spaces.push_back({ { "id", space.id }, { "name", space.space.name }, { "icon", space.space.icon },
                                 { "color", space.space.color }, { "container", space.container },
-                                { "active", space.id == window->activeSpace().id } });
+                                { "active", space.id == window->activeSpace().id }, { "locked", !browser.mayShowSpace(space.id) } });
                         entry["spaces"] = std::move(spaces);
                     }
                     // A private window with Tor (#556), and how tor is doing.

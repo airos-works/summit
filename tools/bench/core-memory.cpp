@@ -3,7 +3,9 @@
 #include "core/ContentBlocker.h"
 #include "core/InternalPages.h"
 #include "core/Profile.h"
+#include "TestPosix.h"
 #include <algorithm>
+#include <fstream>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -56,7 +58,7 @@ void operator delete(void* pointer, size_t) noexcept
 namespace {
 using namespace summit;
 
-void Sessions(size_t bytes)
+void Sessions(size_t bytes, const std::filesystem::path& path)
 {
     Profile profile;
     auto& window = profile.windows.emplace_back();
@@ -70,6 +72,18 @@ void Sessions(size_t bytes)
     const auto data = profile.Serialize();
     Report("Serialize including output");
     std::printf("Profile file: %zu bytes\n", data.size());
+    {
+        std::ofstream(path, std::ios::binary) << data;
+        std::string error;
+        Start();
+        const auto loaded = Profile::Load(path, error);
+        Report("Load including restored windows");
+        if (!error.empty() || loaded.windows.size() != 1 || loaded.windows.front().tabs.size() != 100)
+            throw std::runtime_error("Session load failed: " + error);
+        size_t capacity = 0;
+        for (const auto& tab : loaded.windows.front().tabs) capacity += tab.sessionState.capacity();
+        std::printf("Restored lists: %zu bytes of string capacity including inline storage\n", capacity);
+    }
     profile.RecordClosedSession(std::move(window.tabs), true, 0);
     profile.windows.clear();
     size_t retained = 0;
@@ -89,12 +103,29 @@ void History()
         for (size_t day = 1; day <= kMaxEarlierVisits; ++day) page.earlier.push_back(page.visited - day * 86400);
         history.push_back(std::move(page));
     }
-    for (const char* filter : {"", "article"}) {
+    for (size_t start : {0, 100, 2000}) for (const char* filter : {"", "article", "04:00"}) {
+        std::printf("Offset %zu, filter '%s'\n", start, filter);
         Start();
-        const auto page = SelectHistoryPage(history, {0, filter});
+        const auto page = SelectHistoryPage(history, {start, filter});
         Report(*filter ? "History search" : "History");
         std::printf("%zu rows of %zu visits\n", page.rows.size(), page.total);
     }
+}
+
+void HostRules()
+{
+    std::string ads, privacy;
+    for (int i = 0; i < 240000; ++i) {
+        const std::string rule = "||ad" + std::to_string(i) + ".example^$doc\n";
+        ads += rule;
+        if (!(i % 4)) privacy += rule;
+    }
+    const std::vector<std::pair<std::string, std::string_view>> lists { { "ads", ads }, { "privacy", privacy } };
+    contentblocker::HostIndex index;
+    Start();
+    index.Build(lists);
+    Report("HostIndex");
+    if (index.size() != 300000) throw std::runtime_error("Unexpected host count");
 }
 
 void PageRules()
@@ -114,8 +145,12 @@ void PageRules()
 
 int main()
 {
-    Sessions(4096);
-    Sessions(summit::kMaxTabSessionState);
+    const std::filesystem::path directory = summit::MakeTestFolder("summit-memory");
+    if (directory.empty()) return 1;
+    Sessions(4096, directory / "profile.json");
+    Sessions(summit::kMaxTabSessionState, directory / "profile.json");
+    std::filesystem::remove_all(directory);
     History();
+    HostRules();
     PageRules();
 }

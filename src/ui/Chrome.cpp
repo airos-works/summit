@@ -217,12 +217,34 @@ void ToolButton::MouseDown(BPoint where)
         BMessage held(kToolButtonHeld);
         fHoldTimer = std::make_unique<BMessageRunner>(BMessenger(this), &held, 500000, 1);
     }
+    if (int32 buttons = 0; fOpensTab && IsEnabled() && Window()->CurrentMessage()
+        && Window()->CurrentMessage()->FindInt32("buttons", &buttons) == B_OK && (buttons & B_TERTIARY_MOUSE_BUTTON)) {
+        fHoldTimer.reset();
+        fMiddle = true;
+        SetMouseEventMask(B_POINTER_EVENTS);
+        SetValue(B_CONTROL_ON);
+        return;
+    }
     BButton::MouseDown(where);
 }
 void ToolButton::MouseUp(BPoint where)
 {
     fHoldTimer.reset();
+    if (fMiddle) {
+        SetValue(B_CONTROL_OFF);
+        if (Bounds().Contains(where)) Invoke();
+        fMiddle = false;
+        return;
+    }
     BButton::MouseUp(where);
+}
+status_t ToolButton::Invoke(BMessage* message)
+{
+    if (!fOpensTab || message || !(fMiddle || (modifiers() & B_COMMAND_KEY))) return BButton::Invoke(message);
+    BMessage open(*Message());
+    open.AddBool("new_tab", true);
+    open.AddBool("front", modifiers() & B_SHIFT_KEY);
+    return BButton::Invoke(&open);
 }
 void ToolButton::MessageReceived(BMessage* message)
 {
@@ -1018,6 +1040,8 @@ void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop, bool faded, 
 
 // The strip's own repeating tick: an arrow held down, or a tab dragged past an end.
 static constexpr uint32 kTabStripRepeat = 'tsrp';
+// The name in its row was typed, or left (#1359).
+static constexpr uint32 kNameTyped = 'tsnt';
 TabStripView::TabStripView() : BView("tabs", B_WILL_DRAW | B_FRAME_EVENTS | B_NAVIGABLE), fAccess(*this, *this, ItemAccess::List::Tabs, "Tabs")
 {
     SetViewColor(B_TRANSPARENT_COLOR);
@@ -1042,6 +1066,7 @@ void TabStripView::SetVertical(bool vertical, bool collapsed)
     SetToolTip(static_cast<const char*>(nullptr));
     StopRepeat();
     fScroll = 0;
+    CloseEditor();
     if (const auto selected = IndexOf(fSelected); selected >= 0)
         fScroll = OffsetShowing(selected, fScroll);
     InvalidateLayout();
@@ -1063,6 +1088,12 @@ void TabStripView::SetSidebarWidth(int points)
     if (points == fSidebarPoints || fResizing) return;
     fSidebarPoints = points;
     if (fVertical && !fCollapsed) InvalidateLayout();
+}
+void TabStripView::SetRight(bool right)
+{
+    if (right == fRight) return;
+    fRight = right;
+    Invalidate();
 }
 void TabStripView::SetMinimumWidth(float width)
 {
@@ -1089,6 +1120,7 @@ BRect TabStripView::EdgeRect() const
 {
     if (!fVertical) return BRect();
     const BRect bounds = Bounds();
+    if (fRight) return BRect(bounds.left, bounds.top, bounds.left + 3, bounds.bottom);
     return BRect(bounds.right - 3, bounds.top, bounds.right, bounds.bottom);
 }
 void TabStripView::SetTabs(std::vector<StripTab> tabs, int64 selected, std::vector<TabGroupLabel> groups)
@@ -1105,12 +1137,19 @@ void TabStripView::SetTabs(std::vector<StripTab> tabs, int64 selected, std::vect
     if (fHadTabs && shown)
         for (const auto& tab : tabs) if (IndexOf(tab.id) < 0) opened.push_back(tab.id);
     const bool selectionChanged = !fHadTabs || selected != fSelected;
+    std::optional<StripTab> away;
+    if (const auto* dragged = Dragged(); dragged && fDragging) away = *dragged;
     fTabs = std::move(tabs); fSelected = selected;
     fHeldWidth.Counted(fTabs.size());
     fGroups = std::move(groups);
     NestTabs();
     fHadTabs = fHadTabs || !fTabs.empty();
-    if (fDragTab && IndexOf(fDragTab) < 0) fDragTab = 0, fDragging = false, StopRepeat();
+    if (fDragTab && IndexOf(fDragTab) >= 0) fDragAway.reset();
+    else if (fDragTab && !fDragAway) {
+        if (away && fDragShowed) fDragAway = std::move(away);
+        else fDragTab = 0, fDragging = false, StopRepeat(), SetDropSpace(-1);
+    }
+    PlaceEditor();
     // The selected tab comes into sight; a tab opened behind it too, when
     // both fit, or else the arrow on its side lights until it is seen.
     if (selectionChanged) fAttention.clear();
@@ -1576,6 +1615,7 @@ void TabStripView::ScrollTo(float offset)
     if (offset == fScroll) return;
     fScroll = offset;
     UpdateAttention();
+    PlaceEditor();
     Invalidate();
 }
 namespace {
@@ -2127,16 +2167,18 @@ void TabStripView::DrawSidebar(const Layout& layout, rgb_color stripColor, rgb_c
     const float half = std::round(8 * Scale()), high = std::round(6 * Scale()), pane = std::round(5 * Scale()) + 0.5f;
     const BRect frame(c.x - half, c.y - high, c.x + half, c.y + high);
     StrokeRoundRect(frame, 2.5f * Scale(), 2.5f * Scale());
-    StrokeLine(BPoint(frame.left + pane, frame.top + 1), BPoint(frame.left + pane, frame.bottom - 1));
+    const float side = fRight ? frame.right - pane : frame.left + pane;
+    StrokeLine(BPoint(side, frame.top + 1), BPoint(side, frame.bottom - 1));
     SetPenSize(1);
     // The edge to drag, lit while it is held or under the pointer.
     const BRect edge = EdgeRect();
     if (fResizing || fHoverEdge) {
         SetHighColor(ui_color(B_CONTROL_HIGHLIGHT_COLOR));
-        FillRect(BRect(edge.right - 1, edge.top, edge.right, edge.bottom));
+        FillRect(fRight ? BRect(edge.left, edge.top, edge.left + 1, edge.bottom) : BRect(edge.right - 1, edge.top, edge.right, edge.bottom));
     } else {
         SetHighColor(Mix(text, Behind(edge, stripColor), 0.82f));
-        StrokeLine(BPoint(edge.right, edge.top), BPoint(edge.right, edge.bottom));
+        const float x = fRight ? edge.left : edge.right;
+        StrokeLine(BPoint(x, edge.top), BPoint(x, edge.bottom));
     }
 }
 void TabStripView::SetSpaces(std::vector<SpaceLabel> spaces)
@@ -2489,6 +2531,13 @@ void TabStripView::DrawSpaces(rgb_color stripColor, rgb_color text)
         DrawTitle(shown.String(), BPoint(std::floor(c.x - StringWidth(shown.String()) / 2),
             std::floor(c.y + (metrics.ascent - metrics.descent) / 2)), text, base, active ? 1 : kSpaceMark, active ? 1 : fPaint.mark);
     };
+    // What is dragged would go there.
+    auto drop = [&](const BRect& cell) {
+        SetHighColor(ui_color(B_CONTROL_HIGHLIGHT_COLOR));
+        SetPenSize(2);
+        StrokeRoundRect(cell.InsetByCopy(2, 2).OffsetByCopy(0, 1), 5, 5);
+        SetPenSize(1);
+    };
     if (fCollapsed) {
         for (const auto& space : fSpaces)
             if (space.active) mark(SpaceRect(0), space.mark, space.color, true, fHoverSpace >= 0);
@@ -2498,10 +2547,12 @@ void TabStripView::DrawSpaces(rgb_color stripColor, rgb_color text)
         const BRect cell = SpaceRect(i);
         if (!cell.IsValid()) break;
         mark(cell, fSpaces[i].mark, fSpaces[i].color, fSpaces[i].active, fHoverSpace == int32(i));
+        if (fDropSpace == int32(i)) drop(cell);
     }
     // New Space: a plus.
     const BRect add = SpaceRect(fSpaces.size());
     if (add.IsValid()) {
+        if (fDropSpace == int32(fSpaces.size())) drop(add);
         const BPoint c(std::floor((add.left + add.right) / 2) + 0.5f, std::floor((add.top + add.bottom) / 2) + 1.5f);
         SetHighColor(fHoverSpace == int32(fSpaces.size()) ? text : Mix(text, base, 0.35f));
         SetPenSize(1.4f);
@@ -2515,7 +2566,8 @@ void TabStripView::ResizeTo(BPoint where, bool done)
 {
     // Wider or narrower by as far as the pointer went; under the minimum
     // the sidebar collapses, and a collapsed one dragged out expands.
-    const float width = fResizeFromWidth + ConvertToScreen(where).x - fResizeFromX;
+    const float moved = ConvertToScreen(where).x - fResizeFromX;
+    const float width = fResizeFromWidth + (fRight ? -moved : moved);
     const bool collapse = width < CollapseWidth();
     if (collapse != fCollapsed) {
         BMessage message(kCollapseVerticalTabs);
@@ -2731,9 +2783,13 @@ void TabStripView::DrawHaiku(BRect update)
             FillEllipse(icon + BPoint(1, 15), 3, 3);
         }
         DrawAudio(AudioRect(i), fTabs[i].audio, selected ? selectedText : Mix(text, base, 0.25f));
+        if (fTabs[i].leftPin) {
+            SetHighColor(selected ? selectedText : text);
+            DrawString("/", BPoint(icon.x + 19, std::floor(icon.y + 8 + (metrics.ascent - metrics.descent) / 2)));
+        }
         if (pinned) continue;
         BString title(fCollapsed ? "" : fTabs[i].title.empty() ? "New tab" : fTabs[i].title.c_str());
-        const float textLeft = content.left + 22 + (fTabs[i].audio != TabAudio::None ? 18 : 0);
+        const float textLeft = content.left + 22 + (fTabs[i].audio != TabAudio::None ? 18 : 0) + (fTabs[i].leftPin ? StringWidth("/") + 4 : 0);
         TruncateString(&title, B_TRUNCATE_END, std::max(0.0f, content.right - textLeft));
         // An unloaded tab's title is dimmed too (#632), as far as it stays readable.
         const auto accent = ui_color(B_CONTROL_HIGHLIGHT_COLOR);
@@ -2898,6 +2954,69 @@ void TabStripView::DrawSafari(BRect)
     StrokeLine(BPoint(x, middle - arm), BPoint(x, middle + arm));
     DrawButtons(layout, ink, strip, dark ? ui_color(B_CONTROL_HIGHLIGHT_COLOR) : green);
 }
+// A name edited in its row (#1359).
+// Return, Tab and leaving it keep what was typed, Escape does not.
+static constexpr char kEditorKey[] = "name-editor";
+class TabStripView::NameEditor final : public BTextView {
+public:
+    NameEditor(const Stop& stop, bool keys)
+        : BTextView(BRect(0, 0, 10, 10), "Name", BRect(0, 0, 10, 10), B_FOLLOW_NONE, B_WILL_DRAW | B_NAVIGABLE)
+        , stop(stop)
+        , keys(keys)
+    {
+        SetWordWrap(false);
+        SetStylable(false);
+        SetViewUIColor(B_DOCUMENT_BACKGROUND_COLOR);
+        SetLowUIColor(B_DOCUMENT_BACKGROUND_COLOR);
+        const rgb_color ink = ui_color(B_DOCUMENT_TEXT_COLOR);
+        SetFontAndColor(be_plain_font, B_FONT_ALL, &ink);
+        SetMaxBytes(1024);
+    }
+    void Place(BRect frame)
+    {
+        if (frame == Frame()) return;
+        MoveTo(frame.LeftTop());
+        ResizeTo(frame.Width(), frame.Height());
+        const float line = std::ceil(LineHeight(0));
+        SetTextRect(Bounds().InsetByCopy(4, std::max(1.0f, std::floor((frame.Height() - line) / 2))));
+        ScrollToSelection();
+    }
+    void Draw(BRect update) override
+    {
+        BTextView::Draw(update);
+        PushState();
+        SetHighColor(ui_color(B_KEYBOARD_NAVIGATION_COLOR));
+        StrokeRect(Bounds());
+        PopState();
+    }
+    void KeyDown(const char* bytes, int32 count) override
+    {
+        if (bytes[0] == B_ENTER || bytes[0] == B_TAB) Finish(true, true);
+        else if (bytes[0] == B_ESCAPE) Finish(false, true);
+        else BTextView::KeyDown(bytes, count);
+    }
+    void MakeFocus(bool focus) override
+    {
+        BTextView::MakeFocus(focus);
+        if (!focus && Window()) Finish(true, false);
+    }
+    void Finish(bool keep, bool key)
+    {
+        if (std::exchange(fFinished, true)) return;
+        BMessage done(kNameTyped);
+        done.AddBool("keep", keep);
+        done.AddBool("key", key);
+        done.AddPointer("editor", this);
+        BMessenger(Parent()).SendMessage(&done);
+    }
+    // Taken away by the strip: it says nothing more.
+    void Abandon() { fFinished = true; }
+    const Stop stop;
+    // F2 opened it: the strip has the keyboard again afterwards.
+    const bool keys;
+private:
+    bool fFinished = false;
+};
 void TabStripView::MouseDown(BPoint point)
 {
     HideToolTip();
@@ -2907,6 +3026,7 @@ void TabStripView::MouseDown(BPoint point)
         message->FindInt32("buttons", reinterpret_cast<int32*>(&buttons));
         message->FindInt32("clicks", &clicks);
     }
+    if (fEditor) fEditor->Finish(true, false);
     const Layout layout = ComputeLayout();
     if (fVertical && (buttons & B_PRIMARY_MOUSE_BUTTON) && EdgeRect().Contains(point)) {
         // The sidebar's edge: dragged, it makes the sidebar narrower or wider.
@@ -3002,6 +3122,17 @@ void TabStripView::MouseDown(BPoint point)
         return;
     }
     if (const int64 folder = FolderAt(point)) {
+        if (clicks == 2 && (buttons & B_PRIMARY_MOUSE_BUTTON)) {
+            const Stop stop { StopKind::Folder, folder, size_t(PinRowOf(folder)) };
+            if (NameRect(stop).Contains(point)) {
+                // The first of the two clicks opened or closed it.
+                BMessage toggle(kTogglePinFolder);
+                toggle.AddInt64("folder", folder);
+                Window()->PostMessage(&toggle);
+                Rename(stop, false);
+                return;
+            }
+        }
         if (fPinsOn && (buttons & B_PRIMARY_MOUSE_BUTTON)) {
             // Opened when let go; until then it may be dragged.
             fDragFolder = folder;
@@ -3029,6 +3160,11 @@ void TabStripView::MouseDown(BPoint point)
             BMessage mute(kToggleTabMute);
             mute.AddInt64("id", fTabs[i].id);
             Window()->PostMessage(&mute);
+            return;
+        }
+        if (const Stop stop { StopKind::Tab, fTabs[i].id, i }; clicks == 2 && (buttons & B_PRIMARY_MOUSE_BUTTON) && fTabs[i].pinned
+            && NameRect(stop).Contains(point)) {
+            Rename(stop, false);
             return;
         }
         // Of the pinned tabs only a pin's row has a close box; a middle click
@@ -3086,14 +3222,17 @@ void TabStripView::MouseUp(BPoint where)
         return;
     }
     StopRepeat();
+    if (DropInSpace(where)) return;
     if (fDragFolder || (fDragTab && fPinsOn)) {
         const auto target = std::exchange(fPinTarget, {});
         const int64 id = fDragFolder ? fDragFolder : fDragTab;
-        const int32 index = fDragFolder ? -1 : IndexOf(fDragTab);
-        const bool pin = index >= 0 && (fTabs[index].favorite || fTabs[index].pinRow);
+        const auto* dragged = Dragged();
+        const bool pin = dragged && (dragged->favorite || dragged->pinRow);
         if (!fDragging && (pin || fDragFolder)) {
             // A click.
-            BMessage open(pin ? kSelectTab : PinRowOf(id) >= 0 ? kTogglePinFolder : kShowGroupPanel);
+            const int32 row = pin ? TabAt(where) : -1;
+            const bool back = row >= 0 && fTabs[row].id == id && fTabs[row].pinRow && fTabs[row].leftPin && PinIconRect(row).Contains(where);
+            BMessage open(back ? kBackToPin : pin ? kSelectTab : PinRowOf(id) >= 0 ? kTogglePinFolder : kShowGroupPanel);
             open.AddInt64(pin ? "id" : "folder", id);
             open.AddPoint("where", ConvertToScreen(where));
             Window()->PostMessage(&open);
@@ -3153,11 +3292,13 @@ void TabStripView::MouseUp(BPoint where)
     if (fDragTab && fDragging && !fDragOutside)
         if (const int32 index = IndexOf(fDragTab); index >= 0) ScrollTo(OffsetShowing(index, fScroll));
     fDragTab = 0;
+    fDragAway.reset();
     fDragging = fDragOutside = false;
 }
 namespace {
 bool DraggedPage(const BMessage*, std::string& url, std::string& title, int64& id);
 constexpr uint32 kTabDragRest = 'tdrs';
+constexpr uint32 kSpaceRest = 'tdsp';
 bool IsExtensionPackage(const BPath& path)
 {
     const std::string name = path.Leaf();
@@ -3210,6 +3351,58 @@ DroppedItems ReadDroppedItems(const BMessage& message)
         if (!items.urls.empty()) break;
     }
     return items;
+}
+
+// ---- Tabs, pins and folders dropped on a space's mark (#1360) ----
+const StripTab* TabStripView::Dragged() const
+{
+    if (fDragFolder || !fDragTab) return nullptr;
+    if (fDragAway) return &*fDragAway;
+    const int32 index = IndexOf(fDragTab);
+    return index < 0 ? nullptr : &fTabs[index];
+}
+void TabStripView::SetDropSpace(int32 space)
+{
+    if (space == fDropSpace) return;
+    fDropSpace = space;
+    fSpaceRunner.reset();
+    if (space >= 0 && size_t(space) < fSpaces.size() && !fSpaces[space].active) {
+        // The space whose mark it rests on is shown.
+        BMessage rested(kSpaceRest);
+        fSpaceRunner = std::make_unique<BMessageRunner>(BMessenger(this), &rested, 700000, 1);
+    }
+    Invalidate(FootRect());
+}
+// True: the drag ended on a space's mark, or among the tabs of a space that
+// it has shown.
+bool TabStripView::DropInSpace(BPoint where)
+{
+    const int32 space = fDropSpace;
+    const bool on = Dragging() && !fDragOutside && space >= 0;
+    const bool away = Dragging() && !fDragOutside && !on && fDragAway && fPinTarget.kind == PinTarget::Kind::None && !FootRect().Contains(where);
+    const int64 id = fDragFolder ? fDragFolder : fDragTab;
+    SetDropSpace(-1);
+    SetPageDrop(-1);
+    fDragShowed = false;
+    // The other ends of a drag follow in MouseUp.
+    if ((!on && !away) || size_t(std::max(space, 0)) > fSpaces.size()) return false;
+    BMessage move(kMoveTabToSpace);
+    move.AddInt64("id", id);
+    move.AddInt32("drag", fDragSerial);
+    if (on && size_t(space) == fSpaces.size()) move.AddBool("new", true);
+    else if (on) move.AddString("space", fSpaces[space].id.c_str());
+    else {
+        for (const auto& each : fSpaces) if (each.active) move.AddString("space", each.id.c_str());
+        move.AddInt32("index", PageDropPlace(where));
+    }
+    Window()->PostMessage(&move);
+    fPinTarget = {};
+    fDragTab = fDragFolder = fDropOn = fDropFolder = 0;
+    fDragAway.reset();
+    fDragging = false;
+    SetViewCursor(B_CURSOR_SYSTEM_DEFAULT);
+    Invalidate();
+    return true;
 }
 
 // ---- Pages dropped on the strip (#734) ----
@@ -3401,9 +3594,9 @@ TabStripView::PinTarget TabStripView::PinTargetAt(BPoint where) const
 {
     PinTarget target;
     const Layout layout = ComputeLayout();
-    const int32 dragged = fDragFolder ? -1 : IndexOf(fDragTab);
-    const bool pin = fDragFolder || (dragged >= 0 && (fTabs[dragged].favorite || fTabs[dragged].pinRow));
-    if (!pin && (dragged < 0 || fTabs[dragged].visit)) return target;
+    const auto* dragged = Dragged();
+    const bool pin = fDragFolder || (dragged && (dragged->favorite || dragged->pinRow));
+    if (!pin && (!dragged || dragged->visit)) return target;
     const float thick = std::max(2.0f, std::round(2 * Scale()));
     if (!fVertical) {
         // Across the top the pins are icons: beside another one, where that
@@ -3502,8 +3695,8 @@ TabStripView::PinTarget TabStripView::PinTargetAt(BPoint where) const
 }
 bool TabStripView::DragPin(BPoint where)
 {
-    const int32 dragged = fDragFolder ? -1 : IndexOf(fDragTab);
-    const bool pin = fDragFolder || (dragged >= 0 && (fTabs[dragged].favorite || fTabs[dragged].pinRow));
+    const auto* dragged = Dragged();
+    const bool pin = fDragFolder || (dragged && (dragged->favorite || dragged->pinRow));
     const Layout layout = ComputeLayout();
     auto target = fDragOutside ? PinTarget {} : PinTargetAt(where);
     if (pin && layout.overflow && fVertical && !fDragOutside) {
@@ -3539,6 +3732,17 @@ void TabStripView::DragTo(BPoint where)
     // Far enough above or below the strip, the tab leaves the window.
     fDragOutside = where.y < Bounds().top - 24 || where.y > Bounds().bottom + 24
         || where.x < Bounds().left - 24 || where.x > Bounds().right + 24;
+    // Over a space's mark it would go to that space; the one on show has it.
+    const int32 space = fDragOutside || fCollapsed ? -1 : SpaceAt(where);
+    SetDropSpace(space >= 0 && size_t(space) < fSpaces.size() && fSpaces[space].active && !fDragShowed ? -1 : space);
+    if (const auto* dragged = Dragged(); FootRect().Contains(where) && (space >= 0 || fDragAway || !dragged || dragged->favorite || dragged->pinRow)) {
+        StopRepeat();
+        SetPageDrop(-1);
+        fPinTarget = {};
+        fDropOn = fDropFolder = 0;
+        Invalidate();
+        return;
+    }
     if (fDragFolder) { DragPin(where); return; }
     const int32 from = IndexOf(fDragTab);
     // Out of the strip, the window shows where the tab would tile (#336).
@@ -3553,8 +3757,11 @@ void TabStripView::DragTo(BPoint where)
     const int64 dropOn = std::exchange(fDropOn, 0);
     if (fDragOutside || from < 0) {
         StopRepeat();
-        if (std::exchange(fPinTarget, {}).kind != PinTarget::Kind::None) Invalidate();
         if (dropOn) Invalidate();
+        // In a space that the drag has shown, it goes where it is dropped.
+        const bool pins = fDragAway && !fDragOutside && fPinsOn && DragPin(where);
+        if (!pins && std::exchange(fPinTarget, {}).kind != PinTarget::Kind::None) Invalidate();
+        SetPageDrop(fDragAway && !fDragOutside && !pins ? PageDropPlace(where) : -1);
         return;
     }
     const bool pinned = fTabs[from].pinned;
@@ -3734,6 +3941,16 @@ void TabStripView::MessageReceived(BMessage* message)
         } else if (system_time() - fRepeatStarted > 350000) StepScroll(fRepeatDirection);
         return;
     }
+    if (message->what == kSpaceRest) {
+        fSpaceRunner.reset();
+        if (fDropSpace < 0 || size_t(fDropSpace) >= fSpaces.size() || fSpaces[fDropSpace].active || !Dragging()) return;
+        fDragShowed = true;
+        BMessage select(kSelectSpace);
+        select.AddString("space", fSpaces[fDropSpace].id.c_str());
+        Window()->PostMessage(&select);
+        return;
+    }
+    if (message->what == kNameTyped) { NameTyped(*message); return; }
     if (message->what == kTabDragRest) {
         fRestRunner.reset();
         if (const int64 id = message->GetInt64("id", 0); id && id == fRestTab) {
@@ -3773,9 +3990,120 @@ void TabStripView::FrameResized(float, float)
     if (const int32 current = IndexOf(fSelected); current >= 0) offset = OffsetShowing(current, offset);
     fScroll = offset;
     UpdateAttention();
+    PlaceEditor();
     Invalidate();
     // Its theme runs over a longer or shorter column.
     if (fTop && ThemeShown()) fTop->Invalidate();
+}
+
+// ---- A name edited in its row (#1359) ----
+BRect TabStripView::PinIconRect(int32 index) const
+{
+    BRect row = TabRect(ComputeLayout(), index);
+    if (!fCollapsed) row.right = row.left + 27 + StringWidth("/");
+    return row;
+}
+
+bool TabStripView::ShowPinFolder(int64 folder)
+{
+    if (!fVertical || fCollapsed || PinRowOf(folder) < 0) return false;
+    MakeFocus(true);
+    const auto stops = Stops();
+    for (size_t i = 0; i < stops.size(); ++i)
+        if (stops[i].kind == StopKind::Folder && stops[i].id == folder) FocusStop(stops, int32(i));
+    return true;
+}
+
+BRect TabStripView::NameRect(const Stop& stop) const
+{
+    if (fCollapsed) return BRect();
+    const Layout layout = ComputeLayout();
+    BRect row;
+    float left = 0, right = 0;
+    if (stop.kind == StopKind::Folder) {
+        const int32 index = PinRowOf(stop.id);
+        if (index < 0 || size_t(index) >= layout.pinRowTop.size()) return BRect();
+        row = PinRowRect(layout, index);
+        left = row.left + 27;
+        right = row.right - 18 * Scale();
+    } else {
+        const int32 index = IndexOf(stop.id);
+        if (index < 0 || (fTabs[index].pinned && !IsPinRow(index))) return BRect();
+        row = TabRect(layout, index);
+        const bool haiku = HaikuInterfaceStyle() || fVertical;
+        left = row.left + (haiku ? 27 : 28) + (fTabs[index].audio != TabAudio::None ? 18 : 0);
+        right = CloseShown(index) ? CloseRect(index).left - 3 : row.right - 3;
+        if (!fVertical && haiku) row.top += Raised(index) ? 2 : 4;
+    }
+    // Scrolled out of sight, or too narrow to type in.
+    if (right - left < 60 * Scale() || !layout.area.Contains(BPoint(left, (row.top + row.bottom) / 2)) || !layout.area.Contains(BPoint(right, (row.top + row.bottom) / 2)))
+        return BRect();
+    return BRect(std::floor(left), row.top + 2, std::floor(right), row.bottom - 2);
+}
+void TabStripView::Rename(const Stop& stop, bool keys)
+{
+    CloseEditor();
+    const BRect frame = NameRect(stop);
+    if (!frame.IsValid()) {
+        BMessage ask(stop.kind == StopKind::Tab ? kRenameTab : stop.kind == StopKind::Group ? kTabGroupAction : PinRowOf(stop.id) >= 0 || fPinsOn ? kPinCommand : kPinFolderAction);
+        ask.AddInt64("id", stop.id);
+        if (stop.kind == StopKind::Group) ask.AddInt64("group", stop.id);
+        else if (ask.what == kPinFolderAction) ask.AddInt64("folder", stop.id);
+        ask.AddString("action", "rename");
+        Window()->PostMessage(&ask);
+        return;
+    }
+    HideToolTip();
+    fTitleTip.clear();
+    SetToolTip(static_cast<const char*>(nullptr));
+    fEditor = new NameEditor(stop, keys);
+    AddChild(fEditor);
+    fEditor->SetText(stop.kind == StopKind::Folder ? fPinRows[PinRowOf(stop.id)].title.c_str() : TabName(IndexOf(stop.id)).c_str());
+    fEditor->Place(frame);
+    fEditor->SelectAll();
+    const std::string key = fFocusKey;
+    const int32 index = fFocusIndex;
+    fEditor->MakeFocus(true);
+    fFocusKey = key;
+    fFocusIndex = index;
+    fAccess.Focused(kEditorKey);
+}
+// The row moved, or is gone.
+void TabStripView::PlaceEditor()
+{
+    if (!fEditor) return;
+    if (const BRect frame = NameRect(fEditor->stop); frame.IsValid()) fEditor->Place(frame);
+    else CloseEditor();
+}
+void TabStripView::CloseEditor()
+{
+    auto* editor = std::exchange(fEditor, nullptr);
+    if (!editor) return;
+    editor->Abandon();
+    editor->RemoveSelf();
+    delete editor;
+    fAccess.Changed();
+    Invalidate();
+}
+void TabStripView::NameTyped(const BMessage& message)
+{
+    if (!fEditor || message.GetPointer("editor") != fEditor) return;
+    const Stop stop = fEditor->stop;
+    const bool strip = message.GetBool("key", false) && fEditor->keys;
+    if (message.GetBool("keep", false)) {
+        const bool folder = stop.kind == StopKind::Folder;
+        BMessage named(folder ? kPinCommand : kTabNamed);
+        named.AddInt64("id", stop.id);
+        named.AddString(folder ? "title" : "name", fEditor->Text());
+        if (folder) named.AddString("action", "rename");
+        Window()->PostMessage(&named);
+    }
+    CloseEditor();
+    if (strip) {
+        MakeFocus();
+        const auto stops = Stops();
+        for (size_t i = 0; i < stops.size(); ++i) if (stops[i].Key() == stop.Key()) FocusStop(stops, int32(i));
+    } else if (!Window()->CurrentFocus()) Window()->PostMessage(kFocusPage);
 }
 
 // ---- The keyboard in the strip (#1049) ----
@@ -3948,6 +4276,11 @@ void TabStripView::KeyDown(const char* bytes, int32 count)
     const int32 at = FocusedStop(stops);
     if (at < 0) { BView::KeyDown(bytes, count); return; }
     const Stop& stop = stops[at];
+    if (const auto* message = Window()->CurrentMessage(); bytes[0] == B_FUNCTION_KEY && message && message->GetInt32("key", 0) == B_F2_KEY
+        && (stop.kind == StopKind::Tab || stop.kind == StopKind::Folder || stop.kind == StopKind::Group)) {
+        Rename(stop, true);
+        return;
+    }
     // Where each is without the scrolling: the header above the scrolled
     // part, the cards and the foot under it.
     std::vector<FocusBox> boxes;
@@ -4175,6 +4508,7 @@ std::vector<AccessItem> TabStripView::AccessItems()
             if (tab.audio == TabAudio::Muted) add("muted");
             else if (tab.audio != TabAudio::None) add("plays sound");
             if (tab.unloaded) add("not loaded");
+            if (tab.leftPin) add("not on its pinned page");
             break;
         }
         case StopKind::Group:
@@ -4203,6 +4537,15 @@ std::vector<AccessItem> TabStripView::AccessItems()
         case StopKind::Toggle: case StopKind::Card: case StopKind::NewSpace: break;
         }
         items.push_back(std::move(item));
+        if (!fEditor || fEditor->stop.Key() != stop.Key()) continue;
+        AccessItem name;
+        name.key = kEditorKey;
+        name.role = AccessRole::TextField;
+        name.name = "Name";
+        name.value = fEditor->Text();
+        name.focused = fEditor->IsFocus();
+        name.frame = fEditor->ConvertToScreen(fEditor->Bounds());
+        items.push_back(std::move(name));
     }
     return items;
 }

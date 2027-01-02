@@ -448,6 +448,8 @@ BStringView* Note(const char* name, const std::string& text)
 
 // Asks for the user: the fingerprint reader, or the primary password; the
 // primary password always when the vault is locked.
+std::function<std::string()> gKeepPassword; // set once, at the start
+
 class AllowPrompt final : public BWindow {
 public:
     AllowPrompt(BMessenger target, const BMessage& then, const BMessage& cancel, const std::string& reason, bool password, bool finger)
@@ -457,7 +459,8 @@ public:
     {
         auto* heading = new BStringView("allow-heading", ("Summit wants to " + reason + ".").c_str());
         heading->SetFont(be_bold_font);
-        fStatus = Note("allow-status", password ? (Locked() ? "Enter your primary password to unlock saved passwords, cards and passkeys."
+        fStatus = Note("allow-status", password && finger ? "Touch the fingerprint reader, or enter your primary password."
+            : password ? (Locked() ? "Enter your primary password to unlock saved passwords, cards and passkeys."
             : "Enter your primary password.") : "Touch the fingerprint reader.");
         auto layout = BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_SMALL_SPACING).SetInsets(B_USE_WINDOW_SPACING);
         layout.Add(heading).Add(fStatus);
@@ -530,6 +533,9 @@ public:
         }
         case kCancel:
             Answer(false);
+            return;
+        case kShowQuestion:
+            Activate();
             return;
         case fingerprint::kEvent: {
             if (!fingerprint::FromServer(*message) || message->GetInt32("request", -1) != fRequest) return;
@@ -640,6 +646,13 @@ public:
             fStatus->SetText("Use at least 8 characters.");
             return;
         }
+        if (message->what == kRemove && gKeepPassword) {
+            if (const auto why = gKeepPassword(); !why.empty()) {
+                wipe();
+                fStatus->SetText(why.c_str());
+                return;
+            }
+        }
         const std::string error = SetPrimaryPassword(message->what == kRemove ? std::string() : next);
         wipe();
         if (!error.empty()) {
@@ -669,6 +682,17 @@ void RunWhenAllowed(BMessenger target, const BMessage& then, const BMessage& can
     // A locked vault needs the password itself; a finger only says it is you.
     (new AllowPrompt(target, then, cancel, reason, locked || (primary && !finger), finger))->Show();
 }
+
+BMessenger AskForUser(BMessenger target, const BMessage& then, const std::string& reason)
+{
+    if (!HasPrimaryPassword()) return {};
+    auto* prompt = new AllowPrompt(target, then, BMessage(), reason, true, fingerprint::KnownAvailable());
+    BMessenger window(prompt);
+    prompt->Show();
+    return window;
+}
+
+void KeepPasswordFor(std::function<std::string()> why) { gKeepPassword = std::move(why); }
 
 void ShowPrimaryPasswordWindow()
 {

@@ -29,9 +29,12 @@ void AddCommand(QFormLayout* form, const QString& title, const std::string& now,
 {
     auto* choice = new QComboBox(parent);
     choice->addItem(QStringLiteral("Nothing"), QString());
-    for (const auto* command : summit::shortcuts::Editable())
+    for (const auto* command : summit::shortcuts::Editable()) {
+        if (!hasShortcutRow(command->id))
+            continue;
         choice->addItem(QString::fromUtf8(command->label.data(), qsizetype(command->label.size())),
             QString::fromUtf8(command->id.data(), qsizetype(command->id.size())));
+    }
     choice->setCurrentIndex(std::max(0, choice->findData(QString::fromStdString(now))));
     QObject::connect(choice, &QComboBox::currentIndexChanged, choice, [choice, set = std::move(set)] {
         set(choice->currentData().toString().toStdString());

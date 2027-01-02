@@ -189,8 +189,10 @@ the strip is `src/core/TabStrip`.
   vertical tabs; the pinned tabs of the space on show are rows below them, in folders that can hold folders. Across the
   top all are icons, in at most half of the row; the others are behind **More pinned tabs**. A pin has a tab only once
   it is used in a window. Closing one (Ctrl+W, the middle button) ends or unloads its tab and keeps the pin; only
-  **Unpin tab** removes it. **Edit pin…** (F2) changes its name and page, **Page → Separate from pin** moves the page it
-  has wandered to into a tab of its own. The number a mail or chat page puts in its title shows as a badge. Tabs of
+  **Unpin tab** removes it. **Edit pin…** changes its name and page, **Page → Separate from pin** moves the page it
+  has wandered to into a tab of its own. A plain click on a link to another site leaves the pinned page where it is
+  (#1358, `Tab::leavesPin`): the tab that shows that page comes forward, else the link opens in a preview, or in a tab
+  after the pins when there can be none. Links in the site, forms, redirects and a script's own steps stay. The number a mail or chat page puts in its title shows as a badge. Tabs of
   private and Tor windows are pinned in that window only, and a tab that is off the record can't be pinned.
 * **Groups** have a name and one of nine colors. Click the header to collapse or expand; drag a tab in or out, or
   drag the header to move all of it. A closed group shows its header and, when one of its tabs is selected, that tab.
@@ -204,18 +206,23 @@ the strip is `src/core/TabStrip`.
 * Rest the pointer on a closed group's header or a folder's tile for a panel of its tabs with a filter
   (`windows/GroupPanel.cpp`). Clicking a folder, or Enter on it, opens it with the keyboard in the filter: the arrow
   keys choose, Enter opens the tab, Shift+F10 has its menu.
-* **Rename tab…** (F2 in the tab strip) and **Change icon…** in a tab's menu give it a name and an emoji or one or two
-  letters (#712). They stay with the tab when it goes to other pages and over a restart, the address field finds the tab
+* **Rename tab** (F2 in the tab strip) and **Change icon…** in a tab's menu give it a name and an emoji or one or two
+  letters (#712). The name is typed in the tab's row (#1359, `windows/RowNames.cpp`), also that of a pin, a folder or a
+  group: F2, or a double click on the name of one of those three. Enter and leaving the field keep it, Escape doesn't.
+  Where a row has no room for a name, as an icon, a dialog asks. They stay with the tab when it goes to other pages and over a restart, the address field finds the tab
   by its name, and an empty field goes back to the page's title or the site's icon.
 * **Tidy tabs** puts loose tabs of the same site into groups with a name from what they share (#723). Pinned and
   playing tabs and split views stay.
 * **Close duplicate tabs**, **Sort tabs**, **Unload other tabs** and **Tabs → Close tabs not used for**. Tabs that
   close together can come back with **Undo** in the bar below the toolbar; **Undo** and **Redo** in the strip's menu
-  take back moves, pins, groups, names and icons too. Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) do it where no text field
+  take back moves, pins, groups, names and icons too. Undo leaves out a tab that was off the record, and the message
+  counts those that it can bring back. Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) do it where no text field
   has the focus and the page does not use the keys itself (#724).
-  The tabs that **Close tabs not used for** closed, the latest 100, are kept in **History → Recently cleaned**
-  (`windows/RecentlyCleaned.cpp`, #1041), which lists 40: choose one, or **Reopen all**. They open as new pages, without
-  their back list. **Clear this list** takes them out of the profile and its copies; so does clearing the history.
+  The tabs that **Close tabs not used for** closed, the latest 2000, are kept in **History → Recently cleaned**
+  (`windows/RecentlyCleaned.cpp`, #1041), which lists 40. **Show all** opens the page with all of them by day, their time
+  and space, and a search field (#1355). They open as new pages, without their back list, in the space they were in.
+  **Clear this list** takes them out of the profile and its copies; so does clearing the history.
+  A space's menu has **Close tabs not used for** too: a time of its own, never, or as in Settings (#1361).
 * **Unload tab**, here, in Task Manager and in the notice about a busy tab, says what would end with the page (typed
   text, a call, sound) and asks first. **Unload other tabs** and a group's **Unload tabs** leave such tabs awake and say
   how many (#919, `windows/Unloading.cpp`).
@@ -230,8 +237,17 @@ the strip is `src/core/TabStrip`.
   The foot of the vertical tabs has a mark for each space (its icon or first letter) and a **+** for another one; the
   **New tab** button below it has its name. A click shows the space, a right click opens its menu, and where there
   isn't room for all of them **All spaces** lists them. Showing icons only, there is one mark, which opens the list.
+  A tab, a pin or a folder of pins dropped on a mark goes to that space, and **Undo** brings it back (#1360). Resting on
+  the mark for 0.6 s while dragging shows the space, so that it can be dropped at a place in it.
+  **Close unpinned tabs** in a space's menu (#1356) leaves the tab on show, and those that play or use the camera or
+  microphone; the others are in **Recently cleaned**, and **Undo** brings them back.
+* **A pinned tab that left its page** (#1357) has a dot on its icon, and "at another page" in its accessible name. A
+  click on the icon goes back to the pin's page, as does **Back to pinned page** in its menu. A favorite's tile has the
+  dot only: a click shows its tab. **Return all pinned tabs to their pages** is in a space's menu.
+* What the menus of tabs, pins and spaces do are commands too (#1354, `windows/TabCommands.cpp`), to be found in the
+  address field and given a key in Settings → Shortcuts. None has one at first.
   The space's color tints the sidebar, except in high contrast. A sideways swipe or a tilted wheel over the sidebar
-  goes to the next space. Still missing here: a container for a space's new tabs. **Theme…** in a space's menu gives
+  goes to the next space. **Theme…** in a space's menu gives
   its sidebar a gradient of up to three colors, with an angle, a strength and a grain; the dialog shows it in light and
   in dark. A rule for links can name a space, a live folder can belong to one, and the MCP server's `tabs` says each
   tab's `space`, whether it is `in_strip`, and the window's `spaces`.
@@ -241,6 +257,8 @@ the strip is `src/core/TabStrip`.
   via UI Automation in a restored window.
 * **Vertical tabs** keeps a separate title bar and puts the tabs in a sidebar. Drag its edge
   to change the width, or below the smallest width for icons only.
+  **Side of the vertical tabs** in Settings → Tabs and in the strip's menu puts it at the right (#1378), with all it
+  has; an extension's panel stays at the left.
 * **The address field in the sidebar** (#1036, `windows/AddressInside.cpp`; Settings → Tabs, **Show the address field in
   the sidebar**, off at first, `addressInSidebar` in the profile): with vertical tabs that show their titles, the sidebar
   begins with Back, Forward, Reload and the Summit menu, and the address field below them. The page has the window's
@@ -265,6 +283,10 @@ the strip is `src/core/TabStrip`.
   ([browser-ui.md](browser-ui.md)): `TabCards.cpp`. **Show tab details** in a tab's menu opens the card with the focus.
   Pictures of pages come from the engine's `WKSummitTakeSnapshot` when a card needs one, 480 x 300 pixels, 8 MB in all,
   in memory only; with an engine that lacks it the cards show the site's icon.
+  The card of a tab that plays has Play or Pause, and a slider for the position where the page lets it move (#1367).
+  The commands **Mute all tabs**, which unmutes them when it runs again, and **Pause all media** are for every window.
+* **Settings → Tabs → Where new tabs open** has the end, next to the current tab, and the top below the pinned tabs.
+  **Open new tabs in the group of the current tab** is off at first (#1372).
 * **Settings → Shortcuts → Mouse** has mouse gestures (off by default), what each gesture and the two side buttons
   do, zooming with Ctrl and the wheel (#717, #740), and scrolling by pressing the middle button on a page (#718, on by
   default: [scrolling.md](scrolling.md)). While the right button is held the page gets nothing; a plain click is passed
@@ -358,7 +380,8 @@ A window can show several of its tabs at once, as on the other desktops ([tab-ti
 tab onto the middle of another one, or onto a side of the page ("Drop to split" shows where it goes), choose
 **Split with** in a tab's menu, **Split View** in the address field, or **Open Link in Split View** on a link. The
 tabs stand together in the strip with a line between them. The pane with the accent border is the one the toolbar
-goes by; click a pane or press Ctrl+Alt+] and Ctrl+Alt+[ to change it. Drag the gap between panes to resize them, and
+goes by; click a pane or press Ctrl+Alt+] and Ctrl+Alt+[ to change it. Commands go to the pane on the left, on the
+right, above or below (#1369). Drag the gap between panes to resize them, and
 double-click it for equal sizes. The menu's **Split view** has the arrangements, **Open links in the other pane**,
 **Separate this tab** and **End split view**. Split views are saved with the session, and Undo takes them back.
 
@@ -441,11 +464,29 @@ the panel of "More pinned tabs".
 - Import from another browser can read another browser's sidebar from its file
   (#1039). `windows/SidebarFile.{h,cpp}` reads it in a thread, applies
   `src/core/SidebarImport` and keeps what Undo needs; `Import.cpp` has the page.
-  Selecting StorableSidebar.json from **Import from a file** opens the same
+  Arc's list of links, "Arc Data Export.md", is read too; it doesn't tell
+  pinned and open tabs apart, so the window offers **As open tabs** (#1364).
+  Selecting either file from **Import from a file** opens the same
   preview as the Arc entry or dropping the file. Importing bookmarks skips the sidebar. An open tab
   that came with it is closed by Undo until its page is loaded.
 - To a screen reader a folder is a group that is open or closed, and a pin says
   "pinned" or "favorite", its folder, and "not loaded" while it has no tab.
+- **Open all** in a folder's menu loads its pages and shows the first; it asks
+  before more than ten. **Copy links** there, in the menu of a space and of a
+  group puts a list in Markdown on the clipboard, and **Export spaces…** in the
+  Spaces menu writes a file of bookmarks (#1363, `windows/PlaceLinks.cpp`).
+
+## Locked spaces (#1377)
+
+**Lock this space…** in a space's menu gives it a lock; [spaces.md](spaces.md#locked-spaces-1377) has the rules. Windows
+Hello or the Windows password opens it (`windows/IdentityCheck.cpp`), never a click alone: an account without a password
+can lock nothing. Settings → Privacy has when it locks.
+
+- `windows/SpaceLocks.cpp`: a window never shows a locked space. When the lock falls shut it goes to another one, sound in
+  the locked tabs is paused and Picture in Picture ends. One space always stays without a lock.
+- `Tab::lockedAway()` is what every list of tabs asks, and `Window::select()` refuses such a tab with a message that offers
+  to unlock. So the title of the window, its preview in the taskbar and Alt+Tab never have a page of a locked space.
+- A start shows another space before anything loads.
 
 ## Busy tabs
 
@@ -490,6 +531,8 @@ The icon opens the site's panel (`windows/SitePanel.cpp`):
 * the answers the site was given to its questions (camera, location and so on), which can be removed one by one;
 * **Forget this site…**: after a question, its cookies, stored data and cache, its history, what you typed into its
   forms, its finished downloads in the list and all its choices are removed. Its saved passwords stay.
+  Its open tabs load again, signed out; that is no visit, also after a restart, so history and icons stay without the
+  site until the person goes somewhere in the tab ([link-and-network-privacy.md](link-and-network-privacy.md)).
 
 Private and Tor windows show the connection and the count only. The choices that the other desktops have and Windows
 does not follow yet are not in the panel: fingerprinting protection, scripts, tracking
@@ -515,7 +558,8 @@ The list under the field has the rows of the other desktops, from the same rules
 ([browser-ui.md](browser-ui.md), #742): visited pages and bookmarks with their site icons, open tabs (**Switch to
 Tab 3**), a sum's result (Enter copies it), commands with their shortcuts, **New Google Doc** and the other quick
 create rows, [!bangs](bangs.md), and last a search with another engine for once. A command chosen for some text before
-is first the next time, and Enter runs it. With **Show suggestions from the search engine** on (Settings, Search; off
+is first the next time, and Enter runs it. Shift+Delete on a page of the history removes it there; a right click also has
+**Never suggest this site** (#1365), which Settings → Privacy → **Sites never suggested** lists and takes back. With **Show suggestions from the search engine** on (Settings, Search; off
 at first), the engine's own suggestions come at the end ([the rules](browser-ui.md), #825;
 `windows/SearchSuggestions.cpp`).
 
@@ -525,6 +569,10 @@ at first), the engine's own suggestions come at the end ([the rules](browser-ui.
 * F5 and Ctrl+R reload also while the tab loads: the address in the field. The button is Stop then, as is Escape, also
   while a page waits for the blocking lists. A new tab stopped before its first page came keeps the address, and
   Reload loads it. One that a page opened and can write into stays `about:blank` until its page is there.
+* Back, Forward and Reload with the middle button or Ctrl+click open that page, or a copy of the tab with its history, in
+  a tab behind this one; with Shift too, in front (#1370). While the page loads the last button is Stop.
+* The field's menu has **Paste and go**, or **Paste and search** when the clipboard has no address. Line breaks in a
+  copied address are left out.
 * A site being typed is completed in the field while typing forward, not after deleting, pasting or during an input
   method's composition.
 * When the text is a site that can be searched ("youtube.com") or an engine's keyword, the field says
@@ -548,20 +596,70 @@ line there, and its keys follow the registry and the profile (`src/core/Shortcut
 * **Sites to replace** change an address before it loads, but not in redirects, Back, Forward, Reload and forms. WebKit's
   C API does not tell a redirect, so one is taken for it when it comes while a page is on its way and nothing was pressed
   since.
-* Windows does not say which application a link comes from, and Summit has no profiles or containers here and does not go
-  by a rule's space yet. Rules from another device that name one are kept, shown with the name, and leave the link where
+* A rule can open its links **In container** (see [Containers](#containers-1032)), by the container's name.
+* Windows does not say which application a link comes from, and Summit has no profiles here. Rules from another device
+  that name one, or a container or space this computer lacks, are kept, shown with the name, and leave the link where
   it would open anyway. One for a private window opens it there whatever else it names.
 
 A small window (#716) has one page and its address, without tabs: **New small window** (Ctrl+Alt+N) in the Summit menu under More tools
 to search from, **Open in small window** in a tab's menu, **Open Link in Small Window** in a page's. What it opens in a
 tab goes to the browser window used last. **Open in main window**, the button beside the address, moves the page there as
-it is. Small windows do not come back at the next start. The code is `Window::compact`.
+it is; a right click on it lists the spaces to open it in. **Close small windows not used for** in Settings › General
+closes them after 6, 12 or 24 hours (#1371, off at first), not one that plays or has something typed in it; their pages
+are in **Recently cleaned**. Small windows do not come back at the next start. The code is `Window::compact`.
 
 **Keep above other windows** (#841), the pin beside it and in the Summit menu, makes this small window topmost
 (`Window::setAbove`). "Keep small windows above other windows" in Settings › General (`Profile::smallWindowsAbove`,
 off) does it for new ones. A small window and Settings opened from such a window are topmost too, or they would open
 behind it; menus, dialogs and extensions' pop-ups belong to the window and are above it anyway. In a very narrow window
 the pin is only in the menu.
+
+## Containers (#1032)
+
+A container's tabs keep cookies, site storage, the HTTP cache and connections of their own, as on the other desktops
+([linux.md](linux.md)); a new profile has Personal, Work, Banking and Shopping. They need an engine with
+`WKSummitCreateContainerStore`, `WKSummitExtensionsSetContainers` and `WKSummitExtensionsAttachContainer`
+(`engine/windows/platform/ExtensionsWin.h`), which `Summit.exe` looks up when it starts. With an older one, and with
+`SUMMIT_CONTAINERS=0`, nothing in Summit shows containers.
+
+* **Opening tabs in one**: **New container tab** in the Summit menu and in the menu of the strip, a right click on the
+  **+** button (or the menu key on it), and **Open Link in** in a page's menu. Links, pop-ups, duplicates, split views
+  and downloads stay in the page's container, and a session comes back in its containers. A window that a page opens
+  for a site with a rule follows the rule. With an engine that has `WKSummitNeedsEngineWindow`
+  (`engine/windows/new-window.patch`), a window opened from a sandboxed frame stays in the page's container instead.
+* **How a container tab looks**: a dot of the container's colour at the tab's icon, a ring for a temporary container, and
+  its name before the address. That name is a button with the tab's container menu. Screen readers hear the container
+  with the tab's name.
+* **Temporary containers** have a random name and colour. They go with their data a few seconds after their last tab; a
+  closed tab keeps its for two minutes, for **Reopen closed tab** and Undo, and a running download keeps it too. At the next start
+  those of the last run are deleted, and the tabs of a restored session get new, empty ones.
+* **Reopen in container** in a tab's or a pin's menu loads the page's address again with the other container's cookies. The list
+  behind Back does not go along.
+* **Always open this site in** keeps a site and its subdomains in one container, with the rules of
+  `src/core/ContainerRules.h`. A page of the site that would load elsewhere opens in a tab of its container, once: that
+  tab's redirects stay there until the person goes on in it. Back, Forward and Reload are not moved. A form is not sent
+  again; a message offers the address in the container.
+* **Settings › Containers** has the container for new tabs (New tab, Ctrl+T and the + button only), the list with
+  **New Container**, **Edit**, **Clear Data** and **Delete**, and the sites. A synced rule for a container that is
+  missing here waits, and is shown so.
+* Private and Tor windows have none. Clearing cookies and site data, also when Summit quits, clears every container.
+  Tracking prevention, the sites with cross-site cookies and the proxy hold for all. Passwords, history (unless the
+  container has its own), bookmarks and extensions are the profile's.
+* **Own history** (#1318, Settings › Containers, off at first). The pages visited in the container's tabs, their
+  suggestions, where typed addresses led and what is typed into forms are then the container's alone. Turning it off asks
+  whether its pages go to the shared history or are deleted; Cancel is the default. The History window then has a choice
+  (all, the shared one, or one container's) and a column with the container. Clear history clears all of them unless one
+  is chosen; clearing on quit and Forget this site cover all, and deleting the container deletes its history. It is not
+  synced, and neither are the open tabs of such a container. Extensions see the shared history only, but clear all.
+  `windows/ContainerHistory.cpp` decides which history a tab's pages belong to.
+* **A space's container** (#1033): **Container for new tabs** in a space's menu comes before the choice in Settings. A new
+  space takes the container of the tab on show. A pin keeps its container by name ([spaces.md](spaces.md)).
+
+`windows/Containers.cpp` keeps the list, the stores, the rules and how long temporary ones last; `ContainerMenus.cpp`
+has the menus and what the window paints, `ContainerPreferences.cpp` the page in Settings. The engine keeps
+`Containers\containers.json` in the profile, since extensions change it as well (`contextualIdentities`), and one folder
+for each container beside it. A store is made when its first tab loads, with a network process of its own. A tab
+whose container cannot be opened stays empty.
 
 ## The list of pages behind Back and Forward
 
@@ -588,9 +686,12 @@ Private and Tor windows take no part. The code is `windows/DeviceTabs.cpp`; its 
 folder of GitHub or GitLab pull requests or issues below the vertical tabs (#737). What it lists and when it asks is in
 [live-folders.md](live-folders.md).
 
-* Click a row to go to its tab or open one. Ctrl+click, the middle button and Ctrl+Enter open it in the background.
+* Click a row to go to its tab or open one; a tab that is off the record is left alone. Ctrl+click, the middle button
+  and Ctrl+Enter open it in the background.
 * From the tabs, Tab goes to the folders; the arrow keys, Enter, Left and Right work there, and Esc goes to the page.
 * The menu of a row or folder refreshes, edits and removes it.
+* **Hide drafts** leaves out pull requests that are drafts. A folder can also show the newest entries of a feed that
+  Summit follows; it asks nothing of the site (#1368).
 
 The code is `windows/LiveFolders.cpp`: `LiveFolders` makes the requests for the whole application, and `LiveList` is
 one window's list, a tree view so that screen readers know it. A folder counts as hidden while its window is
@@ -714,6 +815,15 @@ then: the menu itself must fit on a small laptop's screen at 150 %.
   pictures and to pages that take pasted files, as `image.png`. HTML on the clipboard goes before it.
 * **Reader view** (Ctrl+Alt+R, or the book at the end of the address field) shows an article without the rest of its
   page: [reader-mode.md](reader-mode.md).
+  A right click on the book has its colors, font, width and text size (#1366); Settings → Browsing has them too. They
+  are for all articles, also those that are open.
+* **Page Tweaks** (#637, `windows/PageTweaks.cpp`): **Use the tweaks of this site** turns them off and keeps them.
+  Besides the font and the text size there are letter case, tint, contrast, brightness and saturation (#1362).
+  **Export…** writes a site's tweaks to a file, **Import…** reads one for the site of the window; a script in it stays
+  off until **Run on this device** is ticked and applied.
+* **Notify me when this page changes…** (#1376, `windows/PageWatches.cpp`) in the page's menu asks how often and for
+  what. The page is loaded in a window that is never shown, without sound, and the answer is a notification of Windows.
+  Settings → Browsing lists the pages with the last result. [since-last-visit.md](since-last-visit.md) has the rules.
 * **Picture in Picture** (Ctrl+Shift+P, the button on a video, its context menu, or the page's own button) shows a
   video in a small window above all others. The page moves there with it, so its tab shows a note until the video is
   back: [picture-in-picture.md](picture-in-picture.md#on-windows-745).
@@ -747,6 +857,7 @@ then: the menu itself must fit on a small laptop's screen at 150 %.
   one is.
 * A toolbar menu opens at its button. Each letter is underlined once in a menu (`src/core/AccessKeys.h`), and menus and
   tips show the keys chosen under Settings → Shortcuts (`windows/MenuLook.cpp`).
+  **Use Arc’s shortcuts…** there lists the keys that would change and those that are left out before it changes any (#1373).
 
 ### Touch (#906, #910)
 
@@ -866,8 +977,6 @@ Local names still use the system resolver. Proxies resolve the names they carry 
 The Windows app uses the shared provider list in `src/core/NetworkSettings.cpp`. It passes
 the endpoint and bootstrap addresses to each ordinary and private store and disables speculative
 lookups while secure DNS is active. The same route is supplied to Summit's own transfers and sync.
-
-Containers, multiple profiles and spaces are separate Windows work.
 
 ### Fingerprinting protection (#949)
 
@@ -1041,7 +1150,7 @@ orange dot, and in such a tab the field has a **Stop** button, which ends the
 client's session and closes the tabs it opened for itself.
 
 The tools have Linux's names and arguments: `summit_info`, `tabs`, `open_tab`
-(without `container` and `lean`), `open_window`, `navigate`, `tab_control`,
+(without `lean`), `containers`, `open_window`, `navigate`, `tab_control`,
 `evaluate` (in the page's own world), `dom`, `snapshot`, `select_option`,
 `click`, `type_text`, `press_key`, `scroll`, `screenshot`, `content_blocker`,
 `extensions`, `processes`, `threads`, `cpu` and `memory`. The tools that need
@@ -1437,6 +1546,11 @@ When a page connects a media element to Web Audio, the player supplies stereo sa
 graph. The graph can send them to a WebRTC call through `createMediaStreamDestination()` (#957).
 Use [rtc.html](../tests/windows/rtc.html) with and without `?element` to measure both ends of a call
 using a FLAC file or an oscillator. The test needs a click and uses no camera or microphone.
+For an unattended data channel test, open `probe.html?run=call&rtc=1` on the
+local test server and check the log with `tests/windows/results.py LOG call --rtc`.
+Use a direct network with the default WebRTC policy. Windows automatic proxy
+detection can stay on when the network has no proxy script. The two peers
+must exchange a message without revealing a host address.
 
 The audio worker opens XAudio2 while the video decoder prepares the
 first picture. The playback clock waits up to one second for both.
@@ -1675,6 +1789,19 @@ Use a short root such as the default `C:\sw`, because WebKit's paths
 exceed the 260-character limit under deep folders. `-EngineDir` and
 `-RunDir` keep a second build beside the first for A/B runs.
 
+After building the engine and app, stage the Windows tests with the same
+DLLs as Summit. Running them from the build directory can load an older
+system copy of `MSVCP140.dll` even with Summit first on `PATH`. Choose
+a dedicated run directory, since staging mirrors the runtime into it.
+`-StageTests` builds and copies the tests. Run each from the staged copy.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\windows\native-build.ps1 -Step stage -StageTests -RunDir C:\sw\run-tests
+C:\sw\run-tests\ProfileTests.exe
+C:\sw\run-tests\RunLoopTests.exe
+C:\sw\run-tests\ScaleTests.exe
+```
+
 The engine supports Clang profile-guided optimization and ThinLTO
 (`SUMMIT_WINDOWS_PGO` and `LTO_MODE` in `OptionsWin.cmake`). To train a
 profile, build an instrumented engine, stage it and run
@@ -1890,8 +2017,8 @@ python3 tests/windows/results.py /tmp/summit-results.jsonl fast --uhd --play uhd
 ```
 
 For full-resolution canvas checks, set `SUMMIT_CAPTURE=1` when generating
-the clips and open `?run=canvas&capture=1`. The test compares 49 captures
-of the same detailed 1728×972 picture across size changes, a pause,
+the clips and open `?run=canvas&capture=1`. The test compares 50 captures
+of the same detailed 1728×972 picture across startup, size changes, a pause,
 a seek, repeated frame callbacks, a mirrored view and a loop back to
 the start. If a sample lands during the loop seek, the test waits up to
 five seconds for the seek to finish before reading the image.

@@ -2,7 +2,11 @@
 // before a site may use Windows' PlayReady, and the notice when a site wants
 // a DRM system that Summit for Windows does not have.
 #include "Browser.h"
+#include "AutoProxyWin.h"
+#include "MainThread.h"
+#include "PlayReadyOptionsWin.h"
 #include "SiteQuestions.h"
+#include "SystemProxy.h"
 #include <WebKit/WKMediaKeySystemPermissionCallback.h>
 #include <WebKit/WKSecurityOriginRef.h>
 #include <WebKit/WKString.h>
@@ -17,41 +21,62 @@ constexpr const char* permission = "protected-media";
 
 bool isPlayReady(const std::string& keySystem)
 {
-    return keySystem == "com.microsoft.playready" || keySystem == "com.microsoft.playready.recommendation";
+    // An unavailable system also comes here for the refusal notice. Never
+    // turn a probe of the disabled hardware name into a site permission.
+    return keySystem == "com.microsoft.playready" || keySystem == "com.microsoft.playready.recommendation"
+        || (keySystem == "com.microsoft.playready.recommendation.3000" && SummitPlayReady::hardwareEnabled());
 }
 
 // Licences come through the page, and so through the proxy. But Windows sets
 // PlayReady up for each new site with connections of its own from the web
 // process, which go around the proxy (seen 25 December 2026): none of it then.
-bool behindProxy(const Window& window)
+bool behindProxy(const Window& window, DWORD discoveryError = 0)
 {
     // Match Application::applyProxy, including a private session's own
     // network process even when ordinary windows connect directly.
     if (window.privateMode && window.app.profile.OwnPrivateProxy()) return true;
-    const auto& mode = window.app.proxyApplied.mode;
-    if (mode != "system") return mode != "none";
-    // Windows has none: the engine follows the environment (Application::takeProxy).
+    bool environment = false;
     for (const auto* name : { L"http_proxy", L"https_proxy", L"all_proxy" })
-        if (GetEnvironmentVariableW(name, nullptr, 0) > 1) return true;
-    return false;
+        if (GetEnvironmentVariableW(name, nullptr, 0) > 1) environment = true;
+    return !WindowsMediaMayConnect(window.app.proxyApplied, environment, discoveryError);
 }
 
-void decide(Tab& tab, WKSecurityOriginRef topOrigin, const std::string& keySystem, WKMediaKeySystemPermissionCallbackRef callback)
+// Share an in-flight lookup, but never cache a direct route across requests.
+// Keep the callbacks, including the WebKit references they own, on the UI thread.
+void checkRoute(Tab& tab, std::function<void(Tab*, bool)> reply)
+{
+    const auto& window = tab.window;
+    const auto& proxy = window.app.proxyApplied;
+    if (proxy.mode != "pac" || proxy.pacURL != "wpad:" || (window.privateMode && window.app.profile.OwnPrivateProxy())) {
+        reply(&tab, behindProxy(window));
+        return;
+    }
+    static std::vector<std::function<void(DWORD)>> waiting;
+    waiting.emplace_back([id = tab.id, visit = tab.visit, reply = std::move(reply)](DWORD error) {
+        auto* app = Application::shared;
+        auto* current = app ? app->findTab(id) : nullptr;
+        if (!current || current->visit != visit || current->window.closing || current->window.tor)
+            return reply(nullptr, true);
+        reply(current, behindProxy(current->window, error));
+    });
+    if (waiting.size() == 1) {
+        std::thread([] {
+            const DWORD error = SummitAutoProxy::discover();
+            onMain([error] {
+                for (auto& complete : std::exchange(waiting, {})) complete(error);
+            });
+        }).detach();
+    }
+}
+
+using Permission = std::shared_ptr<Owned<WKMediaKeySystemPermissionCallbackRef>>;
+
+void decideOnRoute(Tab& tab, const std::string& origin, const std::string& keySystem, Permission held, bool proxied)
 {
     auto& window = tab.window;
-    if (window.tor || window.closing) {
-        WKMediaKeySystemPermissionCallbackComplete(callback, false);
-        return;
-    }
-    // Clear Key is part of the engine: it knows nothing of the computer.
-    if (keySystem == "org.w3.clearkey") {
-        WKMediaKeySystemPermissionCallbackComplete(callback, true);
-        return;
-    }
-    const auto origin = utf8(string(adopt(WKSecurityOriginCopyToString(topOrigin)).get()));
-    const bool playReady = isPlayReady(keySystem), proxied = behindProxy(window);
+    const bool playReady = isPlayReady(keySystem);
     if (!playReady || proxied || origin.empty()) {
-        WKMediaKeySystemPermissionCallbackComplete(callback, false);
+        WKMediaKeySystemPermissionCallbackComplete(held->get(), false);
         // Players try one system after another: one that plays with
         // PlayReady needs no notice about Widevine.
         const bool plays = !proxied && siteAnswer(tab, permission, origin) == true;
@@ -64,22 +89,40 @@ void decide(Tab& tab, WKSecurityOriginRef topOrigin, const std::string& keySyste
         }
         return;
     }
-    WKRetain(callback);
-    auto held = std::make_shared<Owned<WKMediaKeySystemPermissionCallbackRef>>(adopt(callback));
     SiteQuestion question { permission, origin };
     question.instruction = L"Allow " + siteInQuestion(origin) + L" to play protected video and audio?";
     question.content = L"The site then uses PlayReady, which is part of Windows. Windows sets it up for this site over the internet, and the site gets an identifier of its own for this browser. "
                        L"Clearing the site’s data removes it.";
-    question.reply = [held, id = tab.id](bool allowed) {
+    question.reply = [held, id = tab.id, visit = tab.visit](bool allowed) {
         auto* app = Application::shared;
         auto* tab = allowed && app ? app->findTab(id) : nullptr;
         // The dialog runs a message loop. The route can change while it
         // is up, or while a background tab waits to show it.
-        const bool grant = tab && !tab->window.closing && !tab->window.tor && !behindProxy(tab->window);
-        if (grant && !std::exchange(tab->drmKeySystem, {}).empty()) tab->window.noticeChanged(*tab);
-        WKMediaKeySystemPermissionCallbackComplete(held->get(), grant);
+        if (!tab || tab->visit != visit || tab->window.closing || tab->window.tor)
+            return WKMediaKeySystemPermissionCallbackComplete(held->get(), false);
+        checkRoute(*tab, [held](Tab* current, bool proxied) {
+            const bool grant = current && !proxied;
+            if (grant && !std::exchange(current->drmKeySystem, {}).empty()) current->window.noticeChanged(*current);
+            WKMediaKeySystemPermissionCallbackComplete(held->get(), grant);
+        });
     };
     askSite(tab.id, std::move(question));
+}
+
+void decide(Tab& tab, WKSecurityOriginRef topOrigin, const std::string& keySystem, WKMediaKeySystemPermissionCallbackRef callback)
+{
+    if (tab.window.tor || tab.window.closing) return WKMediaKeySystemPermissionCallbackComplete(callback, false);
+    // Clear Key is part of the engine: it knows nothing of the computer.
+    if (keySystem == "org.w3.clearkey") return WKMediaKeySystemPermissionCallbackComplete(callback, true);
+    const auto origin = utf8(string(adopt(WKSecurityOriginCopyToString(topOrigin)).get()));
+    WKRetain(callback);
+    auto held = std::make_shared<Owned<WKMediaKeySystemPermissionCallbackRef>>(adopt(callback));
+    if (!isPlayReady(keySystem) || origin.empty())
+        return decideOnRoute(tab, origin, keySystem, held, behindProxy(tab.window));
+    checkRoute(tab, [held, origin, keySystem](Tab* current, bool proxied) {
+        if (!current) return WKMediaKeySystemPermissionCallbackComplete(held->get(), false);
+        decideOnRoute(*current, origin, keySystem, held, proxied);
+    });
 }
 }
 

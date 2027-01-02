@@ -26,6 +26,11 @@ struct TabCard {
     std::string state;
     bool pinned = false, muted = false, canPin = true;
     std::shared_ptr<const Icon> picture; // null: none (yet)
+    // It plays something (#1367): Play or Pause, how far it is in seconds
+    // ("1:23 / 4:56", empty when unknown), and whether that can be moved.
+    bool media = false, paused = false, seekable = false;
+    double time = 0, duration = 0;
+    std::string played;
     bool pictured = false;               // has a picture, or one comes: its place is kept
 };
 

@@ -1,0 +1,88 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<body>
+<script>
+"use strict";
+function check(value, message) {
+    if (!value)
+        throw new Error(message);
+}
+try {
+    for (const tag of ["address", "article", "aside", "blockquote", "figcaption",
+        "figure", "header", "h1", "h2", "h3", "h4", "h5", "h6", "hgroup", "main", "nav", "search", "section",
+        "code", "em", "mark", "s", "small", "sub", "sup", "u", "div"]) {
+        const host = document.body.appendChild(document.createElement(tag));
+        // A form ancestor forces the full fragment parser.
+        const reference = document.createElement("form").appendChild(document.createElement(tag));
+        const item = '<div class="item"><strong>東京 &amp; café</strong><br><input checked type="checkbox"></div>';
+        for (const html of [
+            item.repeat(12),
+            item.repeat(8) + '<fieldset><legend>End</legend></fieldset>',
+            item.repeat(8) + '<table><tr><td>End</td></tr></table>',
+            item.repeat(8) + '<svg><title>End</title></svg>',
+            '<section>hello</SECTION>',
+            '<section>hello</SeCtIoN>\n\t',
+            '<h2>hello</H2>' + ' '.repeat(40),
+            '<article><span>text</span><unknown-el>café</unknown-el></article>',
+            '<p>text</p><FIELDSET>東京</FieldSet>\r\n',
+            '<section>text</section><x-entry>value</x-entry>',
+            'a'.repeat(80) + '>',
+            '<span>text</span>tail>',
+            '<i>note</i><!-- </unknown> -->',
+            '</a>', '</1>', '</unknown>', '</longunsupportedname>', '</>',
+            '<article><H2 class="title">Text <small>note</small></h2><p>News</p></article>',
+            "<h1>one<h2>two</h2></h1>",
+            "<p>before<h3>heading</h3>after</p>",
+            "<h4><em>one<h5>two</h5></em></h4>",
+            "<h6>one</h5><h07>two</h07><h1a>more</h1a>",
+            "<h1>one</h1><h2>two</h2><h3>three</h3><h4>four</h4><h5>five</h5><h6>six</h6>",
+            item.repeat(8) + '<a href="#end">End</a>' + item.repeat(3),
+            '<ARTICLE><HEADER>News</header><section><p><em>First</EM> <code>if</code></p></section></article>',
+            '<blockquote cite="#ref"><p><mark>a</mark><sub>b</sub><sup>c</sup></p></blockquote>',
+            '<p>before<section>after</section></p>',
+            '<small><b>one</small>two</b>',
+            '<section><article>one</section>two</article>',
+            '<svg><text>not HTML</text></svg>',
+            "<p>one<div>two</div>three</p>",
+            "<b><i>one</b>two</i>",
+            "<a>one<a>two</a></a>",
+            "<ul><li>one<li>two</ul>",
+            "<select><option>one</option><option selected>two</option></select>",
+            "<span>first</span><!--end--><table><tr><td>last</table>",
+            '<div DATA-X="1" data-x="2">a\r\nb</div>',
+            "<button>one<button>two</button></button>",
+            "<button><span>one<button>two</button></span></button>",
+            "<button>first</button><button>last</button>"
+        ]) {
+            host.innerHTML = html;
+            reference.innerHTML = html;
+            check(host.isEqualNode(reference), tag + " " + html.slice(0, 60));
+        }
+        host.innerHTML = item;
+        host.querySelector("input").checked = false;
+        host.innerHTML = item;
+        check(host.querySelector("input").checked, tag + " reused a dirty input");
+        host.remove();
+    }
+
+    const section = document.createElement("section");
+    section.innerHTML = '<blockquote cite="#source">quote</blockquote>';
+    check(section.firstChild instanceof HTMLQuoteElement && section.firstChild.cite.endsWith("#source"),
+        "quote element class");
+    section.innerHTML = "<H2>Heading</h2>";
+    check(section.firstChild instanceof HTMLHeadingElement, "heading element class");
+    section.replaceChildren();
+    const observer = new MutationObserver(() => {});
+    observer.observe(section, { subtree: true, childList: true });
+    section.innerHTML = "<div>first</div><span>second</span>";
+    const records = observer.takeRecords();
+    check(records.length === 1 && records[0].addedNodes.length === 2, "fragment mutation");
+    section.insertAdjacentHTML("beforeend", "<button><i><button>next</button></i></button>");
+    check(!section.querySelector("button button"), "insertAdjacentHTML nested buttons");
+    observer.disconnect();
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>

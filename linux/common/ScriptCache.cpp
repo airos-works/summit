@@ -116,6 +116,19 @@ void RemoveIn(const fs::path& folder, const Removal& removal)
     }
 }
 
+void RemoveContainersIn(const fs::path& folder, const std::function<bool(uint32_t)>& gone)
+{
+    for (const auto& engine : EntriesOf(folder))
+        for (const auto& entry : EntriesOf(engine)) {
+            const auto name = entry.filename().string();
+            auto container = ContainerOf(name);
+            if (const auto owner = container ? std::nullopt : OwnerOf(name))
+                container = owner->container;
+            if (container && *container && gone(*container))
+                RemoveSite(entry, 0);
+        }
+}
+
 void Start(const fs::path& cacheFolder)
 {
     const char* setting = std::getenv("SUMMIT_BYTECODE_CACHE");
@@ -165,6 +178,12 @@ void Remove(const Removal& removal)
 {
     if (!gFolder.empty())
         RemoveIn(gFolder, removal);
+}
+
+void RemoveContainers(const std::function<bool(uint32_t)>& gone)
+{
+    if (!gFolder.empty())
+        RemoveContainersIn(gFolder, gone);
 }
 
 } // namespace summit::desktop::scriptcache

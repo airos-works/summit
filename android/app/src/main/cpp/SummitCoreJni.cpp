@@ -35,6 +35,8 @@
 #include "core/Commands.h"
 #include "core/MemorySaver.h"
 #include "core/SidebarImport.h"
+#include "core/ReaderLook.h"
+#include "core/SpaceLock.h"
 #include "core/ReaderScripts.h"
 #include "core/LinkPrivacy.h"
 #include "core/ExtensionPrivacy.h"
@@ -63,6 +65,7 @@
 #include <filesystem>
 #include <mutex>
 #include <sstream>
+#include <set>
 #include <string>
 
 using nlohmann::json;
@@ -222,6 +225,19 @@ SUMMIT_JNI(jboolean, eraseProfile)(JNIEnv* env, jclass, jstring directory, jstri
 }
 
 // Saving fails, or works again (#837): SummitCore.savingTrouble, from the writer's thread.
+// Closed tabs whose site never answered (their ids): they come back while Summit runs, and are in no file.
+static std::set<uint64_t> gUnanswered;
+
+static void LeaveOutUnanswered(summit::Profile& snapshot)
+{
+    if (gUnanswered.empty()) return;
+    std::erase_if(snapshot.closedSessions, [](summit::ClosedSession& session) {
+        if (!session.window) return gUnanswered.contains(session.id);
+        std::erase_if(session.tabs, [](const summit::PageRecord& tab) { return gUnanswered.contains(tab.closedWindowTabID); });
+        return session.tabs.empty();
+    });
+}
+
 static void TellSavingTrouble(JNIEnv* env)
 {
     static JavaVM* vm = nullptr;
@@ -252,6 +268,7 @@ static void TellSavingTrouble(JNIEnv* env)
             vm->DetachCurrentThread();
     };
     gProfileWriter.OnTrouble(notify);
+    gProfileWriter.BeforeWriting(LeaveOutUnanswered);
     gOwnHistories->OnTrouble(notify);
 }
 
@@ -412,18 +429,31 @@ static std::vector<summit::PageRecord> ClosedTabs(const std::string& text)
     return pages;
 }
 
-SUMMIT_JNI(void, recordClosedTab)(JNIEnv* env, jclass, jstring tab, jint index)
+static void RecordClosed(const std::string& text, bool window, size_t index)
 {
     std::lock_guard lock(gLock);
-    gProfile.RecordClosedSession(ClosedTabs(ToString(env, tab)), false, static_cast<size_t>(std::max(0, index)));
+    const auto before = gProfile.lastClosedSessionID;
+    gProfile.RecordClosedSession(ClosedTabs(text), window, index);
+    if (gProfile.lastClosedSessionID == before || gProfile.closedSessions.empty()) return;
+    std::set<std::string> unanswered;
+    if (const auto tabs = json::parse(text, nullptr, false); tabs.is_array())
+        for (const auto& tab : tabs)
+            if (tab.is_object() && tab.value("unanswered", false)) unanswered.insert(tab.value("url", ""));
+    const auto& session = gProfile.closedSessions.back();
+    for (const auto& tab : session.tabs)
+        if (unanswered.contains(tab.url)) gUnanswered.insert(window ? tab.closedWindowTabID : session.id);
+}
+
+SUMMIT_JNI(void, recordClosedTab)(JNIEnv* env, jclass, jstring tab, jint index)
+{
+    RecordClosed(ToString(env, tab), false, static_cast<size_t>(std::max(0, index)));
 }
 
 // Tabs closed together (Close All, Close Others) are one closed session, as a closed window on the desktop, so they
 // come back together and do not push the other 24 out.
 SUMMIT_JNI(void, recordClosedWindow)(JNIEnv* env, jclass, jstring tabs)
 {
-    std::lock_guard lock(gLock);
-    gProfile.RecordClosedSession(ClosedTabs(ToString(env, tabs)), true, 0);
+    RecordClosed(ToString(env, tabs), true, 0);
 }
 
 // For extensions, which do not see the tabs of containers.
@@ -447,9 +477,12 @@ SUMMIT_JNI(jstring, closedSessions)(JNIEnv* env, jclass)
     json result = json::array();
     for (auto it = gProfile.closedSessions.rbegin(); it != gProfile.closedSessions.rend(); ++it) {
         json tabs = json::array();
-        for (const auto& tab : it->tabs)
+        for (const auto& tab : it->tabs) {
+            if (!summit::spacelock::MayShow(gProfile, tab)) continue;
             tabs.push_back({{"id", std::to_string(it->window ? tab.closedWindowTabID : it->id)}, {"url", tab.url}, {"title", tab.title},
                 {"name", tab.tabName}, {"container", tab.closedPlace ? tab.closedPlace->container : 0}});
+        }
+        if (tabs.empty()) continue;
         result.push_back({{"id", std::to_string(it->id)}, {"time", it->time}, {"tabs", std::move(tabs)}});
     }
     return ToJava(env, result.dump());
@@ -459,7 +492,21 @@ SUMMIT_JNI(jstring, closedSessions)(JNIEnv* env, jclass)
 SUMMIT_JNI(jstring, takeClosedSession)(JNIEnv* env, jclass, jstring id)
 {
     std::lock_guard lock(gLock);
-    auto session = gProfile.TakeClosedSession(ToString(env, id));
+    // Not what belongs to a locked space (#1377): the last one that may show, or a tab or an entry that may.
+    auto wanted = ToString(env, id);
+    bool may = false;
+    for (auto it = gProfile.closedSessions.rbegin(); it != gProfile.closedSessions.rend() && !may; ++it) {
+        const auto entry = std::to_string(it->id);
+        if (wanted.empty() || wanted == entry) {
+            may = summit::spacelock::MayShow(gProfile, *it);
+            if (may) wanted = entry;
+            else if (!wanted.empty()) break;
+        } else if (it->window)
+            for (const auto& tab : it->tabs)
+                if (wanted == std::to_string(tab.closedWindowTabID)) may = summit::spacelock::MayShow(gProfile, tab);
+    }
+    if (!may) return ToJava(env, "");
+    auto session = gProfile.TakeClosedSession(wanted);
     if (!session)
         return ToJava(env, "");
     auto result = summit::ClosedSessionJSON(*session);
@@ -467,6 +514,7 @@ SUMMIT_JNI(jstring, takeClosedSession)(JNIEnv* env, jclass, jstring id)
     auto& names = result["names"] = json::array();
     for (const auto& tab : session->tabs) {
         auto& item = names.emplace_back(json {{"name", tab.tabName}, {"icon", tab.tabIcon}});
+        item["unanswered"] = gUnanswered.erase(session->window ? tab.closedWindowTabID : session->id) > 0;
         if (!tab.closedPlace)
             continue;
         const auto& place = *tab.closedPlace;
@@ -645,6 +693,39 @@ SUMMIT_JNI(jlong, stepRecentTab)(JNIEnv* env, jclass, jlongArray order, jlongArr
     return summit::StepRecentTab(ids(order), ids(eligible), current, reverse);
 }
 
+// How Reader shows an article (#1366, core ReaderLook.h): the look with its choices; "larger" and "smaller" are the steps
+// of the size from there.
+SUMMIT_JNI(jstring, readerLook)(JNIEnv* env, jclass)
+{
+    const auto list = [](const auto& choices) {
+        json result = json::array();
+        for (const auto& choice : choices) result.push_back({ { "id", choice.id }, { "label", choice.label } });
+        return result;
+    };
+    std::lock_guard lock(gLock);
+    auto look = summit::ReaderLookJson(gProfile.readerLook);
+    look["themes"] = list(summit::kReaderThemes);
+    look["fonts"] = list(summit::kReaderFonts);
+    look["widths"] = list(summit::kReaderWidths);
+    look["larger"] = summit::ReaderSizeStep(gProfile.readerLook.size, true);
+    look["smaller"] = summit::ReaderSizeStep(gProfile.readerLook.size, false);
+    return ToJava(env, look.dump());
+}
+
+// The script that changes the articles that are open.
+SUMMIT_JNI(jstring, setReaderLook)(JNIEnv* env, jclass, jstring look)
+{
+    std::lock_guard lock(gLock);
+    gProfile.readerLook = summit::ReaderLookFromJson(json::parse(ToString(env, look), nullptr, false));
+    return ToJava(env, summit::ReaderLookScript(gProfile.readerLook));
+}
+
+SUMMIT_JNI(jstring, withReaderLook)(JNIEnv* env, jclass, jstring html)
+{
+    std::lock_guard lock(gLock);
+    return ToJava(env, summit::WithReaderLook(ToString(env, html), gProfile.readerLook));
+}
+
 // Keep the address, pages and commands in one snapshot. Android shows
 // alternative engines in a single strip and bang completions as buttons.
 SUMMIT_JNI(jstring, matchAddress)(JNIEnv* env, jclass, jstring typed, jint limit, jboolean complete,
@@ -661,7 +742,7 @@ SUMMIT_JNI(jstring, matchAddress)(JNIEnv* env, jclass, jstring typed, jint limit
     const auto& records = HistoryFor(container);
     auto& matches = parts.matches;
     matches = summit::MatchAddress(privateMode || tor ? empty : records.history, gProfile.bookmarks.Pages(), text, Now(),
-        static_cast<size_t>(limit), complete);
+        static_cast<size_t>(limit), complete, gProfile.neverSuggest);
     std::string resultBangTerms;
     json engines = json::array(), bangs = json::array(), pages = json::array();
     if (auto keyword = gProfile.bookmarks.ResolveKeyword(text); keyword && !site) {
@@ -691,7 +772,7 @@ SUMMIT_JNI(jstring, matchAddress)(JNIEnv* env, jclass, jstring typed, jint limit
                 tab.value("title", ""), tab.value("label", "")});
         }
         // Where a typed site leads, and an e-mail address's site (#722).
-        if (!privateMode && !tor) summit::AddTypedRedirects(matches, records.typedRedirects, text, limit, complete);
+        if (!privateMode && !tor) summit::AddTypedRedirects(matches, records.typedRedirects, text, limit, complete, gProfile.neverSuggest);
         summit::AddEmailSite(matches, text, limit);
         summit::AddOpenTabs(matches, tabs, text, limit);
         if (gProfile.openTabFirst) summit::PreferOpenTab(matches, tabs, text, limit);
@@ -789,7 +870,7 @@ SUMMIT_JNI(jstring, history)(JNIEnv* env, jclass, jint limit, jint source)
 void RemovePage(summit::Profile& profile, const std::string& url)
 {
     const auto isIt = [&](const summit::PageRecord& page) { return page.url == url; };
-    std::erase_if(profile.history, isIt);
+    profile.RemoveSuggestion(url);
     profile.ForgetClosedPages([&](const summit::PageRecord& page, int64_t) { return isIt(page); });
 }
 
@@ -884,19 +965,22 @@ SUMMIT_JNI(void, addToReadingList)(JNIEnv* env, jclass, jstring url, jstring tit
 // gets a tab only when opened, and keeps its original container by name.
 SUMMIT_JNI(jstring, sidebar)(JNIEnv* env, jclass)
 {
-    json spaces = json::array(), pins = json::array();
+    // Locked spaces and their pins are marked (#1377): the app lists none of their contents.
+    json spaces = json::array(), pins = json::array(), gone;
     {
         std::lock_guard lock(gLock);
         const auto ordered = summit::OrderedSpaces(gProfile.spaces, gProfile.spaceContainers);
         for (const auto& entry : ordered)
-            spaces.push_back({{"id", entry.id}, {"name", entry.space.name}, {"icon", entry.space.icon}, {"color", entry.space.color}});
+            spaces.push_back({{"id", entry.id}, {"name", entry.space.name}, {"icon", entry.space.icon}, {"color", entry.space.color}, {"hours", entry.space.hours},
+                {"lock", summit::spacelock::HasLock(gProfile, entry.id)}, {"shut", !summit::spacelock::MayShow(gProfile, entry.id)}});
         for (const auto& row : summit::PlacePins(gProfile.pins, ordered)) {
             const auto& pin = row.pin;
             pins.push_back({{"id", row.id}, {"space", row.space}, {"folder", pin.folder}, {"parent", row.parent},
-                {"title", summit::PinLabel(pin)}, {"name", pin.title}, {"url", pin.url}, {"container", pin.container}});
+                {"title", summit::PinLabel(pin)}, {"name", pin.title}, {"url", pin.url}, {"container", pin.container}, {"hidden", !summit::spacelock::MayShow(gProfile, row)}});
         }
+        gone = summit::spacelock::GoneSpaces(gProfile);
     }
-    return ToJava(env, json{{"spaces", spaces}, {"pins", pins}}.dump(-1, ' ', true, json::error_handler_t::replace));
+    return ToJava(env, json{{"spaces", spaces}, {"pins", pins}, {"gone", gone}}.dump(-1, ' ', true, json::error_handler_t::replace));
 }
 
 // The return value is the affected id, empty if the change was refused.
@@ -918,15 +1002,22 @@ SUMMIT_JNI(jstring, editSidebar)(JNIEnv* env, jclass, jbyteArray request)
     const auto ordered = summit::OrderedSpaces(spaces, gProfile.spaceContainers);
     if (action == "newSpace")
         return ToJava(env, summit::AddSpace(spaces, name, "", ""));
-    if (action == "renameSpace") {
+    if (action == "renameSpace" || action == "spaceHours") {
         if (spaces.empty() && id.empty()) {
             id = summit::kDefaultSpaceID;
             spaces.emplace(id, summit::Space{summit::kDefaultSpaceName, "", "", 0});
         }
-        return ToJava(env, summit::RenameSpace(spaces, id, name) ? id : "");
+        const bool done = action == "renameSpace" ? summit::RenameSpace(spaces, id, name)
+            : summit::SetSpaceHours(spaces, id, std::atoi(name.c_str()));
+        return ToJava(env, done ? id : "");
     }
-    if (action == "deleteSpace")
-        return ToJava(env, summit::RemoveSpace(spaces, gProfile.spaceContainers, id) ? id : "");
+    if (action == "deleteSpace") {
+        // Locked: unlock it first. Its lock goes with it.
+        if (!summit::spacelock::MayShow(gProfile, id)) return ToJava(env, "");
+        if (!summit::RemoveSpace(spaces, gProfile.spaceContainers, id)) return ToJava(env, "");
+        summit::spacelock::RemoveLock(gProfile, id);
+        return ToJava(env, id);
+    }
     if (action == "pin" || action == "folder") {
         summit::Pin pin;
         pin.space = space;
@@ -940,6 +1031,8 @@ SUMMIT_JNI(jstring, editSidebar)(JNIEnv* env, jclass, jbyteArray request)
     }
     const auto found = pins.find(id);
     if (found == pins.end()) return ToJava(env, "");
+    for (const auto& row : summit::PlacePins(pins, ordered))
+        if (row.id == id && !summit::spacelock::MayShow(gProfile, row)) return ToJava(env, "");
     if (action == "renamePin")
         found->second.title = summit::CleanTabName(name);
     else if (action == "deletePin") {
@@ -956,21 +1049,37 @@ SUMMIT_JNI(jstring, sidebarLocation)(JNIEnv* env, jclass)
     return ToJava(env, std::string(kSidebarPlaceOnMac) + "\n\n" + kSidebarPlaceOnWindows);
 }
 
+static summit::importing::SidebarChoice EverythingIn(const summit::importing::Sidebar& sidebar, bool asOpen)
+{
+    summit::importing::SidebarChoice choice;
+    for (const auto& [profile, pages] : sidebar.favorites) choice.profiles.insert(profile);
+    for (const auto& space : sidebar.spaces) choice.profiles.insert(space.profile);
+    choice.asOpen = asOpen;
+    return choice;
+}
+
 // The picker supplies a bounded copy in the app's cache. Read and parse
 // outside gLock. Import and Undo run against the latest saved tab list.
-SUMMIT_JNI(jstring, importSidebar)(JNIEnv* env, jclass, jstring path, jstring shown, jlong previewId)
+SUMMIT_JNI(jstring, importSidebar)(JNIEnv* env, jclass, jstring path, jstring shown, jlong previewId, jboolean asOpen)
 {
     using namespace summit::importing;
     if (!previewId) {
-        auto sidebar = ReadSidebarFile(ToString(env, path));
+        std::string error;
+        auto sidebar = ReadSidebarFile(ToString(env, path), &error);
         std::lock_guard lock(gLock);
         gPreview = std::move(sidebar);
-        if (!gPreview) return ToJava(env, "{}");
-        return ToJava(env, json{{"id", ++gPreviewId}, {"preview", ListSidebar(*gPreview, gProfile.spaces).Text()}}
-            .dump(-1, ' ', true, json::error_handler_t::replace));
+        if (!gPreview) return ToJava(env, json{{"error", error}}.dump(-1, ' ', true, json::error_handler_t::replace));
+        json result = {{"id", ++gPreviewId}, {"preview", ListSidebar(*gPreview, gProfile.spaces).Text()}};
+        // The list of links that Arc exports for people (#1364).
+        if (gPreview->list) {
+            result["note"] = kListNote;
+            result["asOpen"] = ListSidebar(ChooseSidebar(*gPreview, EverythingIn(*gPreview, true)), gProfile.spaces).Text();
+        }
+        return ToJava(env, result.dump(-1, ' ', true, json::error_handler_t::replace));
     }
     std::lock_guard lock(gLock);
     if (!gOpen || !gWritable || !gPreview || previewId != gPreviewId) return ToJava(env, "{}");
+    if (asOpen && gPreview->list) gPreview = ChooseSidebar(*gPreview, EverythingIn(*gPreview, true));
     auto added = StoreSidebar(gProfile, *gPreview, TabsOpenIn(gProfile), ToString(env, shown));
     gPreview.reset();
     json tabs = json::array();
@@ -1015,6 +1124,7 @@ SUMMIT_JNI(jstring, session)(JNIEnv* env, jclass)
             // The name and icon the person gave it (#712).
             page["name"] = window.tabs[i].tabName;
             page["icon"] = window.tabs[i].tabIcon;
+            page["byForgetting"] = window.tabs[i].byForgetting;
             if (i < window.lastUsed.size()) page["lastUsed"] = window.lastUsed[i];
             if (!window.tabs[i].sessionState.empty()) page["state"] = summit::Base64(window.tabs[i].sessionState);
             if (i < window.tabGroups.size()) page["group"] = window.tabGroups[i];
@@ -1044,6 +1154,7 @@ SUMMIT_JNI(void, setSession)(JNIEnv* env, jclass, jstring sessionJson)
     for (const auto& tab : session.value("tabs", json::array())) {
         summit::PageRecord page;
         page.sessionState = SessionState(tab);
+        page.byForgetting = tab.value("byForgetting", false);
         page.url = tab.value("url", "");
         page.title = tab.value("title", "");
         if (page.url.empty()) continue;

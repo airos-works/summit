@@ -4,10 +4,15 @@
 #include "BrowserWindow.h"
 #include "NavigationIcon.h"
 
+#include "core/Commands.h"
+
 #include <QEvent>
+#include <QInputDialog>
+#include <QLineEdit>
 #include <QMenu>
 #include <QPointer>
 #include <QToolBar>
+#include <QToolButton>
 #include <QWindow>
 
 using summit::desktop::Browser;
@@ -33,6 +38,24 @@ void BrowserWindow::installLinkCommands()
     add("duplicate-tab", QStringLiteral("Duplicate Tab"), [this] {
         if (auto* tab = selectedTab(); tab && !tab->url().empty())
             m_model->newTab(tab->url(), true, tab, 0, tab->container());
+    });
+    // Those of common/WindowCommands.cpp.
+    for (const auto id : desktop::WindowCommands())
+        if (const auto* command = summit::commands::Find(id))
+            add(id.data(), QString::fromUtf8(command->label.data(), qsizetype(command->label.size())), [this, id] { m_model->runWindowCommand(id); });
+    add("new-space", QStringLiteral("New Space…"), [this] {
+        if (m_model->spacesOn())
+            editSpace({}, true);
+    });
+    add("move-to-space", QStringLiteral("Move Tab to Space…"), [this] { askSpace(); });
+    add("new-pin-folder", QStringLiteral("New Pin Folder…"), [this] {
+        if (!m_model->pinsOn())
+            return;
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, QStringLiteral("New Folder"), QStringLiteral("Folder name:"), QLineEdit::Normal,
+            QStringLiteral("Folder"), &ok);
+        if (ok && m_model)
+            m_model->pinCommand({ .what = summit::desktop::Window::PinCommand::Do::NewFolder, .text = name.toStdString() });
     });
     add("split-view", QStringLiteral("Split View"), [this] { tileWithMessage(m_model->toggleSplit()); });
     add("media-controls", QStringLiteral("Media Controls"), [this] { showMediaControls(); });
@@ -63,6 +86,16 @@ void BrowserWindow::installLinkCommands()
         if (m_model)
             Browser::shared().openInMainWindow(*m_model);
     });
+    // With several spaces, their list at its arrow (#1371).
+    m_mainWindowSpaces = new QMenu(this);
+    connect(m_mainWindowSpaces, &QMenu::aboutToShow, this, [this] {
+        m_mainWindowSpaces->clear();
+        for (const auto& entry : Browser::shared().spaces())
+            m_mainWindowSpaces->addAction(QString::fromStdString(summit::SpaceMark(entry.space) + "  " + entry.space.name).replace(u'&', QStringLiteral("&&")), this, [this, id = entry.id] {
+                if (m_model)
+                    Browser::shared().openInMainWindow(*m_model, id);
+            });
+    });
     updateSmallWindow();
 }
 
@@ -72,6 +105,11 @@ void BrowserWindow::updateSmallWindow()
         return;
     const bool small = m_model && m_model->small();
     m_mainWindow->setVisible(small);
+    const bool listed = small && Browser::shared().spaces().size() > 1 && !m_model->isPrivate() && !m_model->isTor();
+    if (auto* button = qobject_cast<QToolButton*>(m_toolbar->widgetForAction(m_mainWindow))) {
+        button->setMenu(listed ? m_mainWindowSpaces : nullptr);
+        button->setPopupMode(listed ? QToolButton::MenuButtonPopup : QToolButton::DelayedPopup);
+    }
     if (m_keepAbove) {
         m_keepAbove->setVisible(small);
         m_keepAbove->setChecked(m_model && m_model->keepsAbove());

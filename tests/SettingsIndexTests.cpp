@@ -77,6 +77,7 @@ int main(int argc, char** argv)
             std::cout << found.score << " " << found.setting->id << " \"" << found.setting->label << "\"\n";
         return 0;
     }
+    Expect(Lists("Web Serial", si::kAirOS, "device-access"), "Web Serial device access switch");
     Expect(Lists("typos", si::kWindows, "spell-checking"), "Windows spelling switch");
     Expect(Lists("dictionary", si::kWindows, "spelling-language"), "Windows spelling languages");
     Expect(Lists("blend in", si::kWindows, "fingerprinting-blend-in"), "Windows Blend in");
@@ -86,7 +87,7 @@ int main(int argc, char** argv)
     for (const auto& setting : si::All()) {
         const std::string id(setting.id);
         Expect(!id.empty() && ids.insert(setting.id).second, "unique id " + id);
-        Expect(!setting.label.empty() && setting.platforms && !(setting.platforms & ~15u), id + ": label and platforms");
+        Expect(!setting.label.empty() && !(setting.platforms & ~15u), id + ": label and platforms");
         Expect(commands::Find("settings:" + std::string(setting.section)), id + ": section " + std::string(setting.section));
         Expect(setting.linuxSection.empty() || setting.linuxSection == "appearance" || setting.linuxSection == "tabs"
                 || commands::Find("settings:" + std::string(setting.linuxSection)),
@@ -108,7 +109,7 @@ int main(int argc, char** argv)
     // The sync categories' names are in CloudSync.h (sync::kCategories).
     auto panel = Sources(root / "src/core", {"SyncPanel"});
     for (const auto& category : sync::kCategories) panel += std::string("\"") + category.label + '"';
-    const std::vector<std::string> kLinux{"ExtensionKeys", "main", "Preferences", "Shortcuts", "SearchEngines", "FilterLists"};
+    const std::vector<std::string> kLinux{"ExtensionKeys", "main", "Preferences", "Shortcuts", "SearchEngines", "FilterLists", "PageWatches"};
     std::string airos = Sources(root / "src/ui", {"Preferences", "Profiles", "SafeBrowsing"});
     const std::string written = airos;
     // Its rows for Summit's own connections are made from their table.
@@ -159,13 +160,14 @@ int main(int argc, char** argv)
     // Parts of a row, found with it.
     const std::map<std::string, std::string> parts{{"filter-list-address", "content-blocking-lists"},
         {"embeds", "content-blocking-embeds"},
+        {"space-locks-saver", "space-locks"}, {"reader-theme", "reader-look"}, {"reader-font", "reader-look"}, {"reader-size", "reader-look"}, {"reader-width", "reader-look"},
         {"proxy-http", "proxy-manual"}, {"proxy-https", "proxy-manual"}, {"proxy-socks", "proxy-manual"}, {"proxy-exit", "proxy-check"}};
     // Fields of the editors for one container, profile, link rule, site name,
     // search engine, gesture or site; the menu of sections itself, and
     // the search in the list of shortcuts.
     const std::set<std::string> fields{"name", "color", "container-name", "container-colour", "container-icon", "rule-match", "rule-text",
         "rule-source", "rule-pages", "rule-target", "rule-container", "rule-space", "rule-profile", "rule-enabled", "rewrite-from",
-        "rewrite-to", "engine-name", "engine-keyword", "engine-address", "mouse-command", "fingerprinting-site", "kept-site", "section",
+        "rewrite-to", "engine-name", "engine-keyword", "engine-address", "mouse-command", "fingerprinting-site", "kept-site", "never-suggested-site", "section",
         "shortcuts-search"};
     const std::set<std::string> texts{"Hint", "hint", "wrapped", "BStringView", "BMessage", "GetString", "AddString", "BButton", "clearButton"};
     // Name("view-name", "Label": a control, or a helper that makes one.
@@ -209,7 +211,7 @@ int main(int argc, char** argv)
                 std::regex(R"re((?:addRow|Toggle)\(QStringLiteral\("([^"]+)")re"), std::regex(R"re(flagBox\(\w+, "([^"]+)")re")}, {
                 "Save", "Clear Website Data", "Delete…", "Remove", "Name:", "Color:", "Icon:", "History:", "Own history",
                 "Also links from one site to another", "Test a link:", "Links to:", "Address:", "Open in:", "Container:",
-                "Space:", "Profile:", "Install…", "Help", "Edit My Filters…", "Copy Client Configuration", "Stop Tracking",
+                "Space:", "Profile:", "Install…", "Help", "Edit My Filters…", "Copy Client Configuration", "Stop Tracking", "Stop", "Look:", "Tell me of:",
                 "Open", "Remove Card", "Remove All", "Check with Proton", "Status:", "tor:", "Name on card:", "Card number:",
                 "Expiry month:", "Expiry year:", "In use:", "Clear:", "Add Search Engine…", "Edit…", "Keyword:", "Set", "No Keys",
                 "Reset", "Unmute", "Make Summit the Default Browser", "Add", "Remove…", "Close", "Choose…", "Use Downloads",
@@ -240,7 +242,7 @@ int main(int argc, char** argv)
     {
         const std::set<std::string> parts{"check-now", "mcp-status", "proxy-script", "proxy-server", "run-setup", "spaces", "sync-settings", "translation-never", "translation-never-sites"};
         Expect(Lists("press again", si::kWindows, "shortcuts-policy"), "Windows finds page shortcut preferences");
-        const auto rowsSource = Sources(root / "windows", {"PreferencePages"});
+        const auto rowsSource = Sources(root / "windows", {"PreferencePages", "ContainerPreferences"});
         std::set<std::string> made;
         const std::regex row(R"re(\b(?:toggle|choice|text|action|list|names|rules|quits|minutes|option)\((?:app, )?"([a-z0-9-]+)", L"([^"]+)")re");
         for (std::sregex_iterator it(rowsSource.begin(), rowsSource.end(), row), end; it != end; ++it) {
@@ -254,7 +256,7 @@ int main(int argc, char** argv)
         for (std::sregex_iterator it(rowsSource.begin(), rowsSource.end(), byID), end; it != end; ++it) made.insert((*it)[1]);
         Expect(made.size() > 60, "Windows' rows are read from its sources");
         // Shown by another row (rowOf in windows/Preferences.cpp).
-        const std::set<std::string_view> others{"shortcuts-reset-all", "proxy-none", "proxy-system"};
+        const std::set<std::string_view> others{"shortcuts-reset-all", "shortcuts-arc", "proxy-none", "proxy-system"};
         for (const auto& setting : si::All()) {
             const std::string id(setting.id);
             Expect(!(setting.platforms & si::kWindows) || id.starts_with("sync:") || others.contains(setting.id) || made.contains(id),

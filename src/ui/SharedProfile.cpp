@@ -11,6 +11,7 @@
 #include <set>
 #include <Message.h>
 #include <algorithm>
+#include <charconv>
 #include <cstdio>
 
 namespace summit {
@@ -26,7 +27,7 @@ static bool SameSessionButTitles(const WindowSession& a, const WindowSession& b)
     // A tab's back/forward list (#627) is a change like its address.
     for (size_t i = 0; i < a.tabs.size(); ++i)
         if (a.tabs[i].url != b.tabs[i].url || a.tabs[i].sessionState != b.tabs[i].sessionState
-            || a.tabs[i].tabName != b.tabs[i].tabName || a.tabs[i].tabIcon != b.tabs[i].tabIcon) return false;
+            || a.tabs[i].tabName != b.tabs[i].tabName || a.tabs[i].tabIcon != b.tabs[i].tabIcon || a.tabs[i].byForgetting != b.tabs[i].byForgetting) return false;
     return true;
 }
 
@@ -40,7 +41,7 @@ static bool SameSession(const WindowSession& a, const WindowSession& b)
         || a.maximized != b.maximized || !std::equal(std::begin(a.frame), std::end(a.frame), std::begin(b.frame))) return false;
     for (size_t i = 0; i < a.tabs.size(); ++i)
         if (a.tabs[i].url != b.tabs[i].url || a.tabs[i].title != b.tabs[i].title || a.tabs[i].sessionState != b.tabs[i].sessionState
-            || a.tabs[i].tabName != b.tabs[i].tabName || a.tabs[i].tabIcon != b.tabs[i].tabIcon)
+            || a.tabs[i].tabName != b.tabs[i].tabName || a.tabs[i].tabIcon != b.tabs[i].tabIcon || a.tabs[i].byForgetting != b.tabs[i].byForgetting)
             return false;
     return a.lastUsed == b.lastUsed;
 }
@@ -72,8 +73,29 @@ SharedProfile::SharedProfile(std::filesystem::path path) : fPath(std::move(path)
     if (fWritable) {
         const int keepDays = fProfile.sinceLastVisit.keepDays;
         const bool enabled = fProfile.sinceLastVisit.enabled;
-        std::thread([store = fSinceLastVisit.get(), keepDays, enabled] {
+        // Those of containers that are gone go at once. Read before the engine
+        // opens the list.
+        auto containers = sincelastvisit::ReadContainerList(fPath.parent_path() / "WebKit" / "Containers" / "containers.json");
+        if (containers && fProfile.ForgetContainers([&](uint32_t id) { return containers->Gone(id); })) { ++fRevision; fUnsavedOtherChanges = true; }
+        // And their HSTS files, before the network process reads them (older
+        // versions had them in the profile folder).
+        if (containers)
+            for (const auto& folder : { fPath.parent_path(), fPath.parent_path() / "WebKit" / "Network" }) {
+                std::error_code error;
+                std::vector<std::filesystem::path> gone;
+                for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+                    constexpr std::string_view kStart = "hsts-container-";
+                    const auto name = it->path().filename().string();
+                    uint32_t id = 0;
+                    if (!name.starts_with(kStart)) continue;
+                    const auto [after, bad] = std::from_chars(name.data() + kStart.size(), name.data() + name.size(), id);
+                    if (bad == std::errc() && std::string_view(after).starts_with(".txt") && containers->Gone(id)) gone.push_back(it->path());
+                }
+                for (const auto& path : gone) std::filesystem::remove(path, error);
+            }
+        std::thread([store = fSinceLastVisit.get(), keepDays, enabled, containers = std::move(containers)] {
             store->Load();
+            if (containers) store->ForgetGoneContainers(*containers);
             std::this_thread::sleep_for(std::chrono::seconds(20));
             if (enabled) store->Prune(sincelastvisit::Now(), keepDays);
             else store->ForgetAll();
@@ -103,6 +125,10 @@ void SharedProfile::StartSync(const std::filesystem::path& helper, sync::Stores 
         for (const auto& [key, session] : fSessions)
             for (size_t i = 0; i < session.tabs.size(); ++i) {
                 if (fContainerHistories && i < session.containers.size() && fContainerHistories->Has(session.containers[i])) continue;
+                // One that is missing: nobody said that it opens without (MissingContainerText).
+                if (i < session.containers.size() && session.containers[i] && !Containers::Shared().Context(session.containers[i])) continue;
+                // Its site has not answered yet and can still ask for no record.
+                if (session.tabs[i].title.empty() && session.tabs[i].sessionState.empty() && session.tabs[i].url.starts_with("https://")) continue;
                 tabs.push_back({session.tabs[i].url,
                     // A page still on its way has no title of its own yet.
                     session.tabs[i].title == "Loading…" ? "" : session.tabs[i].title, i < session.lastUsed.size() ? session.lastUsed[i] : 0});
@@ -506,6 +532,8 @@ void SharedProfile::ForgetSiteHistory(const std::string& site, const BMessenger&
         std::lock_guard lock(fMutex);
         const auto before = HistoryURLs(fProfile);
         fProfile.ForgetSiteHistory(site);
+        for (auto& window : fSavedWindows) MarkForgotten(window, site);
+        for (auto& [key, window] : fSessions) MarkForgotten(window, site);
         if (fContainerHistories) fContainerHistories->ForgetSite(site);
         removed = RemovedURLs(before, fProfile);
         ClearSavedTabHistory();
@@ -773,20 +801,26 @@ bool SharedProfile::Write(std::string& error)
     std::lock_guard saving(fSaveMutex);
     Profile snapshot;
     uint64 revision;
+    bool removal;
     {
         std::lock_guard lock(fMutex);
         if (!fWritable || fRevision == fSavedRevision) return true;
         snapshot = fProfile;
         snapshot.windows = WindowsToSave();
         revision = fRevision;
+        removal = std::exchange(fRemoval, false);
     }
 #if SUMMIT_MODERN_WEBKIT
     // A tab for every pin, for older versions.
     if (PinsWanted() && snapshot.pinsKept)
         WindowsForSaving(snapshot.windows, snapshot.pins, OrderedSpaces(snapshot.spaces, snapshot.spaceContainers), &ContainerNumberOf);
 #endif
-    if (!snapshot.Save(fPath, error)) return false;
+    const bool saved = removal ? snapshot.SaveRemoval(fPath, error) : snapshot.Save(fPath, error);
     std::lock_guard lock(fMutex);
+    if (!saved) {
+        fRemoval |= removal;
+        return false;
+    }
     fSavedRevision = std::max(fSavedRevision, revision);
     fLastSave = std::chrono::steady_clock::now();
     // Changes made while it was written are still to be written.

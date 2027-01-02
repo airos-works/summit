@@ -7,7 +7,10 @@
 // tab's text zoom while it shows the host.
 #if SUMMIT_MODERN_WEBKIT
 #include "BrowserWindow.h"
+#include "BookmarkImport.h"
 #include "Chrome.h"
+#include "FileWork.h"
+#include "Messages.h"
 #include "PageTweaksPanel.h"
 #include "SharedProfile.h"
 #include "core/ContentBlockerService.h"
@@ -16,7 +19,12 @@
 #include <WebKit/WebKitView.h>
 #include <StringView.h>
 #include <TextControl.h>
+#include <Alert.h>
+#include <FilePanel.h>
+#include <FindDirectory.h>
+#include <Path.h>
 #include <cmath>
+#include <fstream>
 
 namespace summit {
 namespace {
@@ -95,7 +103,7 @@ void BrowserWindow::ApplyTweakTextSize(Tab& tab)
     // Not in Tor windows (see ApplyPageTweaks).
     const int size = host.empty() || fTor ? 100 : fShared->Read([&](const Profile& profile) {
         const auto found = profile.pageTweaks.find(host);
-        return found == profile.pageTweaks.end() ? 100 : found->second.textSize;
+        return found == profile.pageTweaks.end() ? 100 : found->second.TextSize();
     });
     const double factor = size / 100.0;
     if (size == 100) {
@@ -186,6 +194,14 @@ void BrowserWindow::SendPageTweaksState()
     state.AddString("script", tweak.script.c_str());
     state.AddBool("runScript", tweak.runScript);
     state.AddBool("runInPrivate", tweak.runInPrivate);
+    state.AddBool("off", tweak.off);
+    state.AddBool("any", !tweak.Empty());
+    state.AddString("tint", tweak.tint.c_str());
+    state.AddInt32("tintStrength", tweak.tintStrength);
+    state.AddInt32("contrast", tweak.contrast);
+    state.AddInt32("brightness", tweak.brightness);
+    state.AddInt32("saturation", tweak.saturation);
+    state.AddString("letterCase", tweak.letterCase.c_str());
     state.AddString("error", tab->tweakError.c_str());
     state.AddBool("editing", tab->editingGeneration == int64(tab->loadGeneration));
     state.AddBool("saved", !Unrecorded(*tab));
@@ -227,8 +243,18 @@ void BrowserWindow::PageTweakChange(const BMessage& message)
             tab->view->EvaluateJavaScriptIsolated(kPageTweakEditTextScript, BMessenger(this), kEditTextQuery, tab->loadGeneration);
         return;
     }
+    if (field == "export") { ExportPageTweaks(host); return; }
     // Not from private windows or off-the-record visits: nothing of them is kept.
     if (Unrecorded(*tab)) { SendPageTweaksState(); return; }
+    if (field == "import") {
+        if (!fTweaksImport) {
+            BMessenger target(this);
+            fTweaksImport = std::make_unique<BFilePanel>(B_OPEN_PANEL, &target, nullptr, B_FILE_NODE, false, new BMessage(kPageTweaksImport));
+            fTweaksImport->Window()->SetTitle("Summit: Import page tweaks");
+        }
+        fTweaksImport->Show();
+        return;
+    }
     if (field == "removeHidden") {
         const int32 line = message.GetInt32("line", 0);
         auto& blocker = ContentBlockerService::Shared();
@@ -251,6 +277,13 @@ void BrowserWindow::PageTweakChange(const BMessage& message)
         if (field == "dark") tweak.dark = message.GetBool("value", false);
         else if (field == "hideSticky") tweak.hideSticky = message.GetBool("value", false);
         else if (field == "allowCopy") tweak.allowCopy = message.GetBool("value", false);
+        else if (field == "off") tweak.off = message.GetBool("value", false);
+        else if (field == "tint") tweak.tint = message.GetString("value", "");
+        else if (field == "tintStrength") tweak.tintStrength = message.GetInt32("value", 30);
+        else if (field == "contrast") tweak.contrast = message.GetInt32("value", 100);
+        else if (field == "brightness") tweak.brightness = message.GetInt32("value", 100);
+        else if (field == "saturation") tweak.saturation = message.GetInt32("value", 100);
+        else if (field == "letterCase") tweak.letterCase = message.GetString("value", "");
         else if (field == "font") tweak.font = message.GetString("value", "");
         else if (field == "textSize") tweak.textSize = message.GetInt32("value", 100);
         else if (field == "css") tweak.css = message.GetString("value", "");
@@ -270,15 +303,96 @@ void BrowserWindow::PageTweakChange(const BMessage& message)
         else return 0;
         return SharedProfile::kSettingsChanged;
     });
-    if (field == "script" || field == "reset" || field == "undoReset") {
+    if (field == "script" || field == "reset" || field == "undoReset" || field == "off") {
         RunSiteScript(*tab);
         SendPageTweaksState();
+    }
+}
+
+void BrowserWindow::ExportPageTweaks(const std::string& host)
+{
+    if (!fTweaksExport) {
+        BMessenger target(this);
+        fTweaksExport = std::make_unique<BFilePanel>(B_SAVE_PANEL, &target, nullptr, 0, false);
+        fTweaksExport->Window()->SetTitle("Summit: Export page tweaks");
+        // The name before the folder: the panel looks at it then to enable Save.
+        fTweaksExport->SetSaveText("site.summit-tweaks.json");
+        if (BPath home; find_directory(B_USER_DIRECTORY, &home) == B_OK) fTweaksExport->SetPanelDirectory(home.Path());
+    }
+    BMessage chosen(kPageTweaksExport);
+    chosen.AddString("host", host.c_str());
+    fTweaksExport->SetMessage(&chosen);
+    fTweaksExport->SetSaveText((host + ".summit-tweaks.json").c_str());
+    fTweaksExport->Show();
+}
+
+// Files are read and written beside the window's thread.
+void BrowserWindow::PageTweaksFileMessage(const BMessage& message)
+{
+    if (message.what == kPageTweaksExport) {
+        const std::string host = message.GetString("host", ""), name = message.GetString("name", "");
+        entry_ref directory;
+        if (message.FindRef("directory", &directory) != B_OK || name.empty()) return;
+        BPath path(&directory);
+        if (path.Append(name.c_str()) != B_OK) return;
+        const auto text = fShared->Read([&](const Profile& profile) {
+            const auto found = profile.pageTweaks.find(host);
+            return found == profile.pageTweaks.end() ? std::string() : WritePageTweakFile(host, found->second);
+        });
+        if (text.empty()) return;
+        WorkOnFile(BMessenger(this), [text, name, path = std::string(path.Path())] {
+            const auto error = WriteBookmarksFile(path, text);
+            BMessage done(kFileWorkDone);
+            if (!error.empty()) done.AddString("error", ("Could not export the tweaks: " + error).c_str());
+            else done.AddString("text", ("Exported the tweaks to " + name + ".").c_str());
+            return done;
+        });
+        return;
+    }
+    if (entry_ref ref; message.FindRef("refs", &ref) == B_OK) {
+        WorkOnFile(BMessenger(this), [path = std::string(BPath(&ref).Path())] {
+            std::string text(kMaximumPageTweakFile + 1, '\0');
+            std::ifstream file(path, std::ios::binary);
+            file.read(text.data(), text.size());
+            text.resize(size_t(std::max<std::streamsize>(file.gcount(), 0)));
+            BMessage read(kPageTweaksImport);
+            read.AddString("text", text.c_str());
+            return read;
+        });
+        return;
+    }
+    if (!message.HasString("text")) return; // Cancel
+    const auto file = ReadPageTweakFile(message.GetString("text", ""));
+    if (!file) {
+        fStatus->SetText("Not imported: this is no file of page tweaks.");
+        return;
+    }
+    const bool replaces = fShared->Read([&](const Profile& profile) { return profile.pageTweaks.contains(file->host) && !(profile.pageTweaks.at(file->host) == file->tweak); });
+    if (replaces && !message.HasInt32("which")) {
+        auto* alert = new BAlert("Import page tweaks", (file->host + " has tweaks already. Replace them with those of the file?").c_str(), "Cancel", "Replace");
+        alert->SetShortcut(0, B_ESCAPE);
+        alert->Go(new BInvoker(new BMessage(message), this));
+        return;
+    }
+    if (message.GetInt32("which", 1) != 1) return;
+    fShared->Change([&](Profile& profile) -> uint32 {
+        if (profile.pageTweaks.size() >= kMaximumPageTweaks && !profile.pageTweaks.contains(file->host)) return 0;
+        profile.pageTweaks[file->host] = file->tweak;
+        return SharedProfile::kSettingsChanged;
+    });
+    const std::string notice = "Imported the tweaks of " + file->host + (file->tweak.script.empty() ? "." : ". Its script does not run until you allow it.");
+    fStatus->SetText(notice.c_str());
+    if (auto* tab = ActiveTab()) {
+        // Longer than the page's own reaction to the new look.
+        tab->notice = notice;
+        tab->noticeUntil = system_time() + 10 * 1000000LL;
     }
 }
 
 bool BrowserWindow::PageTweaksMessage(BMessage& message)
 {
     switch (message.what) {
+    case kPageTweaksExport: case kPageTweaksImport: PageTweaksFileMessage(message); return true;
     case kTogglePageTweaks: TogglePageTweaksPanel(); return true;
     case kPageTweaksClosed: {
         BMessenger panel;

@@ -1,6 +1,7 @@
 #pragma once
 #include "Profile.h"
 #include <cstdint>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -25,20 +26,25 @@ struct Autofill {
 // ("github.com/jm" -> "github.com/jmgasper/"). Text with spaces, a search
 // term, or nothing visited that starts that way is not completed.
 Autofill AutofillAddress(const std::vector<PageRecord>& history, const std::vector<PageRecord>& bookmarks,
-    std::string_view typed, int64_t now);
+    std::string_view typed, int64_t now, const std::set<std::string>& never = {});
 
 // Transient snapshot of a window's tabs. The caller supplies only tabs
 // visible in the current browsing context, never a profile-wide registry.
 struct OpenTab {
     int64_t id;
     std::string url, title, label;
+    std::string space = {}; // the tab's space id, for DropLockedTabs
+    // In another container than the tab typed in, and label names it. Only a
+    // row to choose: it is not what Return does, and the page's row stays.
+    bool elsewhere = false;
 };
 
 struct Suggestion {
     // Command, Calculator and QuickCreate: the command palette (#631,
     // Commands.h). Site: an e-mail address's site (AddressField.h).
     // Search: from the search engine (SearchSuggest.h); title is its text.
-    enum class Kind { History, Bookmark, Tab, Command, Calculator, QuickCreate, Site, Search };
+    // Space and PinFolder: AddPlaces.
+    enum class Kind { History, Bookmark, Tab, Command, Calculator, QuickCreate, Site, Search, Space, PinFolder };
     std::string url;
     std::string title;
     Kind kind = Kind::History;
@@ -48,6 +54,7 @@ struct Suggestion {
     // Kind::Command: the command's id (commands::Command::id), and whether
     // it was chosen for this text before, so Enter runs it (first row).
     // Kind::Tab: preferred when Enter goes to the tab (PreferOpenTab).
+    // Kind::Space and PinFolder: the space's or the folder's id.
     std::string command = {};
     bool preferred = false;
 };
@@ -58,10 +65,24 @@ struct AddressMatches {
 };
 
 void AddOpenTabs(AddressMatches&, const std::vector<OpenTab>&, std::string_view typed, size_t limit);
+// The spaces, then the folders of pins, whose names have every word typed at
+// the start of a word, kMaxPlaces at most and before the pages. Choosing one
+// shows it. title is the name, command the id, url empty; label the space a
+// folder is in (empty for the favorites). shown: the space on show, which is
+// left out, as are the folders of a locked space (SpaceLock.h). Only an
+// ordinary window calls this, never a private or Tor one.
+constexpr size_t kMaxPlaces = 3;
+void AddPlaces(AddressMatches&, const Profile&, std::string_view typed, size_t limit, const std::string& shown = {});
+// Before AddOpenTabs and PreferOpenTab: leaves out the tabs of locked spaces.
+void DropLockedTabs(std::vector<OpenTab>&, const Profile&);
 bool HasOpenTab(const std::vector<OpenTab>&, int64_t id);
 
+// never: Profile::neverSuggest. Pages of these sites are left out, bookmarks
+// too; an open tab still shows.
 AddressMatches MatchAddress(const std::vector<PageRecord>& history, const std::vector<PageRecord>& bookmarks,
-    std::string_view typed, int64_t now, size_t limit, bool complete);
+    std::string_view typed, int64_t now, size_t limit, bool complete, const std::set<std::string>& never = {});
+// host: lower case, a port may follow.
+bool NeverSuggested(const std::set<std::string>& never, std::string_view host);
 
 // Pages whose address or title contains every word typed (without case),
 // best first: most visited and most recent, with sites that start with the

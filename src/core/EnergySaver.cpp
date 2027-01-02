@@ -363,7 +363,7 @@ std::vector<TaskRow> TaskRows(const std::vector<TaskProcess>& before, const std:
             if (page.pid == process.pid) row.pages.push_back(page.url);
         std::vector<std::string> titles;
         for (const auto& tab : tabs)
-            if (tab.pid == process.pid && !tab.unloaded) titles.push_back(tab.privateWindow ? "Private tab" : (tab.title.empty() ? tab.url : tab.title));
+            if (tab.pid == process.pid && !tab.unloaded) titles.push_back(tab.locked ? "A page in a locked space" : tab.privateWindow ? "Private tab" : (tab.title.empty() ? tab.url : tab.title));
         if (process.role == "browser") row.title = "Summit";
         else if (process.role == "network") row.title = "Network";
         else if (process.role == "gpu") row.title = "Graphics";
@@ -389,7 +389,7 @@ std::vector<TaskRow> TaskRows(const std::vector<TaskProcess>& before, const std:
         if (!tab.unloaded) continue;
         TaskRow row;
         row.role = "unloaded";
-        row.title = "Tab: " + (tab.privateWindow ? std::string("Private tab") : (tab.title.empty() ? tab.url : tab.title)) + " (unloaded)";
+        row.title = "Tab: " + (tab.locked ? std::string("A page in a locked space") : tab.privateWindow ? std::string("Private tab") : (tab.title.empty() ? tab.url : tab.title)) + " (unloaded)";
         row.tabs.push_back(tab.id);
         rows.push_back(std::move(row));
     }

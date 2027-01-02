@@ -49,6 +49,8 @@ constexpr uint32 kPinTab = 'tpin';
 // The profile's pins (#1030): "action" with the tab or folder "id", and where
 // it goes ("folder", "space") or its new "title" (BrowserWindowPinCommands.cpp).
 constexpr uint32 kPinCommand = 'pinc';
+// A command of BrowserWindowTabCommands.cpp: "action" (its id in core/Commands.cpp).
+constexpr uint32 kTabCommand = 'tbcm';
 constexpr uint32 kMoveTab = 'tmov';
 constexpr uint32 kTabDragOut = 'tdro';
 // A tab dragged out of the strip (#336): "id", "where" (a screen point) while
@@ -245,6 +247,12 @@ constexpr uint32 kSelectTabNumber = 'stnb';
 }
 namespace summit {
 // The tab menu's Bookmark All Tabs: a new folder in Other Bookmarks.
+// Locked spaces (#1377): the person was asked; no password is set yet.
+constexpr uint32 kSpaceUnlocked = 'spul';
+constexpr uint32 kSetPrimaryPassword = 'sppw';
+// Watched pages (#1376): to a window with an "action", to the application with a
+// clicked notification's "name", or without one when there may be a new page.
+constexpr uint32 kPageWatch = 'pwac';
 constexpr uint32 kBookmarkAllTabs = 'bkat';
 }
 namespace summit {
@@ -294,6 +302,8 @@ constexpr uint32 kOpenReadingListItem = 'rlop';
 constexpr uint32 kMarkReadingListItem = 'rlmk';
 constexpr uint32 kRemoveReadingListItem = 'rlrm';
 constexpr uint32 kShowReadingList = 'rlsh';
+constexpr uint32 kReaderLook = 'rdlk', kReaderLookMenu = 'rdlm'; // how Reader looks: "theme", "font", "size" or "width"; its menu, at "where" (#1366)
+constexpr uint32 kShowArchive = 'arsh', kClearArchive = 'arcl'; // Recently Cleaned as a page (#1355)
 constexpr uint32 kLoadLivePage = 'rllv';
 // A tab restored without its page (#728): its Load Page button ("tab").
 constexpr uint32 kLoadHeldPage = 'ldhp';

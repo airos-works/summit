@@ -1,0 +1,61 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Building documents and DOM trees</title>
+<h1>Building documents and DOM trees</h1>
+<p>Median milliseconds over nine runs after warmup. The document and table
+cases parse 1,250 articles or rows. The short document contains ten articles.
+The remaining cases create or clone 1,250 entries. Layout runs outside the
+timed region.</p>
+<pre>Running…</pre>
+<main></main>
+<script>
+"use strict";
+const parser = new DOMParser();
+const host = document.querySelector("main");
+const results = [];
+const article = '<article><header>A</header><div class="post"><p>Hello</p></div></article>';
+const row = '<tr><td><b>Item</b></td><td>Value</td></tr>';
+for (const name of ["page", "rows", "detached", "connected", "fragment", "clone", "short"]) {
+    const count = name === "short" ? 10 : 1250;
+    const markup = '<!doctype html><html lang="en"><head><title>Page</title></head><body>'
+        + (name === "rows" ? "<table>" + row.repeat(count) + "</table>" : article.repeat(count))
+        + "</body></html>";
+    const source = document.createElement("div");
+    source.innerHTML = '<div class="entry"><i>Item</i></div>'.repeat(count);
+    const samples = [];
+    for (let i = 0; i < 10; ++i) {
+        host.replaceChildren();
+        void host.offsetHeight;
+        let root = name === "connected" ? host
+            : name === "fragment" ? document.createDocumentFragment() : document.createElement("div");
+        const start = performance.now();
+        if (name === "page" || name === "rows" || name === "short")
+            root = parser.parseFromString(markup, "text/html").body;
+        else if (name === "clone")
+            root = source.cloneNode(true);
+        else {
+            for (let j = 0; j < count; ++j) {
+                const entry = document.createElement("div");
+                const child = document.createElement("span");
+                child.textContent = "Entry " + j;
+                entry.appendChild(child);
+                root.appendChild(entry);
+            }
+            if (name === "fragment") {
+                host.appendChild(root);
+                root = host;
+            }
+        }
+        const elapsed = performance.now() - start;
+        if (i)
+            samples.push(elapsed);
+        const entries = name === "rows" ? root.firstElementChild.rows.length : root.childElementCount;
+        if (entries !== count)
+            throw new Error("Wrong entry count in " + name);
+    }
+    results.push(name + " " + samples.sort((a, b) => a - b)[4].toFixed(2));
+}
+host.remove();
+document.querySelector("pre").textContent = results.join("\n");
+document.title = "PASS";
+</script>

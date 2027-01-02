@@ -117,6 +117,59 @@ The MCP server's `graphics` tool says which case a page is in:
 `compositedDesktop` for the view, `displayRefreshMs` and
 `frameStartsAfterScan` for the page's process.
 
+### Shared GPU frames on Iris Xe and Radeon 8060S
+
+On composited air/OS x86_64, Summit can let Mesa write into the same
+pages that the UI maps as a bitmap. This applies to unmirrored GL
+TextureMapper targets on the X12's Iris Xe (TGL GT2 with the native
+Iris driver) and the Framework Desktop's Radeon 8060S (Zink on RADV
+GFX1151). The area starts at offset zero with one BGRA word per
+device pixel. The view continues to draw at display
+density. For large one-to-one draws, app_server can use its Vulkan
+bitmap copy into the window. The compositor still controls placement,
+clipping and display.
+
+Each target tracks what has changed since it last supplied a bitmap.
+Iris reads widely separated rectangles individually to avoid transferring
+the pixels between them. On RADV, waiting for a second read can cost
+more than copying the intervening pixels. Summit keeps the existing
+rectangle merging and row widening rules there. The window still gets
+the original damage on both drivers.
+
+The first eleven large updates use client memory. On the twelfth,
+Mesa gets a pixel pack buffer backed by the shared area. An update
+qualifies when the read covers at least 524,288 pixels and at least
+half the target. This delays imports during a resize. On first use
+Summit compares a pixel with a regular read. The GPU must finish
+writing before the UI receives the frame. If the import or check fails,
+Summit reads into the same area normally.
+
+Mesa can keep a mapping wired after GL releases the buffer. Deleting
+that area can block WebProcess shutdown. Imported areas therefore stay
+mapped until process exit, with a cumulative limit of 32 MiB per
+WebProcess and 16 MiB per target. Unimported areas are released on
+retirement. New targets beyond the limit use ordinary shared bitmaps.
+
+Use `SUMMIT_PINNED_FRAMES=0` to compare with the original path.
+`SUMMIT_SHARED_TARGETS=0` and `SUMMIT_ZERO_COPY_PRESENT=0` also disable
+this path. With `SUMMIT_PRESENT_STATS=1`, look for `Summit pinned frame`
+and `verified` for each imported buffer. A shared area alone does not
+prove the GPU wrote into it.
+
+For a driver check, run `python3 tools/test-engine-pinned-frames.py > pin.cpp`
+and compile for air/OS x86_64 with C++17, Mesa headers and
+`-lEGL -lGLESv2`. Set `__EGL_VENDOR_LIBRARY_FILENAMES` to the manifest
+Summit uses on the machine.
+
+| Driver | Manifest |
+| --- | --- |
+| Iris | `/boot/system/data/Summit/i915-egl.json` |
+| Zink on RADV | `/boot/system/lib/summit-webkit/mesa/egl_vendor.d/50_mesa.json` |
+
+On an unsupported renderer, use `--expect-unsupported` to test the guard.
+Open [the damage fixture](../tools/bench/pages/shared-frame-damage.html)
+to check scrolling followed by two synchronized patches in the browser.
+
 ## Frames straight into the screen (issue #16, 2 October 2026)
 
 Even with every copy above trimmed, a frame at 200% still went from the GPU

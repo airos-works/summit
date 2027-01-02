@@ -11,7 +11,7 @@ STREAM_CLIPS = {'mp4', 'av1', 'webm', 'hevc'}
 
 
 def validate(data, clips, seek, bench, drop_limit, gap_limit=None, fullscreen=False, stream=False,
-             background=False, network=False, capture=False, rate=None, splice=False, resize=False, scales=None):
+             background=False, network=False, capture=False, rate=None, splice=False, resize=False, scales=None, rtc=False):
     errors = []
 
     def check(name, predicate):
@@ -30,14 +30,21 @@ def validate(data, clips, seek, bench, drop_limit, gap_limit=None, fullscreen=Fa
         check(feature, lambda v: v is True)
     check('workerResult', lambda v: v == 42)
     check('canvas', lambda v: v == [18, 52, 86, 255])
-    check('webgl', lambda v: v['pixel'] == [0, 255, 0, 255] and not v['error'] and not v['lost'])
+    def green(v):
+        # The canvas can differ by one in one colour channel (#464).
+        pixel = v['pixel']
+        return (v['picked'] == [0, 255, 0, 255] and len(pixel) == 4 and pixel[3] == 255
+                and sum(abs(a - b) for a, b in zip(pixel, v['picked'])) <= 1 and not v['error'] and not v['lost'])
+    check('webgl', green)
     check('offlineAudio', lambda v: v['seconds'] >= 5 and v['peak'] > 0)
     check('mse', lambda v: all(v[k] for k in ('mp4', 'webm', 'hevc', 'av1')))
     if bench:
         check('layout', lambda v: v['elements'] == 4000 and v['sum'] > 0)
         check('raf', lambda v: v['seconds'] > 0)
+    if rtc:
+        check('rtc', lambda v: v.get('host', 0) >= 2 and v.get('exposed') == 0 and v.get('message') == 'ping')
     if capture:
-        check('capture', lambda v: v.get('count') == 49 and v.get('pixels') == 49 * 1728 * 972 and not v.get('failure'))
+        check('capture', lambda v: v.get('count') == 50 and v.get('pixels') == 50 * 1728 * 972 and not v.get('failure'))
     if splice:
         check('splice-switch', lambda v: 2.9 < v['time'] < 3.1 and v['frames'] >= 48
               and v['sizes'] == [320, 384])
@@ -155,6 +162,7 @@ def main():
     parser.add_argument('--background', action='store_true')
     parser.add_argument('--network', action='store_true')
     parser.add_argument('--capture', action='store_true')
+    parser.add_argument('--rtc', action='store_true')
     parser.add_argument('--splice', action='store_true')
     parser.add_argument('--bench', action='store_true')
     parser.add_argument('--uhd', action='store_true')
@@ -185,14 +193,14 @@ def main():
         clips = clips | {'long': (1920, 1080)}
     if args.play:
         clips = {name: clips[name] for name in args.play.split(',')}
-    elif args.background or args.network or args.capture or args.splice:
+    elif args.background or args.network or args.capture or args.splice or args.rtc:
         clips = {}
     if args.stream and args.seek and STREAM_CLIPS.isdisjoint(clips):
         parser.error('Choose at least one streaming clip from mp4, av1, webm and hevc')
     if (args.resize or args.scales) and not clips:
         parser.error('Choose a clip with --play for the window resize test')
     errors = validate(data, clips, args.seek, args.bench, args.max_drop_percent, args.max_gap_ms,
-                      args.video_fullscreen, args.stream, args.background, args.network, args.capture, args.rate, args.splice, args.resize, args.scales)
+                      args.video_fullscreen, args.stream, args.background, args.network, args.capture, args.rate, args.splice, args.resize, args.scales, args.rtc)
     if errors:
         raise SystemExit('Failed checks\n' + '\n'.join(errors))
     print(f'{args.run} passed with {len(clips)} clips.' if clips else f'{args.run} passed.')

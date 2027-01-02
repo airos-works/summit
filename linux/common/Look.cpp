@@ -1,11 +1,13 @@
 // Summit for Linux: website colours (#643), Page Tweaks (#637) and media
 // and call cards (#646); see Look.h.
+#include "FileWork.h"
 #include "common/Look.h"
 
 #include "common/Browser.h"
 #include "WorldScripts.h"
 #include "core/ContentBlockerService.h"
 
+#include <fstream>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -80,6 +82,16 @@ constexpr const char* kMediaCardScript = R"JS((() => {
   return JSON.stringify(result);
 })())JS";
 
+// For a tab's card: no more than it shows, and nothing is loaded.
+constexpr const char* kPlayingScript = R"JS((() => {
+  const media = Array.from(document.querySelectorAll('video, audio'));
+  const e = media.find(m => !m.paused && !m.muted) || media.find(m => !m.paused) || media.find(m => m.currentTime > 0);
+  if (!e) return '{}';
+  const length = isFinite(e.duration) ? e.duration : -1, parts = e.seekable;
+  return JSON.stringify({ paused: e.paused, time: e.currentTime, duration: length,
+    seekable: length > 0 && parts.length > 0 && parts.end(parts.length - 1) - parts.start(0) > 1 });
+})())JS";
+
 // Play, pause, previous and next: the page's Media Session handler where it
 // has one (MediaSession.callActionHandler), else its media element.
 std::string MediaActionScript(const std::string& action)
@@ -140,6 +152,10 @@ Look::Look(Browser& browser)
 Look::~Look()
 {
     *fAlive = false;
+    if (fWatchSource)
+        g_source_remove(fWatchSource);
+    if (fSoonSource)
+        g_source_remove(fSoonSource);
     for (auto& [id, window] : fWindows) {
         if (window.wait)
             g_source_remove(window.wait);
@@ -400,8 +416,105 @@ bool Look::changeTweak(Tab& tab, const std::function<void(summit::PageTweak&)>& 
     return !host.empty() && !tab.unrecorded() && changeTweak(host, change);
 }
 
+void Look::changeTweakSoon(Tab& tab, int summit::PageTweak::*part, int value)
+{
+    const std::string host = summit::PageTweakHost(tab.url());
+    if (host.empty() || tab.unrecorded())
+        return;
+    if (host != fSoonHost)
+        flushTweaks();
+    fSoonHost = host;
+    std::erase_if(fSoon, [&](const auto& each) { return each.first == part; });
+    fSoon.emplace_back(part, value);
+    if (!fSoonSource)
+        fSoonSource = g_timeout_add(100, +[](gpointer data) -> gboolean {
+            auto* self = static_cast<Look*>(data);
+            self->fSoonSource = 0;
+            self->flushTweaks();
+            return G_SOURCE_REMOVE;
+        }, this);
+}
+
+void Look::flushTweaks()
+{
+    if (fSoonSource)
+        g_source_remove(std::exchange(fSoonSource, 0));
+    const auto soon = std::exchange(fSoon, { });
+    if (soon.empty())
+        return;
+    changeTweak(fSoonHost, [&](summit::PageTweak& tweak) {
+        for (const auto& [part, value] : soon)
+            tweak.*part = value;
+    });
+}
+
+void Look::exportTweak(Tab& tab)
+{
+    flushTweaks();
+    const std::string host = summit::PageTweakHost(tab.url());
+    const uint64_t window = tab.window().id();
+    if (host.empty() || tab.unrecorded() || !tab.window().delegate())
+        return;
+    if (tweak(host).Empty()) {
+        tab.window().delegate()->notice("There are no tweaks of " + host + " to export.");
+        return;
+    }
+    tab.window().delegate()->chooseFile("Export Page Tweaks", true, host + ".summit-tweaks.json",
+        [this, host, window, text = std::make_shared<std::string>(summit::WritePageTweakFile(host, tweak(host)))](const std::string& path) {
+            if (path.empty())
+                return;
+            WorkOnFile(path, [path, text] { return WriteWholeFile(path, *text); }, [this, host, window, alive = std::weak_ptr(fAlive)](std::string error) {
+                if (const auto here = alive.lock(); here && *here)
+                    fBrowser.tell(window, error.empty() ? "Exported the page tweaks of " + host + "." : "Could not export the page tweaks: " + error);
+            });
+        });
+}
+
+void Look::importTweak(Tab& tab)
+{
+    const uint64_t window = tab.window().id();
+    if (tab.unrecorded() || !tab.window().delegate())
+        return;
+    tab.window().delegate()->chooseFile("Import Page Tweaks", false, { }, [this, window](const std::string& path) {
+        if (path.empty())
+            return;
+        auto read = std::make_shared<std::optional<summit::PageTweakFile>>();
+        WorkOnFile(path, [path, read] {
+            std::ifstream file(path, std::ios::binary);
+            std::string text(summit::kMaximumPageTweakFile + 1, '\0');
+            file.read(text.data(), static_cast<std::streamsize>(text.size()));
+            text.resize(static_cast<size_t>(std::max<std::streamsize>(0, file.gcount())));
+            *read = summit::ReadPageTweakFile(text);
+            return std::string();
+        }, [this, window, read, alive = std::weak_ptr(fAlive)](std::string) {
+            const auto here = alive.lock();
+            if (!here || !*here)
+                return;
+            if (!*read) {
+                fBrowser.tell(window, "This file has no page tweaks that Summit can read.");
+                return;
+            }
+            const auto& [host, imported] = **read;
+            const auto before = tweak(host);
+            if (!changeTweak(host, [&](summit::PageTweak& tweak) { tweak = imported; })) {
+                fBrowser.tell(window, "Too many sites with tweaks.");
+                return;
+            }
+            const std::string said = "Imported the page tweaks of " + host + (imported.script.empty() ? "" : "; their script is off until you apply it");
+            for (const auto& each : fBrowser.windows())
+                if (each->id() == window && each->delegate()) {
+                    each->delegate()->offerUndo(said, [this, host = host, before] {
+                        changeTweak(host, [&](summit::PageTweak& tweak) { tweak = before; });
+                    });
+                    return;
+                }
+        });
+    });
+}
+
 void Look::resetTweak(Tab& tab)
 {
+    fSoon.clear();
     const std::string host = summit::PageTweakHost(tab.url());
     const auto before = tweak(host);
     if (before.Empty() || !changeTweak(tab, [](summit::PageTweak& tweak) { tweak = { }; }) || !tab.window().delegate())
@@ -449,7 +562,7 @@ bool Look::changeTweak(const std::string& host, const std::function<void(summit:
 double Look::textFactor(const std::string& url) const
 {
     const std::string host = summit::PageTweakHost(url);
-    return host.empty() ? 1 : tweak(host).textSize / 100.0;
+    return host.empty() ? 1 : tweak(host).TextSize() / 100.0;
 }
 
 std::string Look::scriptError(const Tab& tab) const
@@ -619,8 +732,14 @@ void Look::tabChanged(Tab& tab, unsigned changes)
         if (!tab.loading() && tab.view() && fBrowser.profile().useWebsiteColors)
             colorChanged(tab);
     }
+    if ((changes & LoadingChanged) && tab.loading())
+        state(tab).plays = {};
     if (changes & AudioChanged) {
         auto& tabState = state(tab);
+        if (tab.playingAudio()) {
+            tabState.plays.any = true;
+            tabState.plays.paused = false;
+        }
         if (tab.playingAudio() && !tabState.wasPlaying) {
             tabState.audibleSince = g_get_monotonic_time() / 1000;
             tabState.audibleOrder = ++fAudibleOrder;
@@ -661,7 +780,7 @@ std::vector<MediaCard> Look::mediaCards(const Window& window)
     auto& windowState = fWindows[window.id()];
     const int64_t now = g_get_monotonic_time() / 1000;
     auto usable = [&](const Tab& tab) {
-        return tab.view() && !tab.crashed() && !window.onScreen(tab) && windowState.fullscreen != tab.id()
+        return tab.view() && !tab.crashed() && fBrowser.mayShow(tab) && !window.onScreen(tab) && windowState.fullscreen != tab.id()
             && !fBrowser.pictureInPicture().showing(tab);
     };
     // The card's tab keeps it while it has media, paused or not; else the
@@ -827,6 +946,88 @@ void Look::pollResult(uint64_t id, const std::string& json)
         notifyMedia(tab->window());
 }
 
+// ---------------------------------------------------------------- what a tab plays, for its card
+
+Look::Playing Look::playing(const Tab& tab) const
+{
+    const auto found = fTabs.find(tab.id());
+    return found != fTabs.end() && tab.view() && !tab.crashed() ? found->second.plays : Playing {};
+}
+
+void Look::watch(uint64_t id)
+{
+    fWatched = id;
+    if (!id) {
+        if (fWatchSource)
+            g_source_remove(std::exchange(fWatchSource, 0));
+        return;
+    }
+    readPlaying();
+    if (!fWatchSource)
+        fWatchSource = g_timeout_add(kPollInterval, [](gpointer look) -> gboolean {
+            static_cast<Look*>(look)->readPlaying();
+            return G_SOURCE_CONTINUE;
+        }, this);
+}
+
+void Look::readPlaying()
+{
+    Tab* tab = findTab(fWatched);
+    if (!tab || !playing(*tab).any)
+        return;
+    struct Context {
+        std::shared_ptr<bool> alive;
+        uint64_t tab;
+    };
+    webkit_web_view_evaluate_javascript(tab->view(), kPlayingScript, -1, HeldWorld(kLookWorld), nullptr, nullptr,
+        [](GObject* object, GAsyncResult* result, gpointer data) {
+            std::unique_ptr<Context> context(static_cast<Context*>(data));
+            g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, nullptr);
+            if (!*context->alive)
+                return;
+            auto& look = Browser::shared().look();
+            Tab* tab = look.findTab(context->tab);
+            g_autofree char* text = value && jsc_value_is_string(value) ? jsc_value_to_string(value) : nullptr;
+            const auto read = nlohmann::json::parse(text ? text : "", nullptr, false);
+            if (!tab || !read.is_object())
+                return;
+            const auto number = [&](const char* key) {
+                const auto found = read.find(key);
+                return found != read.end() && found->is_number() ? found->get<double>() : -1.0;
+            };
+            const auto flag = [&](const char* key) {
+                const auto found = read.find(key);
+                return found != read.end() && found->is_boolean() && found->get<bool>();
+            };
+            Playing now { read.contains("paused"), flag("paused"), flag("seekable"), number("time"), number("duration") };
+            // (A stream's or a broken length has no place to go to.)
+            if (now.duration <= 0 || now.duration >= kLiveDuration) {
+                now.duration = -1;
+                now.seekable = false;
+            }
+            auto& plays = look.state(*tab).plays;
+            if (plays == now)
+                return;
+            plays = now;
+            if (auto* delegate = tab->window().delegate())
+                delegate->tabCardChanged(*tab);
+        }, new Context { fAlive, tab->id() });
+}
+
+void Look::seek(Tab& tab, double seconds)
+{
+    auto& plays = state(tab).plays;
+    if (!tab.view() || !plays.seekable || !std::isfinite(seconds))
+        return;
+    plays.time = std::clamp(seconds, 0.0, plays.duration);
+    char number[G_ASCII_DTOSTR_BUF_SIZE];
+    g_ascii_formatd(number, sizeof number, "%.2f", plays.time);
+    const std::string script = "(time => { const media = Array.from(document.querySelectorAll('video, audio'));"
+        " const e = media.find(m => !m.paused && !m.muted) || media.find(m => !m.paused) || media.find(m => m.currentTime > 0);"
+        " if (e) e.currentTime = time; })(" + std::string(number) + ")";
+    webkit_web_view_evaluate_javascript(tab.view(), script.c_str(), script.size(), HeldWorld(kLookWorld), nullptr, nullptr, nullptr, nullptr);
+}
+
 void Look::mediaCommand(Tab& tab, const std::string& command)
 {
     auto& windowState = fWindows[tab.window().id()];
@@ -842,6 +1043,8 @@ void Look::mediaCommand(Tab& tab, const std::string& command)
         webkit_web_view_evaluate_javascript(tab.view(), script.c_str(), script.size(), HeldWorld(kLookWorld), nullptr, nullptr, nullptr, nullptr);
         if (command == "toggle")
             state(tab).paused = !state(tab).paused;
+        if (command == "toggle" && state(tab).plays.any)
+            state(tab).plays.paused = !state(tab).plays.paused;
         // What the page did, a moment later.
         struct Context {
             std::shared_ptr<bool> alive;
@@ -849,8 +1052,10 @@ void Look::mediaCommand(Tab& tab, const std::string& command)
         };
         g_timeout_add_full(G_PRIORITY_DEFAULT, 300, [](gpointer data) -> gboolean {
             auto* context = static_cast<Context*>(data);
-            if (*context->alive)
+            if (*context->alive) {
                 Browser::shared().look().poll(context->tab);
+                Browser::shared().look().readPlaying();
+            }
             return G_SOURCE_REMOVE;
         }, new Context { fAlive, tab.id() }, [](gpointer data) { delete static_cast<Context*>(data); });
     } else if (command == "mute") {

@@ -728,8 +728,102 @@ static void Many()
     CHECK(AddPin(full, spaces, Page("more", kFavorites)).empty());
 }
 
+static void Leaving()
+{
+    for (const auto& [pin, page] : std::vector<std::pair<const char*, const char*>> {
+             { "https://mail.test/", "https://mail.test" }, { "http://mail.test/inbox", "https://www.mail.test/inbox/" }, { "https://mail.test/", "https://mail.test/#top" },
+             { "https://mail.test/", "https://mail.test/#/inbox" }, { "https://mail.test/app", "https://mail.test/app?session=7&lang=en" },
+             { "https://mail.test/app?box=a", "https://mail.test/app?lang=en&box=a" }, { "https://mail.test/app", "" }, { "https://mail.test/app", "about:blank" }, { "", "https://mail.test/" } })
+        CHECK(!LeftPin(pin, page));
+    for (const auto& [pin, page] : std::vector<std::pair<const char*, const char*>> {
+             { "https://mail.test/", "https://mail.test/inbox" }, { "https://mail.test/", "https://news.test/" }, { "https://a.mail.test/", "https://mail.test/" },
+             { "https://news.test/item?id=1", "https://news.test/item?id=2" }, { "https://news.test/item?id=1", "https://news.test/item" },
+             { "https://app.test/#/a", "https://app.test/#/b" }, { "https://mail.test/", "summit:history" } })
+        CHECK(LeftPin(pin, page));
+}
+
+// A pin whose container this device doesn't have: asked once, and the answer
+// changes nothing that the other devices get.
+static void MissingContainer()
+{
+    Profile profile;
+    const std::string a(32, 'a'), b(32, 'b'), c(32, 'c'), d(32, 'd');
+    profile.pinsKept = true;
+    profile.pins[a] = Page("a", kFavorites);
+    profile.pins[b] = Page("b", kFavorites);
+    profile.pins[b].container = "Work";
+    profile.pins[c] = profile.pins[b];
+    profile.pins[c].url = "file:///boot/c.html";
+    profile.pins[d] = profile.pins[b];
+    const auto opens = [&](const std::string& id, uint32_t work = 0) {
+        return ContainerOfPin(id, profile.pins.at(id), profile.pinsWithoutContainer, [=](const std::string& name) { return name == "Work" ? work : 0; });
+    };
+    CHECK(opens(a) == 0 && opens(b, 2) == 2 && opens(b) == kUnknownContainer && opens(c) == 0);
+    CHECK(ContainerOfPinTab(7, true, profile.pins[a], 0) == 7 && ContainerOfPinTab(7, true, profile.pins[b], 2) == 2
+        && ContainerOfPinTab(3, false, profile.pins[b], 2) == 3 && ContainerOfPinTab(0, false, profile.pins[b], kUnknownContainer) == kUnknownContainer
+        && ContainerOfPinTab(7, true, profile.pins[b], 0) == 0);
+    const auto before = profile.pins;
+    CHECK(!OpenPinWithoutContainer(profile, a) && !OpenPinWithoutContainer(profile, "x") && OpenPinWithoutContainer(profile, b) && !OpenPinWithoutContainer(profile, b));
+    CHECK(profile.pins == before && opens(b) == 0 && opens(b, 2) == 0 && opens(d) == kUnknownContainer);
+    profile = Read(Json(profile));
+    CHECK(opens(b) == 0 && opens(d) == kUnknownContainer);
+    auto forgotten = profile;
+    CHECK(ForgetPinAnswer(forgotten, b) && Read(Json(forgotten)).pinsWithoutContainer.empty());
+    // Another device put it in another container: a new question.
+    profile.pins[b].container = "Bank";
+    CHECK(opens(b) == kUnknownContainer && Read(Json(profile)).pinsWithoutContainer.empty());
+    profile.pins[b].container = "Work";
+    CHECK(ForgetPinAnswer(profile, b) && !ForgetPinAnswer(profile, b) && opens(b, 2) == 2);
+    OpenPinWithoutContainer(profile, b);
+    profile.pins.erase(b);
+    OpenPinWithoutContainer(profile, d);
+    CHECK(profile.pinsWithoutContainer.size() == 1);
+}
+
+// A pin finds a container that was renamed on this device.
+static void RenamedContainer()
+{
+    Profile profile;
+    auto& earlier = profile.earlierContainerNames;
+    ContainerNames now { { 2, "Work" }, { 3, "Bank" } };
+    const auto change = [&](const ContainerNames& next) { return NoteContainerNames(earlier, std::exchange(now, next), next); };
+    const auto named = [&](const char* name) { return ContainerNamed(name, now, earlier); };
+    CHECK(named("Work") == 2 && !named("Office") && !named(""));
+    CHECK(change({ { 2, "Office" }, { 3, "Bank" } }) && named("Work") == 2 && named("Office") == 2);
+    CHECK(!change({ { 2, "Office" }, { 3, "Bank" } }));
+    profile = Read(Json(profile));
+    CHECK(earlier.size() == 1 && named("Work") == 2);
+    // What was read and is empty now is not written again.
+    auto emptied = profile;
+    emptied.earlierContainerNames.clear();
+    CHECK(Read(Json(emptied)).earlierContainerNames.empty());
+    // Twice, and back.
+    CHECK(change({ { 2, "Job" }, { 3, "Bank" } }) && named("Work") == 2 && named("Office") == 2);
+    CHECK(change({ { 2, "Work" }, { 3, "Bank" } }) && named("Work") == 2 && named("Job") == 2 && !earlier.contains("Work"));
+    // Another one gets an old name, and keeps it when the first is deleted.
+    CHECK(change({ { 2, "Office" }, { 3, "Bank" } }) && change({ { 2, "Office" }, { 3, "Bank" }, { 5, "Work" } }));
+    CHECK(named("Work") == 5 && named("Office") == 2 && named("Job") == 2);
+    CHECK(change({ { 3, "Bank" }, { 5, "Work" } }) && named("Work") == 5 && !named("Job") && !named("Office") && earlier.empty());
+    // It gives the name up, and two change names at once.
+    CHECK(!change({ { 3, "Work" }, { 5, "Bank" } }) && named("Work") == 3 && named("Bank") == 5 && earlier.empty());
+    // A list that was lost and came back; a new one with an old one's number.
+    earlier = { { "Old", 7 } };
+    now.clear();
+    CHECK(!change({ { 1, "Personal" } }) && !named("Old"));
+    now.clear();
+    CHECK(!change({ { 1, "Personal" }, { 7, "New" } }) && named("Old") == 7);
+    now = { { 1, "Personal" } };
+    CHECK(change({ { 1, "Personal" }, { 7, "New" } }) && !named("Old"));
+    // Deleted by an older version.
+    earlier = { { "Old", 7 }, { "Older", 1 } };
+    CHECK(profile.ForgetContainers([](uint32_t id) { return id == 7; }) && earlier.size() == 1);
+}
+
 int main()
 {
+    MissingContainer();
+    RenamedContainer();
+    Leaving();
     if (!std::getenv("SUMMIT_PINS")) CHECK(PinsWanted());
     Editing();
     Damage();

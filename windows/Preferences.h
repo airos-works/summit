@@ -60,6 +60,8 @@ void editEngine(Application&, CustomEngine, HWND over = nullptr);
 std::vector<PreferencePage> preferencePages(Application&);
 // Where a command is in the list "shortcuts-search", or -1.
 int shortcutItem(std::string_view command);
+// ContainerPreferences.cpp; only with an engine that has containers.
+PreferencePage containersPage(Application&);
 // The page for a "settings:<section>" of core/Commands, or "".
 std::string_view preferencePageFor(std::string_view section);
 
@@ -67,6 +69,8 @@ std::string_view preferencePageFor(std::string_view section);
 void showPreferences(std::string_view page = {}, std::string_view row = {});
 // After a setting changed elsewhere, while the window is open.
 void refreshPreferences();
+// Shows what Arc's shortcuts would change (#1373); true when they were taken over.
+bool askArcShortcuts(Application&, HWND owner);
 // The window for dialogs a row opens, or null.
 HWND preferencesWindow();
 // The message loop's keys and tabs for this window.

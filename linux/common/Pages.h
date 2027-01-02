@@ -97,6 +97,7 @@ private:
     std::filesystem::path readingListFolder() const;
     void bookmarkLink(Tab&, const summit::BookmarkPageLink&);
     void readingListLink(Tab&, const summit::ReadingListPageLink&);
+    void archiveLink(Tab&, const summit::ArchivePageLink&);
 
     std::string sourcePage(const std::string& id) const;
     void addSource(uint64_t window, uint64_t tab, const std::string& url, std::string text);

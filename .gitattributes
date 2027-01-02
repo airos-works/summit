@@ -1,5 +1,6 @@
 # Unified diffs require a space marker on empty and tab-indented context lines.
 engine/patches/*.patch whitespace=-blank-at-eol,-space-before-tab
+engine/experiments/*/*.patch whitespace=-blank-at-eol,-space-before-tab
 tools/android/cerbero-recipes/*/*.patch whitespace=-blank-at-eol,-space-before-tab
 # Keep pinned CLD2 sources byte-for-byte, including generated padding/CRLF.
 vendor/cld2/internal/* whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab,cr-at-eol
@@ -13,3 +14,8 @@ engine/windows/*.patch whitespace=-blank-at-eol,-space-before-tab
 engine/apple/*.patch whitespace=-blank-at-eol,-space-before-tab
 tests/fuzz/corpus/** -text -whitespace
 tests/engine/corpus/** -text -whitespace
+# Search templates end at LF. The unpacked extension must match the archive byte for byte.
+resources/bangs/bangs.tsv text eol=lf
+tests/fixtures/extensions/package-icons/unpacked/*.json text eol=lf
+tests/fixtures/extensions/package-icons/unpacked/*.js text eol=lf
+tests/fixtures/extensions/package-icons/unpacked/icons/*.svg text eol=lf

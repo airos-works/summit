@@ -1,0 +1,78 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Painting</title>
+<style>
+html,body { margin: 0; background: #224; overflow: hidden; }
+main { width: 896px; height: 448px; position: relative; overflow: hidden }
+#wall { display: grid; grid-template-columns: repeat(14, 64px); width: 896px }
+#wall div { width: 64px; height: 56px }
+#sheet { position: absolute; inset: 28px 32px; transform: translateZ(0); pointer-events: none }
+#sheet span { display: block; position: absolute; background: #f81; color: #246; font: 23px/40px sans-serif;
+  width: 204px; height: 40px; text-align: center; border-radius: 7px; }
+#sheet img { width: 268px; height: 166px; position: absolute; right: 18px; bottom: 14px; }
+button { position: absolute; top: 454px; }
+</style>
+<main>
+  <div id="wall"></div>
+  <div id="sheet" hidden></div>
+</main>
+<button disabled>Next update</button>
+<script>
+// Repaint many tiles in one layer, including sparse updates to existing
+// tiles. A second layer covers several tile boundaries with alpha.
+const wall = document.querySelector('#wall');
+const sheet = document.querySelector('#sheet');
+const button = document.querySelector('button');
+const colours = ['#EE3311', '#00BB22', '#1133FF', '#FFEE44', '#CC33EE', '#11EEBB'];
+const cells = Array.from({length: 14 * 16}, () => wall.appendChild(document.createElement('div')));
+const patches = Array.from({length: 12}, (_,i) => {
+    const patch = sheet.appendChild(document.createElement('span'));
+    patch.style.left = (i % 3 * 242 + 18) + 'px';
+    patch.style.top = (Math.floor(i / 3) * 102 + 12) + 'px';
+    return patch;
+});
+const icon = sheet.appendChild(document.createElement('img'));
+icon.src = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="134" height="83"><rect width="134" height="83" fill="#fb2"/><circle cx="67" cy="41" r="40" fill="#018"/><path fill="#fff" d="M36 41 69 20 97 39 67 63Z"/></svg>');
+const ticks = () => new Promise(resolve => requestAnimationFrame(resolve));
+function update(step) {
+    const sparse = step === 2 || step === 3;
+    cells.forEach((cell, i) => {
+        if (sparse && (i % 7 !== (step === 2 ? 1 : 0) || (i / 14 | 0) % 2 !== step % 2))
+            return;
+        cell.style.background = colours[(i + Math.floor(i / 14) + step) % colours.length];
+    });
+    document.querySelector('main').scrollTop = step === 4 ? 112 : step === 5 ? 354 : 0;
+    sheet.hidden = step < 6 || step >= 9;
+    sheet.style.opacity = step === 6 ? '1' : '.7';
+    sheet.style.background = step === 8 ?
+        'radial-gradient(ellipse, #1818, #224e, transparent)' : 'transparent';
+    patches.forEach((patch, i) => {
+        patch.textContent = 'Summit ' + (i + 10 * step);
+        patch.style.background = step % 2 ? '#efa' : '#fde';
+    });
+}
+let next = 0;
+async function advance() {
+    button.disabled = true;
+    document.title = 'Painting';
+    update(next);
+    await ticks();
+    await ticks();
+    document.title = 'Tiles ' + next++;
+    button.disabled = next >= 10;
+}
+button.onclick = advance;
+let frames = 0;
+let started;
+function begin() {
+    frames = 0;
+    started = performance.now();
+    function frame() {
+        update(6 + frames++ % 3);
+        requestAnimationFrame(frame);
+    }
+    frame();
+}
+function result() { return [frames, 1000 * frames / (performance.now() - started)]; }
+icon.decode().then(advance, advance);
+</script>

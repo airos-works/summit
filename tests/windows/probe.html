@@ -40,6 +40,48 @@ function once(target, event, limit = 10000) {
         target.addEventListener('error', () => done(Error('error waiting for ' + event)), options);
     });
 }
+// A direct network, including Windows auto-detect with no script. No STUN,
+// TURN or device permission. A proxied or relay-only session must not pass.
+async function localCall() {
+    const caller = new RTCPeerConnection(), listener = new RTCPeerConnection();
+    let host = 0, exposed = 0, message;
+    async function sendDescription(from, to, description) {
+        const complete = new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(Error('ICE gathering timeout')), 10000);
+            from.onicecandidate = ({candidate}) => {
+                if (!candidate) {
+                    clearTimeout(timer);
+                    resolve();
+                } else if (candidate.type === 'host') {
+                    ++host;
+                    if (!candidate.address?.endsWith('.local')) ++exposed;
+                }
+            };
+        });
+        await from.setLocalDescription(description);
+        await complete;
+        await to.setRemoteDescription(from.localDescription);
+    }
+    try {
+        const channel = caller.createDataChannel('test');
+        listener.ondatachannel = ({channel}) => {
+            channel.onmessage = event => channel.send(event.data);
+        };
+        await sendDescription(caller, listener, await caller.createOffer());
+        await sendDescription(listener, caller, await listener.createAnswer());
+        if (channel.readyState !== 'open') await once(channel, 'open');
+        channel.onmessage = event => { message = event.data; };
+        const received = once(channel, 'message');
+        channel.send('ping');
+        await received;
+        report('rtc', {host, exposed, message});
+    } catch (e) {
+        report('rtc', {host, exposed, failure:String(e)});
+    } finally {
+        caller.close();
+        listener.close();
+    }
+}
 // Compare timer and animation callbacks in one tab across a real visibility
 // transition. Synthetic events don't change the engine's scheduling policy.
 async function backgroundActivity() {
@@ -116,8 +158,21 @@ async function capabilities() {
         const pixel = new Uint8Array(4);
         gl.clearColor(0,1,0,1); gl.clear(gl.COLOR_BUFFER_BIT);
         gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+        // A canvas read can carry the site's fingerprinting noise. Also
+        // check the rendered colour exactly in a one-pixel picking buffer.
+        const buffer = gl.createRenderbuffer(), target = gl.createFramebuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, 1, 1);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, target);
+        gl.framebufferRenderbuffer(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, buffer);
+        gl.blitFramebuffer(0,0,1,1,0,0,1,1,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target);
+        const picked = new Uint8Array(4);
+        gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,picked);
+        gl.deleteFramebuffer(target);
+        gl.deleteRenderbuffer(buffer);
         const info = gl.getExtension('WEBGL_debug_renderer_info');
-        return {pixel:[...pixel], renderer:gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
+        return {pixel:[...pixel], picked:[...picked], renderer:gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
             error:gl.getError(), lost:gl.isContextLost()};
     });
     check('mse', () => Object.fromEntries(Object.entries(clips).filter(([,v]) => v[1])
@@ -305,6 +360,9 @@ async function captureFrames() {
         video.src = 'grid.mp4';
         video.loop = true;
         await video.play();
+        // Include startup, when software can present the first frame
+        // while the hardware decoder is still being initialized.
+        await compare();
         await wait(450);
         await compare();
         for (const width of [864,512,863,432,768,288,576]) {
@@ -561,6 +619,7 @@ document.getElementById('tests').append(full);
         for (const mode of ['wait', 'slow', 'hls', 'dash']) await networkActivity(mode);
     }
     if (query.has('capture')) await captureFrames();
+    if (query.has('rtc')) await localCall();
     if (query.has('splice')) await spliceVideo();
     const requested = query.get('play');
     if (requested) for (const name of requested === 'all' ? Object.keys(clips) : requested.split(',')) await play(name);

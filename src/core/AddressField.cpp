@@ -198,12 +198,14 @@ std::optional<TypedRedirect> TypedRedirectWatch::Titled(int64_t tab, std::string
     return TypedRedirect{entry->second.typed, entry->second.target, std::string(title), 0, 0};
 }
 
-void AddTypedRedirects(AddressMatches& matches, const std::vector<TypedRedirect>& redirects, std::string_view typed, size_t limit, bool complete)
+void AddTypedRedirects(AddressMatches& matches, const std::vector<TypedRedirect>& redirects, std::string_view typed, size_t limit, bool complete,
+    const std::set<std::string>& never)
 {
     const auto text = Typing(typed);
     if (text.size() < 2 || text.find_first_of(" \t") != std::string::npos) return;
     std::vector<const TypedRedirect*> found;
     for (const auto& redirect : redirects) {
+        if (NeverSuggested(never, AddressHost(redirect.url)) || NeverSuggested(never, AddressHost(redirect.target))) continue;
         const auto shown = Page(redirect.url);
         if (shown.starts_with(text) || shown == text + "/") found.push_back(&redirect);
     }
@@ -272,10 +274,10 @@ bool PreferOpenTab(AddressMatches& matches, const std::vector<OpenTab>& tabs, st
         url = address.url;
     }
     const auto page = Page(url);
-    auto tab = std::find_if(tabs.begin(), tabs.end(), [&](const auto& open) { return Page(open.url) == page; });
+    auto tab = std::find_if(tabs.begin(), tabs.end(), [&](const auto& open) { return !open.elsewhere && Page(open.url) == page; });
     if (tab == tabs.end() && FrontPage(url)) {
         const auto site = page.substr(0, page.find('/') + 1);
-        tab = std::find_if(tabs.begin(), tabs.end(), [&](const auto& open) { return Web(open.url) && Page(open.url).starts_with(site); });
+        tab = std::find_if(tabs.begin(), tabs.end(), [&](const auto& open) { return !open.elsewhere && Web(open.url) && Page(open.url).starts_with(site); });
     }
     if (tab == tabs.end()) return false;
     auto& rows = matches.pages;

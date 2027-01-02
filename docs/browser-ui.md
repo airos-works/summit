@@ -83,6 +83,14 @@ working like Firefox's address bar:
 - **Undo and Redo** in the field on air/OS (#770) take back a run of typing, a paste or
   a cut, without the completions (`AddressUndo` in `src/core/AddressField.h`). The
   oldest step is the page's address, and Undo after Escape returns what was typed.
+- **Out of the list** (#1365). Shift+Delete on a row removes the page from the
+  history and from the typed addresses (`Profile::RemoveSuggestion`); bookmarks
+  and open tabs stay. "Never suggest this site" (`neverSuggest`, synced) leaves
+  out a site's pages, with its subdomains and bookmarks, and doesn't complete
+  its address. Its open tabs still show. Forgetting the site takes it off this
+  list, except in a version of Summit that doesn't have it. Clearing the history
+  doesn't. On air/OS and Linux both are in a row's menu (on Linux right click or
+  the Menu key), and Settings › Privacy has the list of sites.
 - **The list under the field** shows what Enter will do (visit the completed
   site or the address typed, or search with the chosen engine), then matching
   pages from history and bookmarks — every typed word must appear in the page's
@@ -177,6 +185,16 @@ working like Firefox's address bar:
 This is air/OS; [linux.md](linux.md) and [windows.md](windows.md) say what is
 different there.
 
+*Side of the sidebar* (Settings › General, under *Show vertical tabs in a
+sidebar*; `sidebarSide` in the profile, #1378) puts the vertical tabs on the
+left, as at first, or on the right, in every window at once. So do the menu of
+the sidebar's empty part, View › **Sidebar on the right** and the command
+**Move sidebar to the other side**. On the right its left edge is the one to
+drag, Compact Mode brings it from the right edge (not while a button is held,
+since the page's scroll bar is there), and cards and lists of tabs open to its
+left. Developer tools docked beside the page go to the left then, where an
+extension's sidebar always is.
+
 *Show the address field in the sidebar* (Settings › General; off at first,
 `addressInSidebar` in the profile) puts the field over the tabs while the
 vertical tabs are shown and not collapsed, with Back, Forward, Reload, the
@@ -220,7 +238,8 @@ page is there.
 - Type part of a title or address and choose **Switch to Tab** to return to
   an open page. The tab number distinguishes copies of the same document.
   Group and container names appear where available. Enter on the original
-  input keeps its usual behaviour.
+  input keeps its usual behaviour. A tab in another container is only offered:
+  Return never goes to it, and the page itself stays in the list, to open here.
 - For a single query, choose another provider under **Search with**. The
   next search uses your usual engine. Tor windows keep their onion search.
 - Type a **!bang** (`!w summit`, `summit !gh`): the site's own search opens
@@ -272,6 +291,7 @@ icon. Compact Mode keeps the sidebar or the toolbar in sight meanwhile.
 | Page Up, Page Down, Home, End | A page further, the first tab, the last one |
 | Return | Shows the tab and gives the keyboard to its page; opens a bookmark, a folder or a group; presses a button |
 | Space | The same, and the keyboard stays in the tabs |
+| F2 | Edits the name of a tab, a pin or a folder in its row (#1359) |
 | Delete | Closes the tab (a pinned one as *When closing a pinned tab* says) |
 | Left, Right | In the vertical tabs a group folds and unfolds; Left goes from a tab to its group |
 | Menu key, Shift+F10 | The item's menu |
@@ -283,8 +303,8 @@ is `src/core/KeyFocus.h`, tested in `tests/KeyFocusTests.cpp`.
 
 ## Pinned tabs, tab clean-up and link preview (#632, #633, #645)
 
-On air/OS and on Linux (GNOME and KDE). The rules are shared in
-`src/core/TabHygiene.*` and `src/core/LinkPreview.h`, tested by
+On air/OS and on Linux (GNOME and KDE); Android has the second of the points
+below (#1358). The rules are shared in `src/core/TabHygiene.*` and `src/core/LinkPreview.h`, tested by
 `summit_tab_hygiene_tests`.
 
 **Pinned tabs hold their place (#632).**
@@ -302,6 +322,10 @@ On air/OS and on Linux (GNOME and KDE). The rules are shared in
   click) opens a preview over the tab, or a tab next to it when a preview is
   already open. Links within the site stay in the tab. Private windows do
   not apply this.
+- A pinned tab that is at another page than its pin has a slash after its
+  icon and "not on its pinned page" in its description (#1357, air/OS). A
+  click on the icon takes it back; **Return all pinned tabs to their pages**
+  in the space's menu does that for all that are shown.
 - **Edit Pin…** in a pinned tab's menu gives it its own name and changes its
   page. **Separate from Pin** moves the page it has wandered to, with its
   back list, into an ordinary tab after the pins and takes the pin back to
@@ -330,20 +354,46 @@ On air/OS and on Linux (GNOME and KDE). The rules are shared in
 - The pin's name and page and the tabs' last use survive restarts
   (`WindowSession::pinTitles`, `lastUsed` in the profile).
 
+**New tabs (#1372, air/OS).** Preferences › General › Tabs has where they open:
+at the end, next to the current tab, or at the top, below the pins. They can
+open in the group of the current tab too. A tab that a page opens stays beside
+that page (`BrowserWindow::NewTabIndex`, `JoinGroup`).
+
 **Tab clean-up (#633).**
 
 - Preferences › Tabs › **Close tabs not used for**: Never (the default),
-  12 hours, 1 day, 7 days or 30 days. A tab's last use is when it was last
+  8 or 12 hours, 1 day, 7 days or 30 days. A tab's last use is when it was last
   selected or left (or opened). Never closed: pinned, grouped and tiled
   tabs, tabs playing sound or capturing, the tabs on screen, tabs an
-  extension hid, and private windows' tabs. One timer per window is set to
+  extension hid, and private windows' tabs. A tab that hasn't been opened yet
+  (a link opened in the background) stays too. One timer per window is set to
   when the next tab falls due (at most an hour ahead, as the clock may jump
   while the computer sleeps), with no polling. The tabs it closes go to
-  **History › Recently Cleaned** (the latest 100, with **Reopen All**), and
+  **History › Recently Cleaned** (the latest 2000, with their space), and
   the notice bar offers **Undo** for 20 seconds. Clearing all history
   clears the list. On Linux the list is in GNOME's History and KDE's Go
   menu, and Undo is a toast (GNOME) or the notice line (KDE). On Windows it is
   in the main menu's History, which can also clear it.
+- A space can have a time of its own (#1361, `Space::hours`): as in Settings,
+  never, or one of the same choices. It is synced with the space. On air/OS it is
+  in the space's menu.
+- **The archive's page** (#1355), `summit:archive` (on air/OS also History ›
+  Recently Cleaned › Show All), lists them by day with the
+  address, the time and the space, and has a search field. Opening one puts it
+  back in its space if that is still there, and in the container it was in. When
+  a container is deleted, its tabs leave the list. What was cleaned by an older
+  version has no container noted and opens without one. Tabs of locked spaces are not shown.
+  Private and Tor windows and off-the-record tabs put nothing there. A tab whose
+  off-the-record question is still open, or whose https site has not answered
+  yet (its answer can ask for no record), is not due for clean-up and stays open
+  (`TabRecord` in `src/core/TabHygiene.h`). Clearing history, forgetting a site
+  and clearing on quit remove them as before.
+  - An older version of Summit opens the profile, shows the latest 100 and
+    carries the rest along. What it clears or forgets goes here too, as far as
+    its list or the history shows it. Two things can't be seen: a site forgotten
+    there, if its tabs are not among the latest 100 and were not in the history
+    any more, and a time range cleared that ends before the latest 100. If it
+    reopened all of its 100, the older ones go too.
 - A tab's menu: **Copy Address** (**Copy Addresses**, one per line, when
   several tabs are selected), **Unload Other Tabs**, **Close Tabs to the
   Left**, **Close Tabs to the Right**, **Close Duplicate Tabs** and **Sort
@@ -361,6 +411,8 @@ On air/OS and on Linux (GNOME and KDE). The rules are shared in
 - Duplicates have the same address once the fragment (kept when it is a
   route, `#/…` or `#!/…`) and a trailing slash are left out. The tab kept is
   the pinned, tiled, playing or shown one, else the most recently used.
+  The same page in two containers, or off the record and in an ordinary tab,
+  is no duplicate: it can have another sign-in there.
 - Sorting keeps pinned tabs and tiles in their places; group members sort
   within their group, ungrouped tabs among themselves.
 - **Close Other Tabs**, **Close Tabs to the Left/Right** and **Close
@@ -369,7 +421,7 @@ On air/OS and on Linux (GNOME and KDE). The rules are shared in
   on Linux as new pages, without groups and tilings). Tabs reopened from
   Recently Cleaned are new pages.
 - Preferences › Tabs › **Open new tabs next to the current tab** (off by
-  default; the New Tab command) and **Closing a tab goes back to the tab
+  default; the New Tab command; on Linux a choice of three places, [linux.md](linux.md#spaces-685)) and **Closing a tab goes back to the tab
   that opened it** (off): a tab opened from another and closed before the
   user switched away returns to its opener. With it off, air/OS selects
   the neighbour and Linux keeps its earlier rule (a tab a page opened goes
@@ -400,7 +452,9 @@ air/OS and Haiku, `src/ui/BrowserWindowTabChanges.cpp`; the rules are in [tabs-a
 
 - A tab's menu and the Window menu have **Rename Tab…** and **Change Tab Icon…** (an emoji, or one or two letters). The
   tab strips, the tab list, the address field's tab search, Ctrl+Tab and the window's title show them; the page's title
-  still finds the tab. An empty name gives the page's title back. They are saved with the session, stay with a closed tab
+  still finds the tab. A double click on the name of a pin or a folder in the sidebar, or F2, edits it in its row (#1359):
+  Return keeps it, Escape doesn't. Where there is no room for a name (tiles, icons) F2 opens the dialog. The name of one of
+  the profile's pins is the pin's, so every window shows it. An empty name gives the page's title back. They are saved with the session, stay with a closed tab
   that is reopened and with a tab that moves to another window.
 - **Tidy Tabs** (tab menu › Sort and tidy, tab strip menu, Window menu, `tidy tabs` in the address field) sorts loose tabs into groups;
   the notice below the toolbar has Undo. A new group is named after what its tabs share.
@@ -422,9 +476,12 @@ air/OS and Haiku, `src/ui/BrowserWindowTabCards.cpp` and `TabCards.h`.
 
 - Resting on a tab for 0.45 s shows a card below it (beside it with vertical tabs, never over the strip): title, address, a
   picture of the page unless the page is on the screen, whether the tab is unloaded, plays or captures, the memory of its
-  web process (and how many other tabs of the window share that process), Pin Tab and Mute Tab. It goes to the next tab at
+  web process (and how many other tabs of the window share that process), Pin Tab and Mute Tab. A tab that plays has Play
+  or Pause, and its position, which can be moved when the page allows it (#1367). It goes to the next tab at
   once and closes when the pointer is over neither the tab nor the card. **Show Tab Details** in the tab and Window menus
   opens it with the focus, for the keyboard; Escape closes it.
+- **Pause all media** and **Mute all tabs** are commands for the address field and for keys (#1367). They mean all windows.
+  Mute All Tabs again unmutes the tabs that it muted, not those that were muted before (`BrowserWindowTabCommands.cpp`).
 - Ctrl+Tab held for 0.18 s shows the window's tabs as cards; releasing Ctrl selects, Escape cancels, a click picks. A quick
   press shows no cards. The order is the strip's, or the most recently used first with Preferences › General › **Cycle
   through recently used tabs with Ctrl+Tab**.
@@ -493,6 +550,17 @@ command bars), on air/OS, GNOME and KDE:
   are those of `src/core/SettingsIndex.cpp` that the platform has, three at
   most, behind the commands that match as well, and Preferences opens with the
   setting in view and marked (#740).
+- **Spaces and folders of pins** (#1354). Typing the start of each word of a
+  space's or a pin folder's name offers to go there, above the pages
+  (`AddPlaces`, three at most). Not in private and Tor windows, and not the
+  folders of a locked space. "Go to Space 1" to 9 are commands for keys; typing
+  offers them only with their number.
+- **Spaces, pins, tabs and tiles** (#1354, air/OS): New Space, Move Tab to
+  Space (a menu at the tab), Close Unpinned Tabs of the space, Pin Tab, Add to
+  Favorites, Back to Pinned Page, Return Pinned Tabs, New Pin Folder, Unload
+  Tab (the next tab is shown), Close Other and Duplicate Tabs, Sort Tabs by
+  Site or Title, and the tile to the left, right, above or below. One that has
+  nothing to do now is not offered (`BrowserWindow::TabCommandFits`).
 - **Learning.** The command chosen for a text is remembered with that text
   (lower case, at most 24 characters, 16 texts per command), weighing half as
   much after 30 days. A command chosen for exactly this text within the last
@@ -637,6 +705,16 @@ the page. The page answers a Command key it did not use with
 which starts the press-again notice for an "ask" key. The editor is
 `src/ui/ShortcutsPreferences.cpp`.
 
+**Use Arc’s Shortcuts** (#1373, `PlanArcPreset()`) lists the keys that would
+change, also the commands that lose theirs, before it changes any. Keys that the
+system or Summit keeps are left out and named, such as Arc’s Control+1 to 9 for
+spaces where these switch tabs. What was chosen for pages stays. Reset All goes
+back to Summit’s keys, not to ones you had set before. On air/OS, GNOME and KDE
+the button is beside Reset All. On Linux a command that has Ctrl+Shift+= wins over
+Zoom In where + is on the same key; Ctrl+= still zooms (`plusKey()` in
+GNOME, `ExtensionShortcutFilter` in KDE). Keys that GNOME’s settings use are left
+out as well.
+
 On Linux (GNOME and KDE, [linux.md](linux.md) "Keyboard shortcuts") the
 same page and keys, kept in the same profile entry. There a page gets only
 the keys of Find (Find Next and Previous go with it), Reload, zoom, Save
@@ -651,7 +729,8 @@ the keys of Find (Find Next and Previous go with it), Reload, zoom, Save
   load unchanged and older builds ignore them. `Visit` only records http(s)
   pages and says whether it did. Every save keeps the file it replaces as
   `profile.json.1` and the day's first save as `profile-backup-DATE.json`
-  (three days); a damaged `profile.json` is moved to
+  (three days; a page removed from the history, or a deleted container, is in
+  these daily copies until then, and in no other); a damaged `profile.json` is moved to
   `profile.damaged-DATE.json` (deleted after a week, or by a clearing) and
   the newest readable copy loaded. One entry that is too long, too many or odd
   does not make the file damaged: it is left out, and the file as it was is
@@ -759,17 +838,21 @@ Haiku has no SVG translator, so the engine offers an SVG icon only when the
 page names no other (`IconLoadingClientHaiku` in the engine's `WebView.cpp`
 scores it last), and Summit draws it itself with nanosvg (`vendor/nanosvg`,
 zlib licence; `RasterizeSvg` in `src/core/Favicon.cpp`) at 32 pixels before it
-caches it as usual. SVGs over 256 KiB are not drawn, and nanosvg does not
-read CSS `<style>` sheets, so an icon drawn only through one (GitHub's dark
-mode icon) stays the default; 15,000 damaged copies of five real favicons
-went through it under AddressSanitizer without a fault.
+caches it as usual. Summit falls back to the default icon for SVGs over
+256 KiB or those that require more than 4,096 dash transitions, including
+dashes outside the visible area. NanoSVG does not read CSS `<style>` sheets,
+so an icon drawn only through one (GitHub's dark mode icon) stays the
+default. In testing, 15,000 damaged copies of five real favicons went
+through it under AddressSanitizer without a fault.
 
 ## Back and Forward history menus (#151)
 
 A secondary click on the Back or Forward button, or holding the primary button
 on it for half a second, opens a menu of the tab's earlier (or later) pages,
 nearest first, each with its site icon and title; choosing one goes straight
-there. History › Back and History › Forward are submenus with the same
+there. A middle click on Back or Forward, or Command and a click, opens that
+page in a tab beside this one, and on Reload a copy of the tab; with Shift in
+front (#1370). History › Back and History › Forward are submenus with the same
 entries (Command-[ and Command-] still go one page). On an error page the
 page under it heads the Back menu.
 

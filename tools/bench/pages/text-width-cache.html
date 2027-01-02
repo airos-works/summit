@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Cached text widths</title>
+<style>
+main { font: 16px/20px monospace; font-kerning: none; width: 620px; }
+</style>
+<main></main>
+<script>
+"use strict";
+const root = document.querySelector("main");
+const settle = () => new Promise(resolve => setTimeout(resolve, 150));
+async function run() {
+    root.innerHTML = "<div>Layout warmup and initial fonts</div>";
+    void root.offsetHeight;
+    await settle();
+    performance.mark("baseline");
+    for (let i = 0; i < 3000; ++i) {
+        const row = document.createElement("div");
+        row.textContent = "Article number " + String(i).padStart(5, "0") + " from the archive";
+        root.append(row);
+    }
+    const height = root.offsetHeight;
+    await settle();
+    performance.mark("loaded");
+    for (const row of root.children)
+        row.replaceChildren(document.createTextNode(row.textContent));
+    if (!height || root.offsetHeight !== height)
+        throw new Error("The list height changed");
+    await settle();
+    performance.mark("reused");
+    root.replaceChildren();
+    void root.offsetHeight;
+    await settle();
+    performance.mark("removed");
+    await settle();
+    root.textContent = "Measured 3,000 labels. The list height stayed at " + height + " px after replacing the text.";
+    document.title = "PASS";
+}
+run().catch(error => document.title = "FAIL " + error);
+</script>

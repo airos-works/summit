@@ -44,6 +44,7 @@ private:
     BButton* fClear;
     BButton* fReset;
     BButton* fResetAll;
+    BButton* fArc;
     BButton* fExtensions;
     BMenuField* fPolicy;
     BStringView* fStatus;

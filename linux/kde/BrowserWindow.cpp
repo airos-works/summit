@@ -9,6 +9,7 @@
 #include "core/CrashReport.h"
 #include "core/LogText.h"
 #include "core/WebAppManifest.h"
+#include "common/PageWatches.h"
 #include "common/PageKeys.h"
 #include "common/Secrets.h"
 #include "common/UploadFolders.h"
@@ -23,6 +24,7 @@
 #include "core/PageLinks.h"
 #include "core/ReadingList.h"
 #include "core/Suggest.h"
+#include "core/TabOrganizer.h"
 #include "core/Zoom.h"
 
 #include "core/Tor.h"
@@ -241,12 +243,26 @@ public:
     // A tab can also be dragged out over the first row, where the pins are; and
     // Up and Down go through the rows (#1030). False: not here.
     std::function<bool()> outAbove;
+    std::function<bool(QPoint global)> outBelow; // over the spaces' marks (#1360)
+    std::function<void(int index)> rename;
     std::function<bool(bool down)> step;
     Row rowInfo(int index) const { return vertical() && rowOf ? rowOf(index) : Row(); }
     QRect rowRect(int index) const
     {
         const Row row = rowInfo(index);
         return tabRect(index).adjusted(row.indent, row.above, 0, 0);
+    }
+    // For a field over its title (#1359); none: it shows its icon alone.
+    QRect titleRect(int index) const
+    {
+        if (index < 0 || compact() || !isTabVisible(index) || !rowInfo(index).shown || tabText(index).isEmpty())
+            return {};
+        const QRect row = rowRect(index);
+        const auto* left = tabButton(index, LeftSide);
+        const auto* right = tabButton(index, RightSide);
+        const QRect title = row.adjusted(8 + (left ? left->width() : 0) + (tabIcon(index).isNull() ? 0 : iconSize().width() + 2), 3,
+            right ? -right->width() - 6 : -4, -3);
+        return vertical() ? title : QStyle::visualRect(layoutDirection(), row, title);
     }
     void setFrameImage(const std::string& bytes)
     {
@@ -472,6 +488,7 @@ protected:
         m_shownData = tabData(m_shown);
         if (m_pressed >= 0)
             m_grab = event->position().toPoint().y() - tabRect(m_pressed).top();
+        setProperty("summitHeld", m_pressed >= 0);
         if (pressed)
             pressed(m_pressed);
         QTabBar::mousePressEvent(event);
@@ -482,8 +499,10 @@ protected:
         const int extent = vertical() ? width() : height();
         const int slop = QApplication::startDragDistance() * 2;
         const bool above = vertical() && event->position().toPoint().y() < -slop && outAbove && outAbove();
-        if (m_pressed >= 0 && (event->buttons() & Qt::LeftButton) && dragOut && (across > extent + slop || across < -slop || above)) {
+        const bool below = vertical() && outBelow && outBelow(event->globalPosition().toPoint());
+        if (m_pressed >= 0 && (event->buttons() & Qt::LeftButton) && dragOut && (across > extent + slop || across < -slop || above || below)) {
             m_pressed = -1;
+            setProperty("summitHeld", false);
             QMouseEvent release(QEvent::MouseButtonRelease, event->position(), event->globalPosition(), Qt::LeftButton,
                 Qt::NoButton, event->modifiers());
             QTabBar::mouseReleaseEvent(&release);
@@ -514,6 +533,8 @@ protected:
     }
     void keyPressEvent(QKeyEvent* event) override
     {
+        if (event->key() == Qt::Key_F2 && !event->modifiers() && rename && currentIndex() >= 0)
+            return rename(currentIndex());
         const bool down = event->key() == Qt::Key_Down;
         if ((!down && event->key() != Qt::Key_Up) || (event->modifiers() & ~Qt::KeypadModifier) || !step || !step(down))
             QTabBar::keyPressEvent(event);
@@ -521,6 +542,7 @@ protected:
     void mouseReleaseEvent(QMouseEvent* event) override
     {
         m_pressed = -1;
+        setProperty("summitHeld", false);
         // A middle click closes the tab (a pinned one as Preferences say, #632).
         if (event->button() == Qt::MiddleButton) {
             if (const int index = tabAt(event->position().toPoint()); index >= 0) {
@@ -605,7 +627,7 @@ protected:
         QPainter painter(this);
         QColor line = palette().color(QPalette::WindowText);
         line.setAlphaF(m_dragging ? 0.35 : 0.15);
-        painter.fillRect(QRect(0, 0, 1, height()), line);
+        painter.fillRect(QRect(Browser::shared().sidebarOnRight() ? width() - 1 : 0, 0, 1, height()), line);
     }
     void mousePressEvent(QMouseEvent* event) override
     {
@@ -618,8 +640,8 @@ protected:
     {
         if (!m_dragging)
             return;
-        const int left = m_sidebar->mapToGlobal(QPoint(0, 0)).x();
-        m_window->tabEdgeDragged(static_cast<int>(event->globalPosition().x()) - left);
+        const int left = m_sidebar->mapToGlobal(QPoint(0, 0)).x(), at = static_cast<int>(event->globalPosition().x());
+        m_window->tabEdgeDragged(Browser::shared().sidebarOnRight() ? left + m_sidebar->width() - at : at - left);
     }
     void mouseReleaseEvent(QMouseEvent* event) override
     {
@@ -637,12 +659,20 @@ private:
 
 // The sidebar header's toggle: the theme's sidebar icon, else one drawn in
 // the text colour (a rounded rectangle with a line near its left side).
-QIcon SidebarIcon(const QColor& color)
+QIcon SidebarIcon(const QColor& color, bool right)
 {
+    const auto facing = [right](const QIcon& icon) {
+        if (!right)
+            return icon;
+        QIcon turned;
+        for (const int size : { 16, 22, 32, 44, 64 })
+            turned.addPixmap(icon.pixmap(size).transformed(QTransform::fromScale(-1, 1)));
+        return turned;
+    };
     for (const char* name : { "sidebar-show", "sidebar-show-symbolic", "view-split-left-right" }) {
         QIcon icon = QIcon::fromTheme(QString::fromLatin1(name));
         if (!icon.isNull())
-            return icon;
+            return facing(icon);
     }
     QPixmap pixmap(32, 32);
     pixmap.fill(Qt::transparent);
@@ -651,7 +681,8 @@ QIcon SidebarIcon(const QColor& color)
     painter.setPen(QPen(color, 2.5));
     painter.drawRoundedRect(QRectF(4, 6, 24, 20), 4, 4);
     painter.drawLine(QPointF(12, 6), QPointF(12, 26));
-    return QIcon(pixmap);
+    painter.end();
+    return facing(QIcon(pixmap));
 }
 
 // A tab's drag from the strip: "window:tab".
@@ -989,6 +1020,19 @@ public:
             && (key->modifiers() & ~Qt::ShiftModifier) == Qt::ControlModifier) {
             if (event->type() == QEvent::ShortcutOverride) { event->accept(); return true; }
             if (event->type() == QEvent::KeyPress) return window->window().cycleTab(key->modifiers() & Qt::ShiftModifier);
+        }
+        // Where + is on the key of = (the one before Backspace), Ctrl+Shift+= is
+        // Zoom In's Ctrl++ too. A command that has Ctrl+Shift+= as its keys gets
+        // it (#1373).
+        constexpr quint32 kEqualKey = 21;
+        if (event->type() != QEvent::KeyRelease && key->key() == Qt::Key_Plus && key->nativeScanCode() == kEqualKey
+            && key->modifiers() == (Qt::ControlModifier | Qt::ShiftModifier)) {
+            if (const auto command = summit::shortcuts::CommandWith(browser().profile().shortcuts, "Mod+Shift+="); !command.empty()) {
+                if (event->type() == QEvent::KeyPress)
+                    window->runShiftedEqual(command);
+                event->accept();
+                return true;
+            }
         }
         // Find, Save, Print and the like: the page first (#1224), but not for
         // the keys of an extension.
@@ -1343,6 +1387,22 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     // divider and the other tabs, which scroll together.
     m_tabSidebar = new TabSidebar(central);
     m_tabSidebar->setObjectName(QStringLiteral("tabSidebar"));
+    // The secondary button where nothing is: the sidebar's own menu.
+    m_tabSidebar->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_tabSidebar, &QWidget::customContextMenuRequested, this, [this](const QPoint& point) {
+        if (qobject_cast<QAbstractButton*>(m_tabSidebar->childAt(point)))
+            return;
+        auto* menu = new QMenu(this);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        menu->addAction(QStringLiteral("New Tab"), this, [this] { browser().openNewTab(*m_model); });
+        menu->addSection(QStringLiteral("Sidebar"));
+        for (auto* side : m_sidebarSides->actions())
+            menu->addAction(side);
+        menu->addSeparator();
+        menu->addAction(m_collapseTabs);
+        menu->addAction(m_verticalTabs);
+        menu->popup(m_tabSidebar->mapToGlobal(point));
+    });
     m_tabSidebar->fadedChanged = [this] {
         if (m_model && m_tabBar)
             for (const auto& tab : m_model->tabs())
@@ -1636,6 +1696,10 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
             if (auto* tab = selectedTab())
                 m_model->moveTileSplitter(*tab, index, position, area);
         };
+        callbacks.equalize = [this](size_t index, const summit::TileRect& area) {
+            if (auto* tab = selectedTab())
+                m_model->equalizeTiles(*tab, index, area);
+        };
         m_tiles = new TileArea(std::move(callbacks), m_stack);
         m_stack->addWidget(m_tiles);
     }
@@ -1705,9 +1769,25 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_tabBar->pressed = [this](int index) {
         m_pressedTab = index >= 0 ? m_tabBar->tabData(index).toULongLong() : 0;
         if (m_model)
-            m_model->beginTabDrag();
+            m_model->beginTabDrag(m_model->find(m_pressedTab));
+    };
+    m_tabBar->rename = [this](int index) {
+        const Tab* tab = tabAt(index);
+        if (!tab)
+            return;
+        const uint64_t id = tab->id();
+        if (!m_tabBar->titleRect(index).isValid())
+            return askTabName(id);
+        editName(m_tabBar, [this, id] {
+            const Tab* tab = m_model->find(id);
+            return tab ? m_tabBar->titleRect(indexOf(*tab)) : QRect();
+        }, tab->displayTitle(), summit::TabLabel({}, tab->title(), tab->url()), QStringLiteral("Tab name"), [this, id](const std::string& name) {
+            if (Tab* tab = m_model->find(id))
+                m_model->renameTab(*tab, name);
+        });
     };
     m_tabBar->laidOut = [this] {
+        placeNameSoon();
         if (!m_sidebarRows.empty())
             placeGroupHeaders();
     };
@@ -1727,6 +1807,9 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         return group ? QColor(QRgb(summit::desktop::TabGroupRGB(group->color))) : QColor();
     };
     m_tabBar->outAbove = [this] { return pinsShown(); };
+    m_tabBar->outBelow = [this](QPoint global) {
+        return m_spaceMarks && m_spaceMarks->isVisible() && m_spaceMarks->rect().contains(m_spaceMarks->mapFromGlobal(global));
+    };
     m_tabBar->step = [this](bool down) { return stepTabRow(down, false); };
     m_tabBar->dragOut = [this](int index, int shown) {
         Tab* tab = tabAt(index);
@@ -1806,6 +1889,11 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     connect(m_suggestions, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         m_suggestions->setCurrentItem(item);
         acceptSuggestion();
+    });
+    m_suggestions->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_suggestions, &QWidget::customContextMenuRequested, this, [this](const QPoint& at) {
+        if (const auto* item = m_suggestions->itemAt(at))
+            showSuggestionMenu(*item, m_suggestions->viewport()->mapToGlobal(at));
     });
 
     connect(m_address, &QLineEdit::returnPressed, this, &BrowserWindow::activateAddress);
@@ -2058,6 +2146,8 @@ void BrowserWindow::changeEvent(QEvent* event)
     // Extensions act in the window last used.
     if (event->type() == QEvent::ActivationChange && isActiveWindow() && m_model)
         browser().windowFocused(*m_model);
+    else if (event->type() == QEvent::ActivationChange && m_model)
+        browser().windowLeft(*m_model);
     // windows.Window.state, as the desktop changes it.
     if (event->type() == QEvent::WindowStateChange && m_model) {
         auto state = windowState();
@@ -2185,6 +2275,44 @@ void BrowserWindow::buildActions()
     m_toolbar->addAction(m_back);
     m_toolbar->addAction(m_forward);
     m_toolbar->addAction(m_reload);
+    // A middle click, or one with Ctrl: in a tab beside this one (#1370).
+    struct BesideClicks final : QObject {
+        using QObject::QObject;
+        std::function<bool()> stops;
+        std::function<void(bool front)> open;
+        Qt::MouseButton down = Qt::NoButton;
+        bool eventFilter(QObject* object, QEvent* event) override
+        {
+            if (event->type() != QEvent::MouseButtonPress && event->type() != QEvent::MouseButtonDblClick && event->type() != QEvent::MouseButtonRelease)
+                return false;
+            const auto* mouse = static_cast<QMouseEvent*>(event);
+            if (event->type() == QEvent::MouseButtonRelease) {
+                if (down == Qt::NoButton || mouse->button() != down)
+                    return false;
+                down = Qt::NoButton;
+                if (static_cast<QWidget*>(object)->rect().contains(mouse->position().toPoint()))
+                    // (The new tab may change the toolbar.)
+                    QTimer::singleShot(0, this, [this, front = bool(mouse->modifiers() & Qt::ShiftModifier)] { open(front); });
+                return true;
+            }
+            const bool middle = mouse->button() == Qt::MiddleButton;
+            if (!middle && !(mouse->button() == Qt::LeftButton && (mouse->modifiers() & Qt::ControlModifier) && !stops()))
+                return false;
+            down = mouse->button();
+            return true;
+        }
+    };
+    using Step = summit::desktop::Window::Step;
+    for (const auto& [action, step] : { std::pair { m_back, Step::Back }, { m_forward, Step::Forward }, { m_reload, Step::Copy } }) {
+        auto* button = m_toolbar->widgetForAction(action);
+        auto* clicks = new BesideClicks(button);
+        clicks->stops = [this, step] { return step == Step::Copy && selectedTab() && selectedTab()->loading(); };
+        clicks->open = [this, step](bool front) {
+            if (auto* tab = selectedTab())
+                m_model->openBeside(*tab, step, front);
+        };
+        button->installEventFilter(clicks);
+    }
     // Their lists of pages (as air/OS's): a long press or a right click.
     for (QAction* action : { m_back, m_forward }) {
         auto* button = qobject_cast<QToolButton*>(m_toolbar->widgetForAction(action));
@@ -2272,7 +2400,7 @@ void BrowserWindow::buildMenus()
         [this] { focusAddressField(); }, "go-jump-locationbar");
     m_reopenTab = add(file, QStringLiteral("&Reopen Closed Tab"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T) }, [this] {
         // The newest closed tab or window.
-        if (auto closed = browser().takeClosed(0))
+        if (auto closed = browser().lastClosed())
             browser().reopen(*closed, m_model->isPrivate() ? nullptr : m_model);
     }, "edit-undo");
     file->addSeparator();
@@ -2317,6 +2445,7 @@ void BrowserWindow::buildMenus()
     file->addSeparator();
     add(file, QStringLiteral("Import from Another Browser…"), {}, [this] { showImport(); }, "document-import");
     add(file, QStringLiteral("E&xport Bookmarks…"), {}, [this] { browser().exportBookmarksIn(*m_model); }, "document-export");
+    add(file, QStringLiteral("Export Spaces…"), {}, [this] { browser().exportSpacesIn(*m_model); }, "document-export");
     file->addSeparator();
     // Profiles (#157): each opens a window of its own Summit.
     auto* profiles = file->addMenu(QIcon::fromTheme(QStringLiteral("system-users")), QStringLiteral("Pro&files"));
@@ -2495,6 +2624,14 @@ void BrowserWindow::buildMenus()
         browser().setVerticalTabsCollapsed(!browser().profile().verticalTabsCollapsed);
     });
     m_collapseButton->setDefaultAction(m_collapseTabs);
+    m_sidebarSides = new QActionGroup(this);
+    auto* sides = view->addMenu(QStringLiteral("S&idebar"));
+    for (const bool right : { false, true }) {
+        auto* side = sides->addAction(right ? QStringLiteral("&Right") : QStringLiteral("&Left"), this, [right] { browser().setSidebarOnRight(right); });
+        side->setCheckable(true);
+        side->setData(right);
+        m_sidebarSides->addAction(side);
+    }
     // Compact Mode and Focus Mode (#686), as air/OS's.
     m_compactMode = add(view, QStringLiteral("Compact &Mode"), { QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_S) }, [this] {
         m_model->setCompactMode(!m_model->compactMode());
@@ -2604,6 +2741,18 @@ void BrowserWindow::buildMenus()
         add(view, QStringLiteral("New &Live Folder…"), {}, [this] { editLiveFolder({}); });
     view->addSeparator();
     view->addAction(m_reader);
+    // How its articles look (#1366), also on its button.
+    auto* look = view->addMenu(QStringLiteral("Reader Appeara&nce"));
+    connect(look, &QMenu::aboutToShow, this, [this, look] { fillReaderMenu(look); });
+    if (auto* button = m_toolbar->widgetForAction(m_reader)) {
+        button->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(button, &QWidget::customContextMenuRequested, this, [this, button](const QPoint& at) {
+            auto* menu = new QMenu(this);
+            menu->setAttribute(Qt::WA_DeleteOnClose);
+            fillReaderMenu(menu);
+            menu->popup(button->mapToGlobal(at));
+        });
+    }
     // The page's largest video (as air/OS's View menu).
     add(view, QStringLiteral("&Picture in Picture"), {}, [this] {
         if (auto* tab = selectedTab())
@@ -2643,21 +2792,19 @@ void BrowserWindow::buildMenus()
         auto* cleaned = go->addMenu(QStringLiteral("Recently &Cleaned"));
         connect(cleaned, &QMenu::aboutToShow, this, [this, cleaned] {
             cleaned->clear();
-            const auto& pages = browser().profile().recentlyCleaned;
-            for (size_t i = pages.size(); i-- > 0 && pages.size() - i <= 30;) {
-                QString label = qt(pages[i].title.empty() ? pages[i].url : pages[i].title);
+            const auto pages = browser().cleanedMenu();
+            for (const auto& [id, name] : pages) {
+                QString label = qt(name);
                 if (label.size() > 60)
                     label = label.left(57) + QStringLiteral("…");
-                cleaned->addAction(label.replace(QLatin1Char('&'), QStringLiteral("&&")), this, [this, i] {
-                    browser().reopenCleaned(*m_model, i);
+                cleaned->addAction(label.replace(QLatin1Char('&'), QStringLiteral("&&")), this, [this, id] {
+                    browser().reopenCleaned(*m_model, id);
                 });
             }
-            if (pages.empty()) {
+            if (pages.empty())
                 cleaned->addAction(QStringLiteral("No Tabs Cleaned Up"))->setEnabled(false);
-                return;
-            }
             cleaned->addSeparator();
-            cleaned->addAction(QStringLiteral("Reopen All"), this, [this] { browser().reopenCleaned(*m_model, std::nullopt); });
+            cleaned->addAction(QStringLiteral("Show All…"), this, [this] { browser().pages().show(*m_model, summit::kArchivePage); });
         });
     }
     add(go, QStringLiteral("C&lear History and Website Data…"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Delete) },
@@ -3450,7 +3597,7 @@ void BrowserWindow::updateToolbar()
     if (m_addReadingList)
         m_addReadingList->setEnabled(tab && !tab->isPrivate() && summit::IsReadingListURL(tab->url()));
     if (m_reopenTab)
-        m_reopenTab->setEnabled(!browser().closedSessions().empty());
+        m_reopenTab->setEnabled(browser().canReopenClosed());
     // Reader view's button: pages with an article, and the article shown.
     bool reader = tab && (tab->readerAvailable() || tab->readerActive());
     m_reader->setVisible(reader);
@@ -4099,6 +4246,16 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
                     pageWidget(*tab)->setFocus();
                 return true;
             }
+            if (auto* item = shown ? m_suggestions->currentItem() : nullptr) {
+                if (key->key() == Qt::Key_Delete && key->modifiers() == Qt::ShiftModifier) {
+                    removeSuggestionRow(*item);
+                    return true;
+                }
+                if (key->key() == Qt::Key_F10 && key->modifiers() == Qt::ShiftModifier) {
+                    showSuggestionMenu(*item, m_suggestions->viewport()->mapToGlobal(m_suggestions->visualItemRect(item).bottomLeft()));
+                    return true;
+                }
+            }
             if (shown && (key->key() == Qt::Key_Down || key->key() == Qt::Key_Up)) {
                 int row = m_suggestions->currentRow() + (key->key() == Qt::Key_Down ? 1 : -1);
                 if (row >= m_suggestions->count())
@@ -4113,6 +4270,11 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
                 announce(m_address, row >= 0 ? m_suggestions->item(row)->text() : m_typed, true);
                 return true;
             }
+        } else if (event->type() == QEvent::ContextMenu && static_cast<QContextMenuEvent*>(event)->reason() == QContextMenuEvent::Keyboard
+            && m_suggestions->isVisible() && m_suggestions->currentItem()) {
+            auto* item = m_suggestions->currentItem();
+            showSuggestionMenu(*item, m_suggestions->viewport()->mapToGlobal(m_suggestions->visualItemRect(item).bottomLeft()));
+            return true;
         } else if (event->type() == QEvent::FocusOut) {
             // A click in the list takes no focus from the field.
             QTimer::singleShot(150, this, [this] {
@@ -4142,6 +4304,62 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
         }
     }
     return QMainWindow::eventFilter(object, event);
+}
+
+void BrowserWindow::fillReaderMenu(QMenu* menu)
+{
+    menu->clear();
+    for (const auto& part : desktop::ReaderParts()) {
+        auto* choices = menu->addMenu(QLatin1String(part.label));
+        auto* group = new QActionGroup(choices);
+        const auto now = browser().readerChoice(part.id);
+        for (const auto& [id, label] : part.choices) {
+            auto* choice = choices->addAction(qt(label), this, [part = part.id, id] { browser().setReaderChoice(part, id); });
+            choice->setCheckable(true);
+            choice->setChecked(id == now);
+            group->addAction(choice);
+        }
+    }
+}
+
+// Shift+Delete on a row (#1365): its page goes from the history, and the next
+// row is chosen.
+void BrowserWindow::removeSuggestionRow(const QListWidgetItem& item)
+{
+    const auto url = item.data(Qt::UserRole + 8).toString().toStdString();
+    const std::string said = url.empty() ? std::string() : m_model->removeSuggestion(url);
+    if (said.empty()) {
+        notice("Only pages of the history can be removed here");
+        return;
+    }
+    const int row = m_suggestions->row(&item);
+    m_settingAddress = true;
+    m_address->setText(m_typed);
+    m_settingAddress = false;
+    updateSuggestions(m_typed, false);
+    m_suggestions->setCurrentRow(row < m_suggestions->count() ? row : -1);
+    notice(said);
+}
+
+void BrowserWindow::showSuggestionMenu(const QListWidgetItem& item, const QPoint& place)
+{
+    const QString host = item.data(Qt::UserRole + 9).toString();
+    const auto url = item.data(Qt::UserRole + 8).toString().toStdString();
+    if (host.isEmpty())
+        return;
+    auto* menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    auto say = [this](const std::string& said) {
+        if (said.empty())
+            return;
+        if (m_suggestions->isVisible())
+            updateSuggestions(m_typed, false);
+        notice(said);
+    };
+    if (!url.empty())
+        menu->addAction(QStringLiteral("Remove from History"), this, [this, say, url] { say(m_model->removeSuggestion(url)); });
+    menu->addAction(QStringLiteral("Never Suggest %1").arg(host), this, [this, say, host] { say(m_model->neverSuggest(host.toStdString())); });
+    menu->popup(place);
 }
 
 std::string BrowserWindow::updateSuggestions(const QString& text, bool complete)
@@ -4190,6 +4408,10 @@ std::string BrowserWindow::updateSuggestions(const QString& text, bool complete)
             item->setData(Qt::UserRole + 7, qt(options.completion));
         if (!choice.site.empty())
             item->setData(Qt::UserRole + 6, qt(choice.site));
+        if (choice.recorded)
+            item->setData(Qt::UserRole + 8, qt(choice.target));
+        if (!choice.host.empty())
+            item->setData(Qt::UserRole + 9, qt(choice.host));
     }
     m_suggestions->setCurrentRow(-1);
     placeSuggestions();
@@ -4219,7 +4441,9 @@ void BrowserWindow::placeSuggestions()
     QPoint origin = m_address->mapToGlobal(QPoint(0, m_address->height()));
     // Under a field in the sidebar they go on over the page.
     const int width = std::max(m_address->width(), m_addressAside ? 440 : 0);
-    m_suggestions->setGeometry(origin.x(), origin.y(), width, rowHeight * m_suggestions->count() + 4);
+    // (To the left of its end, with the sidebar on the right.)
+    const int left = m_addressAside && browser().sidebarOnRight() ? origin.x() + m_address->width() - width : origin.x();
+    m_suggestions->setGeometry(left, origin.y(), width, rowHeight * m_suggestions->count() + 4);
 }
 
 void BrowserWindow::hideSuggestions()
@@ -4245,6 +4469,14 @@ void BrowserWindow::acceptSuggestion()
         return;
     }
     if (item && !item->data(Qt::UserRole + 3).toString().isEmpty()) {
+        if (m_model->showPlace(item->data(Qt::UserRole + 3).toString().toStdString())) {
+            hideSuggestions();
+            m_editingAddress = false;
+            updateAddress(true);
+            if (auto* tab = selectedTab(); tab && pageWidget(*tab) && !focusInChrome())
+                pageWidget(*tab)->setFocus();
+            return;
+        }
         runCommand(item->data(Qt::UserRole + 3).toString().toStdString(), m_typed.trimmed().toStdString());
         return;
     }
@@ -4877,6 +5109,21 @@ void BrowserWindow::showNewTabMenu(const QPoint& global)
     menu->popup(global);
 }
 
+void BrowserWindow::confirmChoice(const std::string& title, const std::string& text, const std::string& button, std::function<void()> yes)
+{
+    auto* box = new QMessageBox(QMessageBox::Question, qt(title), qt(title), QMessageBox::Cancel, this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setInformativeText(qt(text));
+    box->setTextFormat(Qt::PlainText);
+    auto* accept = box->addButton(qt(button), QMessageBox::AcceptRole);
+    box->setDefaultButton(accept);
+    connect(box, &QMessageBox::finished, this, [box, accept, yes = std::move(yes)] {
+        if (box->clickedButton() == accept)
+            yes();
+    });
+    box->open();
+}
+
 void BrowserWindow::actionNotice(const std::string& text, std::vector<summit::desktop::WindowDelegate::NoticeAction> actions)
 {
     while (auto* item = m_actionNoticeButtons->takeAt(0)) {
@@ -5157,11 +5404,23 @@ void BrowserWindow::updateTabLayout(bool reveal)
 {
     const bool vertical = browser().profile().verticalTabs;
     const bool compact = vertical && browser().profile().verticalTabsCollapsed;
+    // On that side as seen: a right-to-left layout turns the row around.
+    const auto direction = browser().sidebarOnRight() != isRightToLeft() ? QBoxLayout::RightToLeft : QBoxLayout::LeftToRight;
+    if (m_pageRow->direction() != direction) {
+        closeTabCard(false);
+        closeGroupPanel();
+        m_pageRow->setDirection(direction);
+        m_tabEdge->update();
+    }
+    for (auto* action : m_sidebarSides->actions()) {
+        action->setEnabled(vertical);
+        action->setChecked(action->data().toBool() == browser().sidebarOnRight());
+    }
     placeAddress();
     m_verticalTabs->setChecked(vertical);
     m_collapseTabs->setEnabled(vertical);
     m_collapseTabs->setText(compact ? QStringLiteral("&Expand Sidebar") : QStringLiteral("Collaps&e Sidebar"));
-    m_collapseTabs->setIcon(SidebarIcon(palette().color(QPalette::WindowText)));
+    m_collapseTabs->setIcon(SidebarIcon(palette().color(QPalette::WindowText), browser().sidebarOnRight()));
     m_collapseButton->setToolTip(m_collapseTabs->text());
     m_collapseButton->setAccessibleName(m_collapseTabs->text());
     static_cast<QBoxLayout*>(m_tabActions->layout())->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
@@ -6587,6 +6846,8 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
                 }
             });
         }
+        if (browser().pageWatches().canWatch(*info.tab) || browser().pageWatches().watched(*info.tab))
+            menu->addAction(QStringLiteral("Notify Me When This Page Changes…"), this, [this] { m_model->runWindowCommand("watch-page"); });
         const std::string copied = browser().copiedAddress(url, m_model->isPrivate());
         if (!url.empty())
             menu->addAction(QStringLiteral("Copy Page Address"), this, [address = qt(copied)] { QGuiApplication::clipboard()->setText(address); });

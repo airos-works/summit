@@ -5,6 +5,7 @@
 // each tab, closing long-unused and duplicate tabs, sorting, and the click
 // that previews a link. Pure functions, host-tested in tests/TabHygieneTests.cpp.
 
+#include "Spaces.h"
 #include <algorithm>
 #include <cstdint>
 #include <string>
@@ -60,8 +61,43 @@ std::string UnreadBadgeText(int count);
 // the same value with its own exclusions (DueTabs, NextDueTime).
 int64_t TabUseNow();
 
-// A tab as the clean-up rules see it.
+// Whether Summit may write down that a tab was there. RecordOf decides it.
+enum class TabRecord {
+    // Not known yet, in two cases: the question whether to visit its site off
+    // the record is still open, or its https site has not answered yet, and the
+    // answer can ask for no record. Such a tab is never due: it stays open. This
+    // is the default, so that a front end that doesn't say closes nothing.
+    Undecided,
+    // A private, Tor or off-the-record tab. It can be closed, and is written
+    // nowhere.
+    Never,
+    // A tab of a container with a history of its own (#1318). Its pages stay out
+    // of the profile's lists, so it is never due either: it stays open. A person
+    // can close it with others (TabsToClear); then it is written nowhere, and
+    // only Undo, from the front end's memory, brings it back.
+    OwnHistory,
+    // Every other one. Also one that loads its next page, with its last answered
+    // address, and a restored one that has not been loaded since the start.
+    Allowed,
+};
+
+// answered: a page of the tab was committed from its site, also before a
+// restart. Not one that waits, was stopped, or never began to load. The session
+// keeps it, for example with a WindowSession::lastUsed of 0. ownHistory: its
+// container has a history of its own now (ContainerHistories::Has).
+inline TabRecord RecordOf(bool unrecorded, bool asking, bool answered, bool ownHistory, std::string_view url)
+{
+    if (unrecorded)
+        return TabRecord::Never;
+    if (asking || (!answered && url.starts_with("https://")))
+        return TabRecord::Undecided;
+    return ownHistory ? TabRecord::OwnHistory : TabRecord::Allowed;
+}
+
+// A tab as the clean-up rules see it. When one goes to Allowed, from
+// Undecided or because its container's own history was turned off, the front end asks NextCleanUpTime again.
 struct HygieneTab {
+    TabRecord record = TabRecord::Undecided;
     int64_t id = 0;
     std::string url, title;
     int64_t lastUsed = 0;
@@ -70,15 +106,29 @@ struct HygieneTab {
     // in sight).
     bool pinned = false, grouped = false, tiled = false, audible = false, capturing = false, shown = false;
     int64_t group = 0, tiling = 0;
+    // Its space's id as the list of spaces has it (ResolveSpace).
+    std::string space {};
+    uint32_t container = 0; // 0 for none
+};
+
+// A tab for Profile::RecordCleanedTabs. Nothing has a default: no front end can
+// forget to say what it is.
+struct CleanedTab {
+    CleanedTab(std::string url, std::string title, std::string space, uint32_t container, TabRecord record)
+        : url(std::move(url)), title(std::move(title)), space(std::move(space)), container(container), record(record) { }
+    std::string url, title;
+    std::string space; // its id, or "" as in the session
+    uint32_t container; // 0 for none: it opens again in it, or not at all
+    TabRecord record;
 };
 
 // The choices of "Close tabs not used for", in hours (0: never, the default).
-constexpr int kCloseUnusedChoices[] = { 0, 12, 24, 7 * 24, 30 * 24 };
+constexpr int kCloseUnusedChoices[] = { 0, 8, 12, 24, 7 * 24, 30 * 24 };
 // The nearest choice to a stored value (an unknown value becomes 0).
 int CloseUnusedHours(int stored);
 
 // Tabs closed automatically: not pinned, grouped, tiled, audible,
-// capturing or shown, with a known last use.
+// capturing, shown, undecided or with a history of their own, with a known last use.
 bool CleanUpCandidate(const HygieneTab&);
 // Of tabs a rule applies to (a predicate such as CleanUpCandidate), those
 // last used maxAge seconds or more before now, oldest first.
@@ -90,16 +140,40 @@ template<typename Rule>
 int64_t NextDueTime(const std::vector<HygieneTab>&, int64_t maxAge, Rule rule);
 std::vector<int64_t> TabsToCleanUp(const std::vector<HygieneTab>&, int64_t now, int64_t maxAge);
 int64_t NextCleanUpTime(const std::vector<HygieneTab>&, int64_t maxAge);
+// The same with the time of each tab's space (#1361, Space::hours); hours is
+// the one in Settings, for the spaces without one. Either can be 0, never: call
+// them whatever Settings says.
+std::vector<int64_t> TabsToCleanUp(const std::vector<HygieneTab>&, int64_t now, int hours, const SpaceMap&);
+int64_t NextCleanUpTime(const std::vector<HygieneTab>&, int hours, const SpaceMap&);
 // How long a front end waits for that time: at least a second, at most an
 // hour (the wall clock can jump while the computer sleeps); -1 for none.
 int64_t CleanUpDelay(int64_t due, int64_t now);
+
+// Close Unpinned Tabs of This Space (#1356): all of its tabs, in their order,
+// except those that are pinned, audible, capturing, shown or undecided. The front end
+// hands their pages to Profile::RecordCleanedTabs and closes them in one step
+// of Undo Tab Change, which takes them out of Recently Cleaned again.
+std::vector<int64_t> TabsToClear(const std::vector<HygieneTab>&, const std::string& space);
+
+// Small windows (#1371) not used for Profile::smallWindowHours close. A front
+// end gives each as a HygieneTab: id is the window's, lastUsed when it last had
+// the focus, shown while it has it. One that plays, records, is undecided
+// or has a history of its own stays. The pages
+// of ordinary ones go to Recently Cleaned, those of private and Tor ones
+// nowhere. 0 hours: none, the default.
+constexpr int kSmallWindowChoices[] = { 0, 6, 12, 24 };
+int SmallWindowHours(int stored); // a choice, 0 for anything else
+std::vector<int64_t> SmallWindowsToClose(const std::vector<HygieneTab>&, int64_t now, int hours);
+int64_t NextSmallWindowClose(const std::vector<HygieneTab>&, int hours); // with CleanUpDelay
 
 // Two tabs show the same page when these are equal: the address without
 // its fragment (a "#/" or "#!/" route stays: it is the page in an app),
 // with the scheme and host in lower case and without a trailing "/".
 // Empty for a tab without an address.
 std::string DuplicateKey(std::string_view url);
-// The tabs Close Duplicate Tabs closes. Of each set of duplicates the tab
+// The tabs Close Duplicate Tabs closes. Duplicates are in the same container:
+// in another one a page can have another sign-in. Nor is a tab off the record
+// one of an ordinary tab. Of each set of duplicates the tab
 // kept is the first of: pinned, tiled, audible or capturing, shown, the
 // most recently used; pinned, tiled, audible, capturing and shown tabs are
 // never closed.

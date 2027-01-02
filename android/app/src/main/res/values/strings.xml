@@ -6,4 +6,6 @@
   <string name="widget_hint">Search or type an address</string>
   <string name="widget_name">Summit search</string>
   <string name="widget_description">Opens a new tab to search or to type an address</string>
+  <!-- In the menu of text that was selected in another app (#1374). -->
+  <string name="search_selected">Search with Summit</string>
 </resources>

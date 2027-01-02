@@ -11,6 +11,7 @@
 #include "PageDrops.h"
 #include "StartGuard.h"
 #include "PagePinch.h"
+#include "PageWatches.h"
 #include "PlayerPicture.h"
 #include "DesktopProxy.h"
 #include "core/ContainerHistory.h"
@@ -31,7 +32,9 @@
 #include "core/CertificateRevocations.h"
 #include "core/LogText.h"
 #include "core/OwnConnections.h"
+#include "core/ReaderLook.h"
 #include "core/SiteDefaults.h"
+#include "core/SpaceLock.h"
 #include "core/Address.h"
 #include "core/BeforeContact.h"
 #include "core/Bangs.h"
@@ -67,6 +70,7 @@
 #include <sys/stat.h>
 #include <sys/utsname.h>
 #include <unistd.h>
+#include <fcntl.h>
 
 #include <nlohmann/json.hpp>
 
@@ -429,12 +433,15 @@ Tab& Window::newTab(const std::string& url, bool select, Tab* after, uint64_t op
         tab->fState = webkit_web_view_session_state_new(bytes);
         g_bytes_unref(bytes);
     }
-    // Private and Tor windows have no containers (#528), nor do containers
-    // that are gone.
-    tab->fContainer = !fPrivate && fBrowser->findContainer(container) ? container : 0;
     tab->fUrl = url.empty() ? (fTor ? Browser::kTorPageURL : fBrowser->homeUrl()) : url;
+    // Private and Tor windows have no containers (#528). A web page whose
+    // container is missing keeps its number and is not loaded unasked.
+    tab->fContainer = fPrivate ? 0 : container;
+    if (fBrowser->containerGone(tab->fContainer) && !tab->containerMissing())
+        tab->fContainer = 0;
     // A restored background tab has no page to supply a title until selected.
     tab->fTitle = savedTitle;
+    tab->fAwaitsAnswer = sessionState.empty(); // else it is opened again
     tab->fOpenerCommand = openerCommand;
     // In the space of the tab it opens beside, else in the window's (#685).
     if (spacesOn())
@@ -484,6 +491,12 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
     // Not a link preview's page (#645): it is in no tab until kept.
     if (&tab.window() != this || &tab == fPreview.get())
         return;
+    // One of a locked space (#1377) isn't shown, whoever asks for it.
+    if (!fBrowser->mayShow(tab)) {
+        if (!fSelected && !fRestoring)
+            leaveLocked();
+        return;
+    }
     bool changed = false;
     for (auto& candidate : fTabs) {
         bool selected = candidate.get() != &tab && highlighted.contains(candidate.get());
@@ -608,7 +621,8 @@ void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnA
         // A whole closing window already has a single sessions record; the
         // clean-up's tabs go to Recently Cleaned (#633).
         uint64_t closedSession = 0;
-        if (!tab.unrecorded() && !fForgetClosed && !fClosing && !fCleaning && !fBrowser->fQuitting && !tab.fUrl.empty()) {
+        if (!tab.unrecorded() && tab.answered() && !fForgetClosed && !fClosing && !fCleaning && !fBrowser->fQuitting && !tab.fUrl.empty()
+            && !fBrowser->containerGone(tab.fContainer)) {
             // Reopened in its container (#634).
             const auto before = fBrowser->fProfile.lastClosedSessionID;
             auto page = fBrowser->closedPage(tab);
@@ -809,6 +823,7 @@ std::vector<summit::HygieneTab> Window::hygieneTabs() const
     list.reserve(fTabs.size());
     for (const auto& tab : fTabs) {
         summit::HygieneTab entry;
+        entry.record = tab->mayRecord();
         entry.id = static_cast<int64_t>(tab->fId);
         entry.url = tab->fUrl;
         entry.title = tab->fTitle;
@@ -822,6 +837,8 @@ std::vector<summit::HygieneTab> Window::hygieneTabs() const
         entry.audible = tab->fPlayingAudio && !tab->fMuted;
         entry.capturing = tab->capturing();
         entry.shown = onScreen(*tab);
+        entry.space = spaceOf(*tab).id;
+        entry.container = tab->fContainer;
         list.push_back(std::move(entry));
     }
     return list;
@@ -863,17 +880,44 @@ void Window::unloadOtherTabs(Tab& keep)
     fBrowser->unloadTabs(*this, others);
 }
 
+std::vector<Tab*> Window::clickedTabs(const Tab& clicked) const
+{
+    const bool all = clicked.fHighlighted
+        || (&clicked == fSelected && std::any_of(fTabs.begin(), fTabs.end(), [](auto& tab) { return tab->fHighlighted; }));
+    std::vector<Tab*> tabs;
+    for (const auto& tab : fTabs)
+        if (tab.get() == &clicked || (all && (tab->fHighlighted || tab.get() == fSelected)))
+            tabs.push_back(tab.get());
+    return tabs;
+}
+
 std::string Window::addresses(const Tab& clicked) const
 {
     std::vector<std::string> urls;
-    if (clicked.fHighlighted || (&clicked == fSelected && std::any_of(fTabs.begin(), fTabs.end(), [](auto& tab) { return tab->fHighlighted; }))) {
-        for (const auto& tab : fTabs)
-            if ((tab->fHighlighted || tab.get() == fSelected) && !tab->fUrl.empty())
-                urls.push_back(fBrowser->sharingAddress(*tab, false));
-    } else
-        urls.push_back(fBrowser->sharingAddress(clicked, false));
+    for (const Tab* tab : clickedTabs(clicked))
+        if (!tab->fUrl.empty())
+            urls.push_back(fBrowser->sharingAddress(*tab, false));
     std::erase(urls, std::string());
     return summit::AddressLines(urls);
+}
+
+Tab& Window::newTabByUser(const std::string& url, uint32_t container)
+{
+    const auto& preferences = fBrowser->fProfile.tabPreferences;
+    const int64_t group = preferences.newTabsInGroup && fSelected && !fSelected->fPinned ? fSelected->fGroup : 0;
+    Tab& tab = newTab(url, true, newTabAfter(), 0, container);
+    if (&tab.window() != this || tab.fPinned)
+        return tab;
+    // Opening it is no change that could be undone.
+    StripChange quiet(*this, {});
+    if (group && this->group(group)) {
+        if (!inGroup(tab, group))
+            groupTabs({ &tab }, group);
+    } else if (preferences.NewTabPlace() == summit::Profile::TabPreferences::Place::Top) {
+        const auto strip = stripTabs();
+        move(tab, indexForStrip(size_t(std::count_if(strip.begin(), strip.end(), [](const Tab* each) { return each->fPinned; })), &tab));
+    }
+    return tab;
 }
 
 Tab* Window::newTabAfter() const
@@ -890,6 +934,27 @@ Tab* Window::newTabAfter() const
         else
             break;
     return after;
+}
+
+void Window::openBeside(Tab& tab, Step step, bool front)
+{
+    std::string url = tab.fUrl;
+    if (step != Step::Copy) {
+        const auto entries = fBrowser->historyEntries(tab, step == Step::Back, 1);
+        url = entries.empty() ? std::string() : entries.front().url;
+    }
+    if (url.empty())
+        return;
+    // After the pinned tabs. (One off the record stays its visit's.)
+    Tab* after = &tab;
+    if (tab.fPinned && !tab.fOtr)
+        for (const auto& other : fTabs)
+            if (other->fPinned)
+                after = other.get();
+    Tab& opened = newTab(url, false, after, 0, tab.fContainer);
+    opened.fOpenerId = tab.fId;
+    if (front)
+        select(opened);
 }
 
 bool Window::closeByUser(Tab& tab)
@@ -955,8 +1020,10 @@ void Window::unloadPinned(Tab& tab, bool reset)
         webkit_web_view_session_state_unref(tab.fState);
         tab.fState = nullptr;
     }
-    if (back)
+    if (back) {
         tab.fUrl = tab.fPinTarget;
+        tab.fAwaitsAnswer = false;
+    }
     if (fDelegate)
         fDelegate->tabChanged(tab, TitleChanged | AddressChanged | IconChanged | UnloadedChanged);
     fBrowser->tabsChanged();
@@ -1006,9 +1073,9 @@ void Window::separateFromPin(Tab& tab)
 
 void Window::scheduleCleanUp()
 {
+    // (A space can have a time of its own, #1361.)
     const int hours = summit::CloseUnusedHours(fBrowser->fProfile.tabPreferences.closeUnusedHours);
-    const int64_t due = fPrivate || fClosing || !hours ? 0
-        : summit::NextCleanUpTime(hygieneTabs(), static_cast<int64_t>(hours) * 3600);
+    const int64_t due = fPrivate || fClosing ? 0 : summit::NextCleanUpTime(hygieneTabs(), hours, fBrowser->fProfile.spaces);
     if (due == fCleanUpDue && (fCleanUpSource || !due))
         return;
     if (fCleanUpSource)
@@ -1032,22 +1099,22 @@ void Window::cleanUp()
 {
     fCleanUpDue = 0;
     const int hours = summit::CloseUnusedHours(fBrowser->fProfile.tabPreferences.closeUnusedHours);
-    if (!fPrivate && !fClosing && hours) {
+    if (!fPrivate && !fClosing) {
         const int64_t now = summit::TabUseNow();
         std::vector<uint64_t> ids;
-        std::vector<summit::PageRecord> records;
-        for (int64_t id : summit::TabsToCleanUp(hygieneTabs(), now, static_cast<int64_t>(hours) * 3600)) {
+        std::vector<summit::CleanedTab> records;
+        for (int64_t id : summit::TabsToCleanUp(hygieneTabs(), now, hours, fBrowser->fProfile.spaces)) {
             Tab* tab = find(static_cast<uint64_t>(id));
             if (!tab)
                 continue;
             ids.push_back(tab->fId);
             // Its address and title (it comes back as a new page).
-            if (!tab->unrecorded() && !tab->fUrl.empty())
-                records.push_back({ tab->restorableURL(), tab->fTitle });
+            records.emplace_back(tab->closedURL(), tab->fTitle, tab->fSpace, tab->fContainer, tab->mayRecord());
         }
         if (!ids.empty()) {
-            g_message("Summit: closed %zu tabs not used for %d hours", ids.size(), hours);
+            g_message("Summit: closed %zu tabs not used for a while", ids.size());
             fBrowser->fProfile.RecordCleanedTabs(std::move(records), now);
+            fBrowser->fPages->refresh(summit::kArchivePage);
             closeTogether(ids, "Closed " + TabCount(ids.size()) + " you had not used for a while", true);
             fBrowser->saveSoon();
         }
@@ -1920,21 +1987,22 @@ std::vector<OpenTab> Window::suggestibleTabs() const
     size_t position = 0;
     for (const auto& tab : fTabs) {
         ++position;
-        if (!fSelected || tab.get() == fSelected || tab->offTheRecord() != fSelected->offTheRecord()) continue;
+        if (!fSelected || tab.get() == fSelected || tab->offTheRecord() != fSelected->offTheRecord() || !fBrowser->mayShow(*tab)) continue;
         std::string label = "Tab " + std::to_string(position);
         if (auto* container = fBrowser->findContainer(tab->container())) label += " · " + container->name;
         if (auto* parent = group(tab->group()); parent && !parent->title.empty()) label += " · " + parent->title;
         // Found by its own name (#712), or its pin's, and by the page's title.
         const auto name = tab->name().empty() && tab->fPinned && pinsOn() && tab->displayTitle() != tab->title() ? tab->displayTitle() : tab->name();
         result.push_back({static_cast<int64_t>(tab->id()), tab->url(), name.empty() ? tab->title()
-                : tab->title().empty() ? name : name + " — " + tab->title(), std::move(label)});
+                : tab->title().empty() ? name : name + " — " + tab->title(), std::move(label), {}, tab->container() != fSelected->container()});
     }
     // The pins that no tab here has yet (#1030).
     if (fSelected && !fSelected->offTheRecord() && pinsOn())
         for (const auto& listed : listedTabs(false))
             if (!listed.tab) {
                 const auto* container = fBrowser->findContainer(listed.container);
-                result.push_back({ static_cast<int64_t>(listed.id), listed.url, listed.title, container ? "Pinned · " + container->name : "Pinned" });
+                result.push_back({ static_cast<int64_t>(listed.id), listed.url, listed.title, container ? "Pinned · " + container->name : "Pinned", {},
+                    listed.container != fSelected->container() });
             }
     return result;
 }
@@ -1950,7 +2018,7 @@ void Window::goResolved(const std::string& url)
     if (!fSelected || url.empty()) return;
     fBrowser->noteUserGesture();
     if (fGoInNewTab) {
-        newTab(url, true, newTabAfter(), 0, fSelected->container());
+        newTabByUser(url, fSelected->container());
         return;
     }
     fBrowser->navigate(*fSelected, url);
@@ -1977,7 +2045,7 @@ std::string_view preferencesPage(std::string_view section)
     if (section == "links") return "sites";
     if (section == "languages" || section == "since-last-visit") return "browsing";
     for (std::string_view page : { "appearance", "tabs", "browsing", "privacy", "autofill", "sites", "containers", "network", "sync", "shortcuts",
-             "developer" })
+             "developer", "experimental" })
         if (section == page) return page;
     return "general";
 }
@@ -1993,6 +2061,8 @@ std::vector<summit::Suggestion> Window::commandRows(const std::string& typed, co
     auto useful = [&](std::string_view id) {
         if (id == "duplicate-tab")
             return !url.empty();
+        if (!commandUseful(id))
+            return false;
         if (id == "split-view")
             return shownTiling() || stripTabs().size() > 1;
         if (id == "next-pane" || id == "previous-pane")
@@ -2003,8 +2073,12 @@ std::vector<summit::Suggestion> Window::commandRows(const std::string& typed, co
             return !fBrowser->look().mediaCards(*this).empty();
         return true;
     };
-    return summit::commands::Suggest(typed, where, fBrowser->fProfile.commandPicks, std::time(nullptr), 5,
+    auto rows = summit::commands::Suggest(typed, where, fBrowser->fProfile.commandPicks, std::time(nullptr), 5,
         [&](std::string_view id) { return useful(id) && supported(id); }, shortcut);
+    for (auto& row : rows)
+        if (auto label = commandLabel(row.command); !label.empty())
+            row.title = std::move(label);
+    return rows;
 }
 
 void Window::commandChosen(const std::string& typed, std::string_view id)
@@ -2034,7 +2108,7 @@ std::vector<uint64_t> Window::recentIDs() const
 {
     std::vector<Tab*> ordered;
     for (const auto& tab : fTabs)
-        if (fSelected && tab->offTheRecord() == fSelected->offTheRecord()) ordered.push_back(tab.get());
+        if (fSelected && tab->offTheRecord() == fSelected->offTheRecord() && fBrowser->mayShow(*tab)) ordered.push_back(tab.get());
     std::stable_sort(ordered.begin(), ordered.end(), [](auto* a, auto* b) { return a->fSelectionOrder > b->fSelectionOrder; });
     std::vector<uint64_t> ids;
     for (auto* tab : ordered) ids.push_back(tab->id());
@@ -2074,7 +2148,7 @@ void Window::go(const std::string& text, Tab* target)
         return;
     if (!target && fSelected && fGoInNewTab) {
         fBrowser->noteUserGesture();
-        newTab(url, true, newTabAfter(), 0, fSelected->container()).fHttpOffer = http;
+        newTabByUser(url, fSelected->container()).fHttpOffer = http;
         return;
     }
     Tab& tab = target ? *target : (fSelected ? *fSelected : newTab(url));
@@ -2431,9 +2505,10 @@ std::string Browser::open(WPEDisplay* display)
             for (const auto& tab : window->tabs()) {
                 if (!view || tab->view() != view || tab->fReaderHTML.empty() || tab->fReaderURL != uri)
                     continue;
-                g_autoptr(GBytes) bytes = g_bytes_new(tab->fReaderHTML.data(), tab->fReaderHTML.size());
+                const auto html = summit::WithReaderLook(tab->fReaderHTML, static_cast<Browser*>(data)->fProfile.readerLook);
+                g_autoptr(GBytes) bytes = g_bytes_new(html.data(), html.size());
                 g_autoptr(GInputStream) stream = g_memory_input_stream_new_from_bytes(bytes);
-                webkit_uri_scheme_request_finish(request, stream, tab->fReaderHTML.size(), "text/html; charset=utf-8");
+                webkit_uri_scheme_request_finish(request, stream, html.size(), "text/html; charset=utf-8");
                 return;
             }
         }
@@ -2451,6 +2526,7 @@ std::string Browser::open(WPEDisplay* display)
     vpnSettingsChanged();
     fAutoFill = std::make_unique<AutoFill>(*this);
     fSinceLastVisit = std::make_unique<SinceLastVisit>(*this);
+    fPageWatches = std::make_unique<PageWatches>(*this);
     fLook = std::make_unique<Look>(*this);
     if (fProfileWritable && !fAutomation && load.error.empty()) {
         std::error_code error;
@@ -2571,6 +2647,14 @@ std::string Browser::open(WPEDisplay* display)
         auto* browser = static_cast<Browser*>(data);
         const char* uri = webkit_uri_scheme_request_get_uri(request);
         std::optional<std::string> builtIn = uri ? browser->fPages->page(uri) : std::nullopt;
+        // The tabs that were cleaned up are not for a private window.
+        if (uri && !strcmp(uri, summit::kArchivePage)) {
+            WebKitWebView* view = webkit_uri_scheme_request_get_web_view(request);
+            for (auto& window : browser->fWindows)
+                for (auto& tab : window->tabs())
+                    if (tab->fView == view && tab->unrecorded())
+                        builtIn.reset();
+        }
         // The Tor page (#556), only in a Tor window's tab (its buttons' token).
         if (uri && !strcmp(uri, kTorPageURL)) {
             builtIn.reset();
@@ -2609,7 +2693,12 @@ std::string Browser::open(WPEDisplay* display)
     webkit_web_context_set_spell_checking_enabled(fContext, fProfile.spellChecking);
     webkit_web_context_set_preferred_languages(fContext, systemLanguages().data());
 
+    if (fProfileWritable)
+        setAsideUnreadableContainers();
     loadContainers();
+    // What containers left that were deleted by an older version.
+    if (const auto list = fProfileWritable ? sincelastvisit::ReadContainerList(fDataDir / "containers" / "containers.json") : std::nullopt)
+        forgetContainers([&](uint32_t id) { return list->Gone(id); });
     openContainerHistories();
     resolveContainerRules();
     fTabCards = std::make_unique<TabCards>(*this);
@@ -2653,6 +2742,18 @@ std::string Browser::open(WPEDisplay* display)
     if (!fGivenUpText.empty() && !fAutomation)
         g_timeout_add_seconds(3, [](gpointer) -> gboolean {
             return sShared && !sShared->sayWhatWasGivenUp() ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+        }, nullptr);
+    // Once: the next start finds a list that can be read.
+    if (!fContainersKeptAs.empty())
+        g_timeout_add_seconds(3, [](gpointer) -> gboolean {
+            if (!sShared)
+                return G_SOURCE_REMOVE;
+            for (auto& window : sShared->fWindows)
+                if (window->delegate() && window->delegate()->windowIsActive() && !window->pageFullscreen()) {
+                    window->delegate()->notice("The list of containers could not be read; the file is kept as " + std::exchange(sShared->fContainersKeptAs, { }));
+                    return G_SOURCE_REMOVE;
+                }
+            return G_SOURCE_CONTINUE;
         }, nullptr);
     // Not over a test's or a script's pages.
     if (!fAutomation)
@@ -2715,6 +2816,11 @@ Browser::~Browser()
 void Browser::watchSessionDownloads(WebKitNetworkSession* session)
 {
     g_signal_connect(session, "download-started", G_CALLBACK((+[](WebKitNetworkSession* session, WebKitDownload* download, Browser* browser) {
+        // A page that is only looked at downloads nothing (#1376).
+        if (browser->fPageWatches && browser->fPageWatches->isHidden(webkit_download_get_web_view(download))) {
+            CancelDownload(download);
+            return;
+        }
         if (auto* file = Browser::fileOf(download); !(file && file->again) && browser->holdDownload(download)) {
             CancelDownload(download);
             return;
@@ -3085,6 +3191,35 @@ std::string Browser::containerColorCode(const std::string& color)
     return found != codes.end() ? found->second : "#37adff";
 }
 
+void Browser::setAsideUnreadableContainers()
+{
+    const auto unreadable = [](const std::filesystem::path& path) {
+        const int file = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+        if (file < 0)
+            return errno != ENOENT;
+        char part[4096];
+        ssize_t count;
+        while ((count = ::read(file, part, sizeof(part))) > 0 || (count < 0 && errno == EINTR)) { }
+        ::close(file);
+        return count < 0;
+    };
+    for (const char* name : { "containers.json.good", "containers.json" }) {
+        const auto path = fDataDir / "containers" / name;
+        if (!unreadable(path))
+            continue;
+        auto aside = path;
+        aside += ".unreadable";
+        // Not over one from before.
+        std::error_code error;
+        for (int i = 2; i < 100 && std::filesystem::exists(std::filesystem::symlink_status(aside, error)); ++i)
+            aside = path.string() + ".unreadable-" + std::to_string(i);
+        std::filesystem::rename(path, aside, error);
+        g_warning("Summit: containers: could not read %s%s", log::Plain(name), error ? ", nor give it another name" : "");
+        if (!error && !std::strcmp(name, "containers.json"))
+            fContainersKeptAs = aside.filename().string();
+    }
+}
+
 void Browser::loadContainers()
 {
     // air/OS's list format (ContextualIdentitiesHaiku): {"next", "identities":
@@ -3094,10 +3229,11 @@ void Browser::loadContainers()
     if (const char* off = g_getenv("SUMMIT_CONTAINERS"); off && !strcmp(off, "0"))
         return;
     const auto read = [](const std::filesystem::path& path) {
-        std::string text;
+        // Unlike an iterator, << does not throw where reading fails (#1381).
+        std::ostringstream text;
         if (std::ifstream in(path, std::ios::binary); in)
-            text.assign(std::istreambuf_iterator<char>(in), { });
-        auto list = nlohmann::json::parse(text, nullptr, false);
+            text << in.rdbuf();
+        auto list = nlohmann::json::parse(text.str(), nullptr, false);
         return list.is_object() && list.contains("identities") && list["identities"].is_array() ? list : nlohmann::json();
     };
     // The engine keeps the last good list beside it (#1056). It alone writes
@@ -3127,7 +3263,10 @@ void Browser::loadContainers()
 void Browser::containersChanged(const std::string& event, uint32_t container)
 {
     // The engine wrote the list (ContextualIdentitiesHaiku): read it again.
+    const auto before = containerNames();
     loadContainers();
+    if (summit::NoteContainerNames(fProfile.earlierContainerNames, before, containerNames()))
+        saveSoon();
     if (event == "removed") {
         // Firefox closes a removed container's tabs; its data went with it.
         for (auto& window : windows()) {
@@ -3156,6 +3295,8 @@ void Browser::containersChanged(const std::string& event, uint32_t container)
         if (window->delegate())
             window->delegate()->containersChanged();
         for (auto& tab : window->tabs()) {
+            if (tab->fView)
+                findContainerAgain(*tab);
             if (tab->fContainer == container)
                 changed(*tab, TitleChanged);
         }
@@ -3289,13 +3430,13 @@ std::string Browser::homeUrl() const
     return fProfile.homeURL.empty() ? "about:blank" : fProfile.homeURL;
 }
 
-void Browser::saveProfile()
+void Browser::saveProfile(bool removal)
 {
     if (!fProfileWritable)
         return;
     if (fQuitNote)
         fQuitNote->Keep(fProfile);
-    fWriter.Schedule(fProfile, fProfilePath);
+    fWriter.Schedule(fProfile, fProfilePath, removal);
 }
 
 void Browser::saveAndScrub(std::function<void(summit::Profile&)> removal, std::optional<int64_t> historySince)
@@ -3808,9 +3949,13 @@ void Browser::saveSession()
                 page.tabName = tab->fName;
                 page.tabIcon = tab->fChosenIcon;
             }
+            page.byForgetting = !tab->fOtr && tab->fByForgetting.Quiet();
             session.tabs.push_back(page);
             session.containers.push_back(tab->fContainer);
-            session.lastUsed.push_back(tab->fLastUsed);
+            // 0: no page has come from that address yet.
+            // A missing container's tab is as it was: it can come back.
+            session.lastUsed.push_back(tab->containerMissing() ? (tab->fAwaitsAnswer ? 0 : tab->fLastUsed)
+                    : tab->answered() && tab->closedURL() == tab->restorableURL() ? tab->fLastUsed : 0);
             if (row.get() == window->selected())
                 session.selected = session.tabs.size() - 1;
             if (tab->fPinned) {
@@ -3884,6 +4029,7 @@ void Browser::serviceSync()
         placePins();
         fProfile.ApplySearchSettings();
         applySettings();
+        applyReaderLook();
         applyCrossSiteCookies();
         resolveContainerRules();
         refreshSpaces();
@@ -3977,6 +4123,8 @@ void Browser::quit()
 {
     // A temporary container's closed tabs are not reopened in a later run,
     // outside it (#634).
+    if (fPageWatches)
+        fPageWatches->interrupted();
     if (!fQuitting)
         dropClosedTabs([this](uint32_t container, int64_t) { return isTemporaryContainer(container); });
     for (guint* source : { &fTemporaryCheck, &fClosedTemporaryExpiry })
@@ -4064,6 +4212,13 @@ Window& Browser::newWindow(bool isPrivate, WindowDelegate* delegate, bool tor)
     return *fWindows.back();
 }
 
+void Browser::windowLeft(Window& window)
+{
+    window.fLastFocused = summit::TabUseNow();
+    if (window.fSmall)
+        scheduleSmallWindows();
+}
+
 void Browser::windowFocused(Window& window)
 {
     window.setAttention(false);
@@ -4104,6 +4259,7 @@ void Browser::tabsChanged()
     // The clean-up's timers follow the tabs (#633).
     for (auto& window : fWindows)
         window->scheduleCleanUp();
+    scheduleSmallWindows();
     if (fSiteForgetting && !fQuitting)
         fSiteForgetting->look();
     // The last off the record tab may have closed.
@@ -4130,7 +4286,7 @@ void Browser::closeWindow(Window& window)
         std::vector<summit::PageRecord> pages;
         std::vector<uint32_t> containers;
         for (auto& tab : window.tabs()) {
-            if (!tab->unrecorded() && !window.needsNoTab(*tab)) {
+            if (!tab->unrecorded() && tab->answered() && !window.needsNoTab(*tab) && !containerGone(tab->fContainer)) {
                 pages.push_back(closedPage(*tab));
                 auto place = window.closedPlace(*tab);
                 place.selected = tab.get() == window.selected();
@@ -4481,6 +4637,24 @@ template<typename Step> static void StepIn(summit::PageAddress& address, Step&& 
     step();
 }
 
+summit::TabRecord Tab::mayRecord() const
+{
+    return summit::RecordOf(unrecorded(), !answered(), true, Browser::shared().hasOwnHistory(fContainer), fUrl);
+}
+
+bool Tab::answered() const
+{
+    const bool web = !g_ascii_strncasecmp(fUrl.c_str(), "http://", 7) || !g_ascii_strncasecmp(fUrl.c_str(), "https://", 8);
+    return fOtrPrompt.empty() && (!fAwaitsAnswer || !web) && !containerMissing();
+}
+
+const std::string& Tab::closedURL() const
+{
+    if (!entering() || !showsPage())
+        return restorableURL();
+    return !fReaderURL.empty() && fUrl == fReaderURL ? fReaderSource : fUrl;
+}
+
 unsigned Browser::takeAddress(Tab& tab, const std::string& url)
 {
     if (tab.fUrl == url)
@@ -4577,7 +4751,26 @@ void Browser::navigate(Tab& tab, const std::string& url, bool entered)
 {
     if (url.empty())
         return;
+    tab.fByForgetting.Starts(true);
     fTypedRedirects.Closed(static_cast<int64_t>(tab.fId));
+    // Another address is a page of no container; the same one has its question.
+    bool asked = false;
+    if (tab.containerMissing()) {
+        if (url == tab.fUrl) {
+            reload(tab);
+            return;
+        }
+        // A pin keeps its question, so that it never goes back to its page unasked.
+        if (tab.fPinned) {
+            tab.window().newTab(url, true);
+            return;
+        }
+        asked = tab.fView;
+        destroyPage(tab, false);
+        tab.fSafetyToken.clear();
+        tab.fSafetyURL.clear();
+        tab.fContainer = 0;
+    }
     // The privacy self-test (#473): its server's first page in place of the
     // address, as on air/OS (a redirect would give the test a referrer).
     if (url == summit::privacytest::kPage) {
@@ -4608,8 +4801,10 @@ void Browser::navigate(Tab& tab, const std::string& url, bool entered)
         fExtensions->preparePage(std::string());
     // The page's address stays the tab's until the next one shows.
     const bool keepsPage = tab.fView && extensionPage == tab.fExtensionPage && tab.fAddress.HasPage();
-    if (!keepsPage)
+    if (!keepsPage) {
         tab.fUrl = url;
+        tab.fAwaitsAnswer = true;
+    }
     if (tab.fState) {
         webkit_web_view_session_state_unref(tab.fState);
         tab.fState = nullptr;
@@ -4621,7 +4816,7 @@ void Browser::navigate(Tab& tab, const std::string& url, bool entered)
         // An extension's page and a web page need pages made for them.
         destroyPage(tab, false);
         createPage(tab);
-    } else if (&tab == tab.window().selected())
+    } else if (asked || &tab == tab.window().selected())
         ensurePage(tab);
     changed(tab, AddressChanged);
 }
@@ -4708,6 +4903,16 @@ WebKitWebView* Browser::makeView(bool isPrivate, bool tor, uint32_t container, W
     // session (a private or Tor window's too) lived until quitting (#515).
     if (g_object_is_floating(view))
         g_object_ref_sink(view);
+    return view;
+}
+
+WebKitWebView* Browser::makeHiddenView(uint32_t container, const std::string& url)
+{
+    if (fExtensions)
+        fExtensions->preparePage(std::string());
+    auto* view = makeView(false, false, container, nullptr, false);
+    if (siteScriptsOff(url))
+        webkit_web_view_set_settings(view, settings(true, false));
     return view;
 }
 
@@ -5555,6 +5760,9 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
 {
     if (tab.mirror()) return;
     tab.fImported = 0;
+    // Answered for the pin in another window, or its container is there again.
+    if (const auto pin = fProfile.pins.find(tab.fPinID); tab.containerMissing() && pin != fProfile.pins.end() && tab.window().pinsOn())
+        tab.fContainer = summit::ContainerOfPinTab(tab.fContainer, true, pin->second, containerOfPin(pin->first));
     WebKitWebView* view;
     if (related) {
         WebKitWebsitePolicies* policies = websitePolicies(tab.isTor());
@@ -5612,6 +5820,11 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
     applyZoom(tab);
     if (related)
         return;
+    if (tab.containerMissing()) {
+        askAboutContainer(tab);
+        tabsChanged();
+        return;
+    }
     if (tab.fState) {
         webkit_web_view_restore_session_state(view, tab.fState);
         webkit_web_view_session_state_unref(tab.fState);
@@ -5656,7 +5869,7 @@ void Browser::destroyPage(Tab& tab, bool keepState)
     if (!view)
         return;
     dropFormQuestion(tab);
-    if (keepState)
+    if (keepState && !tab.containerMissing()) // (Its own is still there.)
         tab.fState = tab.fUnsentForm ? webkit_web_view_session_state_ref(tab.fUnsentForm.get()) : webkit_web_view_get_session_state(view);
     tab.fUnsentForm = nullptr;
     tab.fFormRefused = tab.fUnsentFormComes = false;
@@ -5696,7 +5909,7 @@ std::string Tab::sessionState() const
     if (unrecorded())
         return {};
     WebKitWebViewSessionState* state = fView && fUnsentForm ? webkit_web_view_session_state_ref(fUnsentForm.get())
-        : fView ? webkit_web_view_get_session_state(fView)
+        : fView && !containerMissing() ? webkit_web_view_get_session_state(fView)
         : fState ? webkit_web_view_session_state_ref(fState) : nullptr;
     if (!state)
         return {};
@@ -5778,11 +5991,19 @@ void Browser::restoreTab(Tab& tab, const summit::WindowSession& saved, size_t in
         tab.fPinTitle = saved.PinTitle(index);
         if (index < saved.pinIDs.size())
             tab.fPinID = saved.pinIDs[index];
+        // (An older version opened it without its container.)
+        if (const auto pin = fProfile.pins.find(tab.fPinID); pin != fProfile.pins.end() && tab.window().pinsOn())
+            tab.fContainer = summit::ContainerOfPinTab(tab.fContainer, tab.containerMissing(), pin->second, containerOfPin(pin->first));
     }
-    if (index < saved.tabs.size())
+    if (index < saved.tabs.size()) {
         restoreName(tab, saved.tabs[index]);
+        if (saved.tabs[index].byForgetting)
+            tab.fByForgetting.Begin();
+    }
     if (index < saved.lastUsed.size() && saved.lastUsed[index] > 0)
         tab.fLastUsed = saved.lastUsed[index];
+    // (0: none, as for a tab whose site had not answered.)
+    tab.fAwaitsAnswer = index >= saved.pinned && (index >= saved.lastUsed.size() || !saved.lastUsed[index]);
 }
 
 void Browser::tabPreferencesChanged()
@@ -5797,20 +6018,43 @@ void Browser::tabPreferencesChanged()
     saveSoon();
 }
 
-void Browser::reopenCleaned(Window& window, std::optional<size_t> index)
+std::vector<std::pair<std::string, std::string>> Browser::cleanedMenu() const
 {
-    auto& cleaned = fProfile.recentlyCleaned;
-    if (window.isPrivate() || (index && *index >= cleaned.size()) || cleaned.empty())
+    std::vector<std::pair<std::string, std::string>> rows;
+    const auto& cleaned = fProfile.recentlyCleaned;
+    for (auto page = cleaned.rbegin(); page != cleaned.rend() && rows.size() < 30; ++page)
+        if (summit::spacelock::MayShow(fProfile, *page))
+            rows.push_back({ summit::ArchiveID(*page), page->title.empty() ? page->url : page->title });
+    return rows;
+}
+
+void Browser::reopenCleaned(Window& window, const std::string& id)
+{
+    if (window.isPrivate() || window.fClosing)
         return;
-    std::vector<summit::PageRecord> pages;
-    if (index) {
-        pages.push_back(cleaned[*index]);
-        cleaned.erase(cleaned.begin() + *index);
-    } else
-        pages = std::exchange(cleaned, {});
-    // Newest first, the first of them shown.
-    for (auto it = pages.rbegin(); it != pages.rend(); ++it)
-        openTab(window, it->url, it == pages.rbegin(), 0, 0, it->sessionState);
+    const auto page = fProfile.TakeCleanedTab(id);
+    if (!page)
+        return;
+    std::vector<summit::PageRecord> kept { *page };
+    dropOfGoneContainers(kept, &window);
+    if (kept.empty()) {
+        fPages->refresh(summit::kArchivePage);
+        saveSoon();
+        return;
+    }
+    // In its container, and in its space when that is still there.
+    const auto place = page->closedPlace;
+    const bool placed = window.spacesOn() && place && summit::HasSpace(fSpaces, place->space);
+    Tab& tab = openTab(window, page->url, false, 0, summit::ContainerOf(*page), page->sessionState);
+    tab.fAwaitsAnswer = false;
+    if (placed && tab.fSpace != place->space) {
+        tab.fSpace = place->space;
+        window.fStripChanged = true;
+    }
+    window.select(tab);
+    if (window.fStripChanged)
+        window.stripChanged();
+    fPages->refresh(summit::kArchivePage);
     saveSoon();
 }
 
@@ -5828,7 +6072,7 @@ bool Browser::transferTab(Tab& tab, Window& target, size_t index)
         }
         return false;
     }
-    if (source.fPrivate != target.fPrivate || source.fTor != target.fTor || target.fClosing || source.fClosing)
+    if ((!mayShow(tab) && !target.fGroupsBusy) || source.fPrivate != target.fPrivate || source.fTor != target.fTor || target.fClosing || source.fClosing)
         return false;
     auto position = source.indexOf(tab);
     if (!position)
@@ -5927,7 +6171,14 @@ void Browser::recordClosed(std::vector<summit::PageRecord> tabs, bool window, si
 
 std::optional<ClosedSession> Browser::takeClosed(uint64_t id)
 {
-    auto taken = fProfile.TakeClosedSession(id ? std::to_string(id) : std::string());
+    // (A tab of a closed window has a number of its own.)
+    if (!id)
+        return lastClosed();
+    for (const auto& session : fProfile.closedSessions)
+        if (!summit::spacelock::MayShow(fProfile, session)
+            && (session.id == id || std::any_of(session.tabs.begin(), session.tabs.end(), [&](const auto& tab) { return tab.closedWindowTabID == id; })))
+            return std::nullopt;
+    auto taken = fProfile.TakeClosedSession(std::to_string(id));
     if (!taken) return std::nullopt;
     saveSoon();
     if (fExtensions)
@@ -5935,8 +6186,11 @@ std::optional<ClosedSession> Browser::takeClosed(uint64_t id)
     return taken;
 }
 
-std::vector<Tab*> Browser::reopen(const ClosedSession& session, Window* window)
+std::vector<Tab*> Browser::reopen(ClosedSession session, Window* window)
 {
+    dropOfGoneContainers(session.tabs, window);
+    if (session.tabs.empty())
+        return { };
     if (session.window) {
         Window* made = newNormalWindow();
         if (!made)
@@ -5949,8 +6203,9 @@ std::vector<Tab*> Browser::reopen(const ClosedSession& session, Window* window)
         for (auto& page : session.tabs) {
             if (page.closedPlace && page.closedPlace->selected)
                 selected = tabs.size();
-            // In its container again (#634), unless that is gone.
+            // In its container again (#634).
             tabs.push_back(&made->newTab(page.url, false, nullptr, 0, closedContainer(page.closedWindowTabID), page.title, page.sessionState));
+            tabs.back()->fAwaitsAnswer = false;
             restoreName(*tabs.back(), page);
             if (page.closedPlace)
                 made->restorePlace(*tabs.back(), *page.closedPlace, tabs.size() - 1);
@@ -5973,6 +6228,7 @@ std::vector<Tab*> Browser::reopen(const ClosedSession& session, Window* window)
     if (!window || session.tabs.empty())
         return { };
     Tab& tab = openTab(*window, session.tabs.front().url, true, 0, closedContainer(session.id), session.tabs.front().sessionState);
+    tab.fAwaitsAnswer = false;
     restoreName(tab, session.tabs.front());
     StripChange quiet(*window, {});
     if (const auto& place = session.tabs.front().closedPlace)
@@ -6230,7 +6486,13 @@ void Browser::reload(Tab& tab, bool bypassCache, summit::LoadStart start)
         ensurePage(tab);
         return;
     }
+    if (tab.containerMissing()) {
+        if (!findContainerAgain(tab))
+            askAboutContainer(tab);
+        return;
+    }
     tab.fLoadStart = start;
+    tab.fByForgetting.Starts(start != summit::LoadStart::Summit);
     // A tab that shows that its form was not sent again (#912).
     if (tab.fUnsentForm) {
         resendForm(tab);
@@ -6286,6 +6548,7 @@ void Browser::stop(Tab& tab)
 void Browser::goBack(Tab& tab, summit::LoadStart start)
 {
     tab.fLoadStart = start;
+    tab.fByForgetting.Starts(start != summit::LoadStart::Summit);
     if (tab.fView && webkit_web_view_can_go_back(tab.fView))
         StepIn(tab.fAddress, [&] { webkit_web_view_go_back(tab.fView); });
 }
@@ -6293,6 +6556,7 @@ void Browser::goBack(Tab& tab, summit::LoadStart start)
 void Browser::goForward(Tab& tab, summit::LoadStart start)
 {
     tab.fLoadStart = start;
+    tab.fByForgetting.Starts(start != summit::LoadStart::Summit);
     if (tab.fView && webkit_web_view_can_go_forward(tab.fView))
         StepIn(tab.fAddress, [&] { webkit_web_view_go_forward(tab.fView); });
 }
@@ -6320,6 +6584,7 @@ void Browser::goToHistoryOffset(Tab& tab, int offset)
     if (!tab.fView || !offset)
         return;
     tab.fLoadStart = summit::LoadStart::Person;
+    tab.fByForgetting.Starts(true);
     if (auto* item = webkit_back_forward_list_get_nth_item(webkit_web_view_get_back_forward_list(tab.fView), offset))
         StepIn(tab.fAddress, [&] { webkit_web_view_go_to_back_forward_list_item(tab.fView, item); });
 }
@@ -6622,6 +6887,17 @@ void Browser::setVerticalTabsCollapsed(bool collapsed)
         if (window->fDelegate)
             window->fDelegate->windowChromeChanged();
     }
+}
+
+void Browser::setSidebarOnRight(bool right)
+{
+    if (sidebarOnRight() == right)
+        return;
+    fProfile.sidebarSide = right ? "right" : "left";
+    saveSoon();
+    for (auto& window : fWindows)
+        if (window->fDelegate)
+            window->fDelegate->windowChromeChanged();
 }
 
 void Browser::setAddressInSidebar(bool on)
@@ -7924,6 +8200,7 @@ void Browser::noteUserGesture(WPEView* view)
     for (auto& window : fWindows) {
         for (auto& tab : window->tabs()) {
             if (tab->fView && !tab->unrecorded() && webkit_web_view_get_wpe_view(tab->fView) == view) {
+                tab->fByForgetting.Used();
                 fProtections->interacted(tab->fUrl);
                 return;
             }
@@ -8253,6 +8530,10 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
         openInTorWindow(std::exchange(tab.fBlockedOnion, std::string()));
         if (webkit_web_view_can_go_back(tab.fView))
             StepIn(tab.fAddress, [&] { webkit_web_view_go_back(tab.fView); });
+    } else if (action == "container-open" && tab.containerMissing()) {
+        openWithoutContainer(tab);
+    } else if (action == "container-close" && tab.containerMissing()) {
+        tab.window().closeTabs({ tab.id() });
     } else if (action == "otr-visit" && tab.fOtrPrompt == url) {
         // Off the record (#345): the page in a session of its own.
         startOffTheRecord(tab, url);
@@ -9185,7 +9466,9 @@ void Browser::configurePage(Tab& tab)
             break;
         case WEBKIT_LOAD_COMMITTED: {
             // The page that shows from now on.
+            const bool answered = tab->answered();
             tab->fCommitted = true;
+            tab->fAwaitsAnswer = false;
             tab->fNetworkAnswers.clear();
             tab->fRefused.clear();
             if (browser.fExtensions)
@@ -9237,6 +9520,11 @@ void Browser::configurePage(Tab& tab)
                 tab->fSafetyList.clear();
                 tab->fOtrPrompt.clear();
             }
+            // The clean-up passed over it until now.
+            if (answered != tab->answered()) {
+                tab->window().scheduleCleanUp();
+                browser.scheduleSmallWindows();
+            }
             GTlsCertificate* certificate = nullptr;
             GTlsCertificateFlags errors = static_cast<GTlsCertificateFlags>(0);
             tab->fSecure = webkit_web_view_get_tls_info(view, &certificate, &errors) && !errors;
@@ -9275,7 +9563,7 @@ void Browser::configurePage(Tab& tab)
             const char* uri = tab->fUrl.c_str();
             // Not Safe Browsing's warning (#483) for a listed page, nor a page
             // that says why another did not open.
-            if (showed && !tab->fErrorPage && !tab->unrecorded() && g_str_has_prefix(uri, "http") && (tab->fSafetyToken.empty() || tab->fSafetyURL != uri)) {
+            if (showed && !tab->fErrorPage && !tab->unrecorded() && !tab->fByForgetting.Quiet() && g_str_has_prefix(uri, "http") && (tab->fSafetyToken.empty() || tab->fSafetyURL != uri)) {
                 summit::PageRecord page;
                 page.url = uri;
                 if (tab->fHTTPStatus < 400) page.title = tab->fTitle;
@@ -9400,6 +9688,9 @@ void Browser::configurePage(Tab& tab)
     }));
     connect("notify::page-icons", G_CALLBACK(+[](WebKitWebView*, GParamSpec*, Tab* tab) {
         Browser::shared().updateIcon(*tab);
+        // The engine's store has the page's address beside it.
+        if (!tab->fIcon.empty() && tab->fByForgetting.Quiet() && !tab->unrecorded())
+            Browser::shared().clearSiteIcons();
         Browser::shared().changed(*tab, IconChanged);
     }));
     WatchPlayerPicture(tab.fView);
@@ -9785,6 +10076,7 @@ void Browser::configurePage(Tab& tab)
                 // unless this is the same step again. A step back first looks
                 // for a kept copy, with a POST that is not sent.
                 const auto kind = webkit_navigation_action_get_navigation_type(action);
+                tab->fByForgetting.Starts(webkit_navigation_action_is_user_gesture(action), webkit_navigation_action_is_redirect(action));
                 const bool again = tab->fPostPending && (kind == WEBKIT_NAVIGATION_TYPE_BACK_FORWARD || kind == WEBKIT_NAVIGATION_TYPE_FORM_RESUBMITTED);
                 if (tab->fFormQuestion && !(again && target && tab->fFormQuestion->mainFrame && tab->fFormQuestion->url == target))
                     Browser::shared().dropFormQuestion(*tab);
@@ -10733,6 +11025,8 @@ void Browser::forgetSite(const std::string& site, std::shared_ptr<Clearing> left
     // Its data goes, and its tabs load again once that is done
     // (SiteStopping.cpp).
     forgetSitePages(site, left);
+    for (auto& window : fWindowsToRestore)
+        summit::MarkForgotten(window, site);
     // Its history and everything the profile keeps about it, also in the
     // profile's backup copies; certificate exceptions too.
     // Shields and the like are kept by host: those of all its hosts go.

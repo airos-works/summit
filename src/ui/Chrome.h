@@ -132,6 +132,10 @@ public:
     // where its menu goes, and "button", the button's screen frame) to the
     // window instead of clicking: the Back and Forward buttons' history menus.
     void SetMenuMessage(const BMessage& message) { fMenuMessage = message; }
+    // A middle click or Command and a click send the button's message with
+    // "new_tab", and with "front" while Shift is down (#1370).
+    void SetOpensTab() { fOpensTab = true; }
+    status_t Invoke(BMessage* message = nullptr) override;
     void MouseDown(BPoint where) override;
     void MouseUp(BPoint where) override;
     void MessageReceived(BMessage* message) override;
@@ -151,6 +155,9 @@ private:
     bool fHover = false;
     bool fPressed = false;
     bool fAlert = false;
+    bool fOpensTab = false;
+    // The middle button was pressed on it.
+    bool fMiddle = false;
 };
 // The page's zoom, shown in the toolbar while it is not 100%; clicking it
 // resets the zoom, as in Firefox.
@@ -258,6 +265,9 @@ struct StripTab {
     // The profile's pins (#1030): a favorite, or a pin of the space, which in
     // the sidebar is a row (PinRowLabel).
     bool favorite = false, pinRow = false;
+    // At another page than its pin's: a "/" after its icon, and a click on the
+    // icon of a row goes back (#1357).
+    bool leftPin = false;
     // Off the record: it cannot become one of them.
     bool visit = false;
     // The tiling it is a tile of (#336), 0 for none, and whether that tiling
@@ -287,7 +297,7 @@ struct StripTab {
             && cellBottom == other.cellBottom && cellRows == other.cellRows
             && capturing == other.capturing && dialog == other.dialog && pinned == other.pinned && audio == other.audio && url == other.url
             && container == other.container && containerName == other.containerName && group == other.group && pinFolder == other.pinFolder
-            && favorite == other.favorite && pinRow == other.pinRow
+            && favorite == other.favorite && pinRow == other.pinRow && leftPin == other.leftPin
             && containerColor.red == other.containerColor.red && containerColor.green == other.containerColor.green
             && containerColor.blue == other.containerColor.blue && containerColor.alpha == other.containerColor.alpha;
     }
@@ -436,6 +446,9 @@ public:
     void SetVertical(bool, bool collapsed = false);
     // The expanded sidebar's width in points at 100 % (0: the default).
     void SetSidebarWidth(int points);
+    // On the right of the window: its edge is the left one (#1378).
+    void SetRight(bool right);
+    bool Right() const { return fRight; }
     // The sidebar is no narrower than this, in pixels (0: than its own least).
     void SetMinimumWidth(float width);
     // The bookmarks bar's folder for the sidebar (null: no bookmarks there).
@@ -454,6 +467,9 @@ public:
     // A tab's place in the strip (its cell in a tiling's entry), invalid
     // when it is not in sight. For testing drags (MCP strip_drag).
     BRect TabFrame(int64 id) const;
+    // The row of a folder of pins, brought into sight with the focus on it.
+    // False when the strip shows no rows.
+    bool ShowPinFolder(int64 folder);
     bool Vertical() const { return fVertical; }
     // The window shows a card for the tab under the pointer (#713).
     void SetHoverCards(bool on) { fHoverCards = on; }
@@ -510,6 +526,7 @@ private:
     float MaximumSidebarWidth() const { return std::ceil(480 * Scale()); }
     float CollapseWidth() const { return std::ceil(120 * Scale()); }
     int fSidebarPoints = 0;
+    bool fRight = false;
     std::shared_ptr<const BookmarkButton> fBookmarks;
     const std::shared_ptr<std::atomic<bool>>* fMenusCancelled = nullptr;
     // The sidebar's bookmarks (none without a bookmarks folder).
@@ -604,6 +621,16 @@ private:
     bool fPinsOn = false;
     PinTarget fPinTarget;
     int64 fDragFolder = 0;
+    // The mark of a space that the drag is over (#1360), or -1. After a
+    // moment that space is shown, and the drag goes on there: fDragAway is
+    // what is dragged when it is not in that space.
+    int32 fDropSpace = -1;
+    bool fDragShowed = false;
+    std::optional<StripTab> fDragAway;
+    std::unique_ptr<BMessageRunner> fSpaceRunner;
+    const StripTab* Dragged() const;
+    void SetDropSpace(int32 space);
+    bool DropInSpace(BPoint where);
     PinTarget PinTargetAt(BPoint where) const;
     void DrawPinTarget();
     // True: the drag is over the pins, or a pin's, and is dealt with.
@@ -692,6 +719,18 @@ private:
     void ActivateStop(const Stop&, bool stay);
     void ShowStopMenu(const Stop&);
     std::string StopName(const Stop&) const;
+    // A name edited in its row (#1359): a tab's, a pin's or a folder's.
+    class NameEditor;
+    NameEditor* fEditor = nullptr;
+    // Where the row shows its name; invalid where there is no room for one.
+    BRect NameRect(const Stop&) const;
+    // Where a click on a pin's icon counts, in its row.
+    BRect PinIconRect(int32 index) const;
+    // In a dialog where there is no room in the row.
+    void Rename(const Stop&, bool keys);
+    void PlaceEditor();
+    void CloseEditor();
+    void NameTyped(const BMessage&);
     std::string CardCommandName(const MediaCardLabel&, const std::string& command) const;
     void DrawFocus();
     void SayFocus(const Stop&);

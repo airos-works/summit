@@ -1,4 +1,6 @@
 #include "ExtensionAccess.h"
+#include "Browser.h"
+#include "Containers.h"
 #include "Menu.h"
 #include "core/ExtensionArchiveInstall.h"
 #include "core/PrivacyStats.h"
@@ -154,6 +156,8 @@ ExtensionPermissionState extensionPermissionState(const std::string& name)
     };
     static const std::set<std::string> withheld { "debugger", "desktopCapture", "geolocation", "proxy", "tabCapture" };
     if (works.contains(name) || name.starts_with("data_collection:")) return ExtensionPermissionState::Works;
+    // With an engine that has them (#1032).
+    if (name == "contextualIdentities" && Application::shared && Application::shared->containers) return ExtensionPermissionState::Works;
     return withheld.contains(name) ? ExtensionPermissionState::Withheld : ExtensionPermissionState::Missing;
 }
 

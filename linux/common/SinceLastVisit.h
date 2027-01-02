@@ -39,6 +39,7 @@ public:
     void forgetAll();
     void forgetSince(int64_t since);
     void forgetSite(const std::string& site);
+    void forgetContainer(uint32_t container);
     // The pages are site data too (a page's scripts see the marks): what
     // clearing the sites' cookies clears. The sites given, else those
     // visited since (seconds; 0 for all), but not the kept sites'.

@@ -1,5 +1,7 @@
 #include "Browser.h"
 #include "OwnPages.h"
+#include "Containers.h"
+#include "core/ContainerRules.h"
 #include "DeviceTabs.h"
 #include "ExtensionCommands.h"
 #include "Extensions.h"
@@ -9,6 +11,7 @@
 #include "SinceLastVisit.h"
 #include "Sync.h"
 #include "core/CloudSync.h"
+#include "PageWatches.h"
 #include <WebKit/WKArray.h>
 #include <WebKit/WKContextMenuItem.h>
 #include <WebKit/WKHitTestResultRef.h>
@@ -67,6 +70,25 @@ struct Items {
         return item.value("checkable", false) ? WKContextMenuItemCreateAsCheckableAction(tag, name.get(), enabled, item.value("checked", false))
             : WKContextMenuItemCreateAsAction(tag, name.get(), enabled);
     }
+    // Open Link in (#1032): the containers.
+    void containers(const std::string& link)
+    {
+        auto* self = tab.window.app.containers.get();
+        if (!self || tab.window.privateMode) return;
+        auto sub = adopt(WKMutableArrayCreate());
+        auto item = [&](const std::wstring& name, int64_t choice) {
+            Items one { tab, {} };
+            one.add(name.c_str(), [link, choice](Tab& tab) {
+                if (auto& own = tab.window.app.containers) if (auto* opened = own->open(tab.window, choice, link, &tab, false)) opened->placed = true;
+            });
+            WKArrayAppendItem(sub.get(), one.list[0]);
+            WKRelease(one.list[0]);
+        };
+        if (tab.container) item(L"No Container", kNewTabsNoContainer);
+        item(L"New Temporary Container", kNewTabsTemporary);
+        for (const auto& one : self->all()) if (one.id != tab.container) item(wide(DisplayText(one.name, 60)), one.id);
+        list.push_back(WKContextMenuItemCreateAsSubmenu(wkString(L"Open Link in").get(), true, sub.get()));
+    }
     void separator() { list.push_back(WKRetain(WKContextMenuItemSeparatorItem())); }
 };
 
@@ -86,7 +108,8 @@ void linkItems(Items& items, const std::string& link, const std::string& text)
     const bool inPreview = window.preview.tab.get() == &items.tab;
     if (inPreview) return;
     if (!window.compact) items.add(L"Open Link in Split View", [link](Tab& tab) { tab.window.openBeside(tab, link); });
-    if (!window.tor) items.add(L"Open Link in Small Window", [link](Tab& tab) { tab.window.app.openSmall(tab.window.privateMode, link, nullptr, &tab); });
+    if (!window.tor) items.add(L"Open Link in Small Window", [link](Tab& tab) { tab.window.app.openSmall(tab.window.privateMode, link, nullptr, &tab, tab.container); });
+    if (!items.tab.unrecorded()) items.containers(link);
     if (!items.tab.unrecorded()) items.add(L"Add Link to Reading List", [link, text](Tab& tab) { tab.window.app.readingList->add(tab.window, link, text); });
     if (!items.tab.unrecorded()) items.send(link, text);
     items.add(L"Share Link…", [link, text](Tab& tab) { tab.window.shareLink(link, text); });
@@ -141,6 +164,8 @@ void Tab::configureMenu()
                     changes.add(*tracked ? L"Stop Tracking Changes" : L"Track Changes", [tracked = *tracked](Tab& tab) {
                         tab.window.app.sinceLastVisit->command(tracked ? SinceLastVisitUntrack : SinceLastVisitTrack, &tab);
                     });
+                    if (auto* watches = tab.window.app.pageWatches.get(); watches && watches->can(tab))
+                        changes.add(L"Notify Me When This Page Changes…", [](Tab& tab) { tab.window.command(WatchPage); });
                     append(changes.list);
                 }
             }

@@ -4,6 +4,7 @@
 #include "core/Shortcuts.h"
 #include "core/Wording.h"
 #include "TestPosix.h"
+#include <algorithm>
 #include <filesystem>
 #include <nlohmann/json.hpp>
 #include <fstream>
@@ -250,6 +251,43 @@ int main()
         Equal(sc::ShortcutFor(before, "preferences"), "Mod+Option+PageDown", "the user's keys stay");
         Equal(sc::ShortcutFor(before, "next-space"), "", "the new default gives way");
         Equal(sc::ShortcutFor(before, "previous-space"), "Mod+Option+PageUp", "the other default is there");
+    }
+    {
+        // Arc's keys (#1373).
+        Profile::ShortcutSettings mine;
+        sc::Assign(mine, "find", "Mod+D");
+        const auto before = mine;
+        const auto plan = sc::PlanArcPreset(mine, [](std::string_view id) { return id != "capture-area"; });
+        Expect(mine == before, "a plan changes nothing");
+        const auto change = [&](std::string_view id) {
+            for (const auto& each : plan.changes) if (each.id == id) return each.from + " > " + each.to;
+            return std::string();
+        };
+        Equal(change("pin-tab"), " > Mod+D", "a new one");
+        Equal(change("find"), "Mod+D > Mod+F", "the person's own choice is listed");
+        Equal(change("save-page"), "Mod+S > Mod+Shift+S", "moved");
+        Equal(change("save-pdf"), "Mod+Shift+S > ", "one that loses its keys");
+        Equal(change("bookmark"), "", "had none before");
+        Equal(change("new-tab") + change("capture-area"), "", "the same, and what isn't here");
+        for (const auto& each : plan.changes) Equal(sc::ShortcutFor(plan.settings, each.id), each.to, "as listed: " + each.id);
+        for (const auto* command : sc::Editable())
+            if (change(command->id).empty()) Equal(sc::ShortcutFor(plan.settings, command->id), sc::ShortcutFor(before, command->id), "not listed, not changed: " + std::string(command->id));
+#if defined(__HAIKU__)
+        // Control is not the command key there, so none of these can be given.
+        Expect(plan.left.size() == 12 && plan.left[0].id == "split-view" && plan.left[11].id == "space-9", "those with Control are left");
+        for (const auto& each : plan.left) Equal(each.why, "Summit’s shortcuts need the Command key.", "and say why: " + each.id);
+#else
+        Expect(plan.left.size() == 9 && plan.left[0].id == "space-1" && plan.left[0].why == "These keys are kept for Switching Tabs.", "kept keys are named");
+#endif
+        auto clean = plan.settings;
+        sc::Sanitize(clean);
+        Expect(clean == plan.settings && sc::PlanArcPreset(clean, {}).changes.size() == 1, "survives a load; only the one that was left out is new");
+        sc::ResetAll(clean);
+        Expect(clean == Profile::ShortcutSettings(), "Reset All goes back");
+        sc::SetFrontEndKept({ { "Mod+Option+Up", "the system" } });
+        const auto kept = sc::PlanArcPreset({}, {});
+        Expect(std::any_of(kept.left.begin(), kept.left.end(), [](const auto& each) { return each.id == "previous-tab"; }), "the front end's own");
+        sc::SetFrontEndKept({});
     }
     std::filesystem::remove_all(dir);
 

@@ -28,6 +28,24 @@
 
 namespace summit {
 
+// The switch's second sentence, under what is kept apart.
+constexpr const char* kOwnHistoryShared = "Closed tabs and downloads stay in the shared lists. Not synced, and neither are its open tabs.";
+
+// Instead of the page of an open tab whose container is not in the list any
+// more (lost, or deleted by another version): it is never loaded with the
+// profile's cookies unasked. Until the answer the tab keeps its container's
+// number, and is neither synced nor cleaned up. name: the container's, which a
+// pin knows (ContainerOfPin in Pins.h); empty where only the number is known.
+std::string MissingContainerText(const std::string& name = {});
+// Once for all that Open all opens: missing of its pages.
+std::string MissingContainersText(size_t missing, size_t pages);
+constexpr const char* kOpenWithoutContainer = "Open Without Container";
+constexpr const char* kCloseContainerTab = "Close Tab";
+
+// What the question before a container is deleted says; also for the one in
+// docs/webextensions-containers.md, which lists what stays.
+std::string DeleteContainerText(bool ownHistory);
+
 // One owner, which serializes the calls; a thread of its own writes the files.
 class ContainerHistories {
 public:
@@ -64,7 +82,8 @@ public:
     bool Merge(uint32_t container, Profile& profile, FormHistory* forms) const;
 
     // A visit, a title...: change says whether it did anything. Saved soon.
-    bool Change(uint32_t container, const std::function<bool(Profile&)>& change);
+    // removal: it takes out what the copy beside the file is not to keep.
+    bool Change(uint32_t container, const std::function<bool(Profile&)>& change, bool removal = false);
     // A clearing, as Profile::ScrubBackups has it: of one container, or of all.
     // Nothing of what it takes stays in the files either. Values of forms last
     // used from formsSince on go too (0: all; none: they stay).

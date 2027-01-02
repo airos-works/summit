@@ -2,6 +2,7 @@
 // never loaded and has no process. The tab takes it when it loads, and keeps
 // its id for the extensions. docs/extensions.md, "Windows".
 #include "Browser.h"
+#include "Containers.h"
 #include "Extensions.h"
 #include "ExtensionsWin.h"
 
@@ -10,8 +11,10 @@ namespace summit::win {
 void Tab::makePlaceholder()
 {
     if (page || placeholder.page || unrecorded() || window.closing || !window.app.extensions) return;
+    // A page of its container: extensions ask for its cookies by it.
+    if (container && !(window.app.containers && window.app.containers->store(container))) return;
     window.app.extensions->prepare({});
-    const auto config = window.app.configuration(false, false, nullptr);
+    const auto config = window.app.configuration(false, false, nullptr, container);
     placeholder.view = adopt(WKViewCreate(RECT {}, config.get(), window.hwnd));
     placeholder.child = WKViewGetWindow(placeholder.view.get());
     placeholder.page = WKViewGetPage(placeholder.view.get());

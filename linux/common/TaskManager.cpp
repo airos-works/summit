@@ -120,7 +120,9 @@ Snapshot Take(Browser& browser)
             entry.id = TabName(*window, *tab);
             // A private window's or off-the-record tab is named, never shown.
             entry.privateWindow = tab->unrecorded();
-            if (!entry.privateWindow) {
+            if (!entry.privateWindow && !browser.mayShow(*tab))
+                entry.title = "A page of a locked space";
+            else if (!entry.privateWindow) {
                 entry.title = tab->title();
                 entry.url = tab->url();
             }

@@ -6,7 +6,12 @@
 // answer. This is the folder, the request, the reading of the answer and the
 // schedule; the front end makes the request. docs/live-folders.md.
 //
-// How a front end uses it:
+// A folder of a feed (#1368) shows the newest posts of a feed that Summit
+// follows. It asks nothing of anybody: no request, no Due(), no switch of
+// Summit's own connections. Call ReadFeed() when the folder is shown and when
+// the feeds were refreshed.
+//
+// How a front end uses the others:
 //  - Every 30 s and when a window is shown: for each folder with Due(...),
 //    a GET of RequestURL(folder) with "Accept: application/json" and the
 //    cookies the default profile's (or the folder's container's) store has
@@ -23,9 +28,10 @@
 #include <string_view>
 #include <vector>
 
+namespace summit { class FeedStore; }
 namespace summit::live {
 
-enum class Service { GitHub, GitLab };
+enum class Service { GitHub, GitLab, Feed };
 enum class Kind { Pulls, Issues };
 enum class List { Mine, Reviews, Assigned, Query };
 
@@ -39,7 +45,10 @@ struct Folder {
     List list = List::Mine;
     // List::Query. GitHub: its search language ("repo:owner/name label:bug").
     // GitLab: a project ("group/name"), its open ones.
+    // Feed: the feed's id in the FeedStore (with List::Query).
     std::string query;
+    // Pulls: without drafts.
+    bool hideDrafts = false;
     // Where it shows: a space's id, empty for every one; and collapsed.
     std::string space;
     bool collapsed = false;
@@ -51,6 +60,7 @@ std::string DefaultName(const Folder&); // "My Pull Requests", "Reviews for Me".
 // Why it cannot be saved, in words; empty when it can.
 std::string Problem(const Folder&);
 Folder Cleaned(Folder);
+// Empty for a feed's.
 std::string RequestURL(const Folder&);
 // The page with the whole list, for the folder's menu and signing in.
 std::string PageURL(const Folder&);
@@ -58,12 +68,13 @@ std::string PageURL(const Folder&);
 struct Row {
     std::string url, title;
     std::string place;  // "owner/name #12"
-    enum class State { Open, Draft, Merged, Closed } state = State::Open;
+    enum class State { Open, Draft, Merged, Closed, Post } state = State::Open;
     std::string author;
     int comments = 0;
     bool operator==(const Row&) const = default;
 };
-const char* StateName(Row::State);
+const char* StateName(Row::State); // empty for a post
+
 
 struct State {
     enum class Status { Never, Listed, SignedOut, Refused, Failed } status = Status::Never;
@@ -84,7 +95,17 @@ bool Due(const State&, bool visible, int64_t now, bool manual = false);
 void Read(const Folder&, State&, int status, std::string_view body, int64_t now);
 void Failed(State&, int64_t now); // no answer
 
+// A feed's folder: its newest posts. Status::Failed when it isn't followed.
+void ReadFeed(const Folder&, State&, const FeedStore&);
+Folder FeedFolder(const std::string& id, const std::string& feed);
+// The folder's own name, or the feed's title; the store may be null.
+std::string FolderName(const Folder&, const FeedStore*);
+
+// In the profile: what versions before #1368 know, and the rest under names of
+// its own, which they carry along.
 nlohmann::json ToJson(const std::vector<Folder>&);
-std::vector<Folder> FromJson(const nlohmann::json&);
+nlohmann::json FeedFoldersJson(const std::vector<Folder>&);
+nlohmann::json HiddenDraftsJson(const std::vector<Folder>&);
+std::vector<Folder> FromJson(const nlohmann::json&, const nlohmann::json& feeds = {}, const nlohmann::json& drafts = {});
 
 } // namespace summit::live

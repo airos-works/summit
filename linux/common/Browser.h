@@ -99,6 +99,7 @@ namespace summit::desktop {
 class Browser;
 class LiveFolders;
 class SiteForgetting;
+class PageWatches;
 class Window;
 
 // What changed in a tab (WindowDelegate::tabChanged), as bits.
@@ -176,6 +177,8 @@ public:
     // Recorded nowhere (history, sessions, closed tabs, zoom, statistics):
     // a private window's tab, or one off the record. As air/OS's Unrecorded.
     bool unrecorded() const { return fPrivate || fOtr; }
+    // For the clean-up: one that no page has come to yet stays.
+    summit::TabRecord mayRecord() const;
     // The page, or null while the tab has none (not yet shown, or discarded
     // to save memory: it loads again when shown).
     WebKitWebView* view() const { return fView; }
@@ -187,6 +190,12 @@ public:
     // Whether it shows a page, whose address url() then is.
     bool showsPage() const { return fView && fAddress.HasPage(); }
     bool entering() const { return !fAddress.EnteredAddress().empty(); }
+    // A page has come from its site, in this session or before, and no question
+    // stands in its place. Until then its address is not among the closed or
+    // cleaned-up tabs nor those other devices see; Undo has it in memory.
+    bool answered() const;
+    // It shows a question (askAboutContainer) instead of its page.
+    bool containerMissing() const;
     const std::string& title() const { return fTitle; }
     // What lists of tabs show (#632): a pinned tab's own name (Edit Pin…),
     // else the title without its unread count (shown as a badge), else for
@@ -247,6 +256,8 @@ public:
     bool unresponsive() const { return fUnresponsive; }
     // Pinned tabs come first in their window (Browser::setPinned).
     bool pinned() const { return fPinned; }
+    // A pinned tab that is on another page than its pin's (#1357).
+    bool leftPin() const;
     const std::string& pinTarget() const { return fPinTarget; }
     // Its tab group (Window::groups), 0 for none.
     int64_t group() const { return fGroup; }
@@ -367,6 +378,8 @@ private:
     // Its page was ended, or replaced by an empty one, while its site is
     // forgotten (SiteStopping.cpp).
     bool fEndedForSite = false, fEmptiedForSite = false;
+    // What forgetting its site loads is not recorded.
+    summit::forgetting::LoadedByForgetting fByForgetting;
     uint64_t fSelectionOrder = 0;
     // Freezing while hidden (#617).
     summit::TabFreezer fFreezer;
@@ -403,6 +416,9 @@ private:
     // until another page.
     std::string fReaderAutoShown;
     const std::string& restorableURL() const { return !fReaderURL.empty() && fUrl == fReaderURL && !entering() ? fReaderSource : entering() ? fAddress.EnteredAddress() : fUrl; }
+    // What a closed tab is kept with: the page it shows, not an address typed
+    // over it that has not answered yet.
+    const std::string& closedURL() const;
     bool fExtensionPage = false;
     bool fStoreOfferShown = false;
     // The page is Summit's own about a load that failed, or the next one is.
@@ -424,6 +440,8 @@ private:
     bool fScriptNoAnswer = false; // the page is for an error of the script in use
     // The load that runs has its page already (WEBKIT_LOAD_COMMITTED).
     bool fCommitted = false;
+    // No page has come from the tab's address (answered()).
+    bool fAwaitsAnswer = true;
     gint64 fLoadStartedAt = 0; // g_get_monotonic_time()
     bool fAsked = false; // for a sign-in, since that load started
     // What the person answered about the local network without "Remember", by
@@ -714,8 +732,8 @@ public:
     // Compact Mode and Focus Mode (#686): one was turned on or off, or what
     // shows of the hidden chrome changed (Window::chromeShown): shows that.
     virtual void chromeChanged() { }
-    // While hidden chrome is revealed: how far down and right it reaches in
-    // the window, and whether it is in use (its text field has the focus, a
+    // While hidden chrome is revealed: how far down and in from the sidebar's
+    // side it reaches in the window, and whether it is in use (its text field has the focus, a
     // menu or dialog is open, a button pressed in it is down), so stays.
     struct ChromeInUse {
         double top = 0, side = 0;
@@ -732,6 +750,7 @@ public:
     // The profile's pins in this window are others, are elsewhere, or one of
     // their folders opened or closed (Window::favorites, Window::pinRows).
     virtual void pinsChanged() { }
+    virtual void showPinFolder(const std::string& id) { } // brought into sight
     // The live folders or one's list changed (#737, Browser::liveFolders()).
     virtual void liveFoldersChanged() { }
     // A newer Summit is out (#481): offer its release page (page), where the
@@ -755,6 +774,11 @@ public:
         std::function<void()> run;
     };
     virtual void actionNotice(const std::string& text, std::vector<NoticeAction> actions) { notice(text); }
+    // How often, and for what, this tab's page is to be looked at (#1376):
+    // PageWatches::start() or stop() with the answer.
+    virtual void askPageWatch(Tab&) { }
+    // A question with that button and Cancel; yes only for the button.
+    virtual void confirmChoice(const std::string& title, const std::string& text, const std::string& button, std::function<void()> yes) { }
     // Something was deleted at once: a message for a while with an Undo.
     virtual void offerUndo(const std::string& text, std::function<void()> undo) { actionNotice(text, { { "Undo", std::move(undo) } }); }
     // Tabs closed together (Close Other Tabs, Close Duplicate Tabs, the
@@ -916,6 +940,7 @@ public:
     Tab& newTab(const std::string& url = {}, bool select = true, Tab* after = nullptr, uint64_t openerCommand = 0,
         uint32_t container = 0, const std::string& savedTitle = {}, const std::string& sessionState = {});
     void selectAfterRemoval(Tab& fallback);
+    void leaveLocked();
     void select(Tab&, const std::set<Tab*>& highlighted = {});
     void close(Tab&, bool clearHighlightsOnActiveClose = false);
     void closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnActiveClose = false);
@@ -936,6 +961,10 @@ public:
     // The address field's pages, tabs and sites for typed text (#722), or
     // while one site is searched that site's pages (AddressField.cpp).
     summit::AddressMatches addressMatches(const std::string& typed, bool complete) const;
+    // A row of the address field's list (#1365): its page out of the history,
+    // or its site never in the list again. What to say, "": nothing changed.
+    std::string removeSuggestion(const std::string& url);
+    std::string neverSuggest(const std::string& url);
     // What the search engine suggests for it (#825, core/SearchSuggest.h):
     // adds what is known to the matches and asks for the rest, which comes
     // with WindowDelegate::searchSuggestionsArrived(). Nothing unless it is
@@ -980,6 +1009,14 @@ public:
     // the selected tab when Preferences say "Open new tabs next to the
     // current tab" (#633), else nullptr for the end.
     Tab* newTabAfter() const;
+    // A new tab that the person asked for, in front, where Preferences say
+    // (#1372): at the end, beside the current one or at the top, and in its
+    // group.
+    Tab& newTabByUser(const std::string& url, uint32_t container = 0);
+    // A middle click on Back, Forward or Reload, or one with Ctrl: that page,
+    // or a copy of this one, in a tab beside it. front: with Shift.
+    enum class Step { Back, Forward, Copy };
+    void openBeside(Tab&, Step, bool front);
     // Tab menu (#633): Close Duplicate Tabs (how many closed), Sort Tabs by
     // site or title, Unload Other Tabs, Close Tabs to the Left (not pinned
     // ones), and Copy Address(es): the clicked tab's, or each highlighted
@@ -989,6 +1026,8 @@ public:
     void unloadOtherTabs(Tab& keep);
     void closeTabsToLeft(Tab&);
     std::string addresses(const Tab& clicked) const;
+    // The clicked tab, or all highlighted ones when it is one of them.
+    std::vector<Tab*> clickedTabs(const Tab& clicked) const;
     // Undo for tabs closed together: back in their places.
     bool canUndoClose() const { return !fUndo.empty(); }
     void undoClose();
@@ -997,6 +1036,15 @@ public:
     // TabChanges.cpp, docs/tabs-and-links.md).
     // A typed name ("": the page's title again), a typed or picked icon.
     void renameTab(Tab&, const std::string& typed);
+    // A pin or a folder of them, in every window ("": the page's title again;
+    // a folder keeps its name). A pinned tab off the record: that tab alone.
+    void renamePin(const std::string& id, const std::string& typed);
+    // What its row says, to start from, and what it says without a name.
+    struct PinNames {
+        std::string shown, own;
+        bool folder = false;
+    };
+    std::optional<PinNames> pinNames(const std::string& id) const;
     void setTabIcon(Tab&, const std::string& typed);
     // Loose tabs into groups by site, with an Undo; empty, or why not.
     std::string tidyTabs();
@@ -1084,6 +1132,8 @@ public:
     bool arrangeTiling(Tab&, summit::TileArrangement);
     // Moves splitter index of TileSplitters(tiling, area, kTileGap).
     bool moveTileSplitter(Tab&, size_t index, float position, const summit::TileRect& area);
+    // A double click on it (#1369).
+    bool equalizeTiles(Tab&, size_t index, const summit::TileRect& area);
     // Follower mode (links clicked in tab load in the next tile).
     bool setFollower(Tab& leader, bool on);
     // A link in a new tab tiled to the right of source (Open Link in Tiled
@@ -1184,8 +1234,9 @@ public:
     // Back into the group it had when its drag began, which may have gone since:
     // only where the drag stops counts, not the groups it passes through.
     void regroupMovedTab(Tab&);
-    // The next move is a new drag's (#724).
-    void beginTabDrag() { fMovedKey = 0; }
+    // The next move is a new drag's (#724). With it go the other highlighted
+    // tabs, as they are now: the press selects the tab alone.
+    void beginTabDrag(const Tab* = nullptr);
     // The drag ended where the tab can't go: it is selected, back at the place
     // and in the group it was dragged from.
     void takeBackTabDrag(uint64_t id);
@@ -1242,6 +1293,28 @@ public:
     // Whether the strip shows the tab: always the selected one.
     bool inStrip(const Tab&) const;
     std::vector<Tab*> stripTabs() const;
+    std::vector<Tab*> tabsForSpace(const Tab* dragged, const std::string& space) const;
+    // Close Unpinned Tabs (#1356): those of the space but the ones on show or
+    // with sound, the camera or the microphone. False: there is none.
+    // Links (#1363, SpaceLinks.cpp): a space, a folder of pins or a tab group
+    // as a Markdown list on the clipboard; the pins of a folder opened.
+    void copySpaceLinks(const std::string& space);
+    void copyFolderLinks(const std::string& folder);
+    void copyGroupLinks(int64_t group);
+    void openPinFolder(const std::string& folder);
+    bool clearSpace(const std::string& space);
+    std::vector<uint64_t> clearableTabs(const std::string& space) const;
+    // The pins of the space and the favorites back at their pages (#1357).
+    void returnPins(const std::string& space);
+    bool leftPins(const std::string& space) const;
+    // The commands of both shells (WindowCommands.cpp): whether one would do
+    // something now, its label where that changes, and doing it.
+    bool commandUseful(std::string_view id) const;
+    std::string commandLabel(std::string_view id) const;
+    void runWindowCommand(std::string_view id);
+    // A space or a folder of pins chosen in the address field; false: PLACE is
+    // none ("place:space:ID", "place:folder:ID").
+    bool showPlace(std::string_view place);
     // move()'s index for a tab (moving; null for a new one) dropped at a
     // place among the strip's other tabs.
     size_t indexForStrip(size_t stripIndex, const Tab* moving) const;
@@ -1251,6 +1324,7 @@ public:
     // The container the space's new tabs open in, 0 for none.
     uint32_t spaceContainer() const;
     // Shows a space: its tab selected last, or a new one in its container.
+    // (Asks for the password first when it is locked.)
     void selectSpace(const std::string& id);
     void switchSpace(int direction);
     // A scroll over the tab sidebar, in pixels (fingers) or wheel notches:
@@ -1260,6 +1334,14 @@ public:
     void swipeSpacesEnded() { fSwipe.Ended(); }
     // To another space (not a pinned tab), out of its tiling and group.
     void moveTabToSpace(Tab&, const std::string& space);
+    // What is dropped on a space's mark goes there, as one change with an
+    // Undo: a pin or a folder, or a tab, with the other highlighted ones when
+    // it is one of them. dropsOnSpace: whether it can.
+    bool dropsOnSpace(const std::string& pin, const Tab*, const std::string& space) const;
+    // before: dropped there on a tab's row, and goes to its place.
+    void dropOnSpace(const std::string& pin, const Tab*, const std::string& space, const Tab* before = nullptr);
+    // The rest of a drag on a mark that shows its space (ms).
+    static constexpr unsigned kShowSpace = 700;
     // A new space, in a colour no other has and with the container of the
     // tab on show: shown, or tab moved into it. False for an empty name or a
     // full list.
@@ -1299,6 +1381,8 @@ public:
         enum class Do {
             Favorite, Unfavorite, Into, Out, NewFolder, FolderAround, FolderInside, Up, Down, Space, Name, Icon, Color, Ungroup, Delete,
             Toggle,  // a folder open or closed in this window
+            OpenAll, // its pins
+            Links,   // on the clipboard
             Place,   // dropped: in space (kFavorites, empty: here), into, before
             PlaceTab // dropped below the pins, before the tab beforeTab (0: last)
         } what = Do::Toggle;
@@ -1416,6 +1500,8 @@ private:
     bool fStripChanged = false;
     summit::SpaceSwipe fSwipe;
     bool inSpace(const Tab&, const std::string& space) const;
+    summit::PageRecord linkOf(const Tab&) const;
+    std::vector<summit::BookmarkNode> groupLinks(int64_t group) const;
     void followTabToSpace(const Tab&);
     void stripChanged();
     // What to select when the tab that was at index is gone.
@@ -1463,7 +1549,9 @@ private:
     void pinToContainer(Tab& from, Tab& to);
     std::string pinOfClosed(const summit::ClosedPlace&) const;
     void keepPinInSight(const std::string& pin);
+    bool pinOfSpace(const Tab&, const std::string& space) const;
     void addPinPlaces(std::vector<PinMenuItem>&, const std::string& pin, uint64_t tab) const;
+    void addPinSpaces(std::vector<PinMenuItem>&, const std::string& pin) const;
     void offerUndoChange(const std::string& message);
     // Inside a group operation: no normalizing between its moves.
     bool fGroupsBusy = false;
@@ -1477,7 +1565,7 @@ private:
     struct ClosedPlace {
         summit::PageRecord page;
         uint32_t container = 0;
-        bool pinned = false, cleaned = false;
+        bool pinned = false, cleaned = false, awaitsAnswer = false;
         std::string pinTarget, pinTitle, pinID, space;
         uint64_t closedSession = 0;
     };
@@ -1514,6 +1602,7 @@ private:
     uint64_t fChangeSerial = 0, fMoveSerial = 0, fMovedKey = 0, fOfferedSerial = 0;
     // The dragged tab's group, and all groups, before the drag.
     int64_t fMovedGroup = 0;
+    std::vector<uint64_t> fDragged;
     std::vector<TabGroup> fMovedGroups;
     bool recordsChanges() const;
     StripState stripState() const;
@@ -1530,6 +1619,7 @@ private:
     // Inside the clean-up's close: not recorded as closed tabs.
     bool fCleaning = false;
     summit::OpenerReturn fOpenerReturn;
+    int64_t fLastFocused = summit::TabUseNow(); // for a small window
     guint fCleanUpSource = 0;
     int64_t fCleanUpDue = 0;
     void cleanUp();
@@ -1654,7 +1744,7 @@ public:
     ~Browser();
 
     summit::Profile& profile() { return fProfile; }
-    void saveProfile();
+    void saveProfile(bool removal = false); // ProfileWriter::Schedule()
     sync::Service* syncService() { return fSync.get(); }
     // Saves the profile soon (after changes that come in bursts, as visits).
     void saveSoon();
@@ -1666,6 +1756,8 @@ public:
     // were removed (seconds since the epoch, 0: from all time), so a copy with
     // tabs of that time gets the tabs open now.
     void saveAndScrub(std::function<void(summit::Profile&)> removal, std::optional<int64_t> historySince = { });
+    // Remove from history.
+    bool removePage(const Tab&, const std::string& url);
     // Removes the history of the last seconds since the epoch (0: all of it,
     // with the recently closed tabs).
     static std::function<void(summit::Profile&)> historyRemoval(int64_t since, int64_t until = INT64_MAX);
@@ -1681,6 +1773,7 @@ public:
     void closeWindow(Window&);
     // The interface's window became the active one.
     void windowFocused(Window&);
+    void windowLeft(Window&); // it is no longer the active one
     void sharingChanged();
     void updatePictures(Tab&, const Icon*);
     Window* focusedWindow() const { return fFocused; }
@@ -1763,6 +1856,22 @@ public:
     bool privateUnlockNeedsFinger() const;
     void verifyPrivateUnlock(std::function<void(const std::string& status)>);
     void noteInput();
+    // Locked spaces (#1377, SpaceLocks.cpp). Whether the tab, or what is in
+    // that space, may be listed, named or shown now.
+    bool mayShow(const Tab&) const;
+    bool mayShowSpace(const std::string& space) const;
+    bool hasLock(const std::string& space) const;
+    // Does it at once, or after the password; not when that isn't given.
+    void withSpaceOpen(Window&, const std::string& space, std::function<void(Window&)> then);
+    // Locks it now, or asks to give it a lock.
+    void lockSpace(Window&, const std::string& space);
+    void removeSpaceLock(Window&, const std::string& space);
+    void lockAllSpaces();
+    // The times were changed in Preferences.
+    void scheduleSpaceLock();
+    // Reopen Closed Tab: the newest that may show.
+    std::optional<ClosedSession> lastClosed();
+    bool canReopenClosed() const;
     std::function<void(bool shown)> privateLockShown;
 
     // Private windows with Tor (#556, docs/tor-windows.md, as air/OS's
@@ -1847,6 +1956,9 @@ public:
     // one's tabs go to the first.
     const std::vector<summit::SpaceEntry>& spaces() const;
     bool renameSpace(const std::string& id, const std::string& name, const std::string& icon);
+    // "Close tabs not used for" in it (#1361): one of kCloseUnusedChoices, or
+    // -1 as in Settings.
+    bool setSpaceHours(const std::string& id, int hours);
     bool setSpaceColor(const std::string& id, const std::string& color);
     bool setSpaceTheme(const std::string& id, const summit::SpaceTheme&); // without colours: none
     bool setSpaceContainer(const std::string& id, uint32_t container);
@@ -2210,6 +2322,13 @@ public:
     void applyZoom(Tab&);
     void zoom(Tab&, int direction); // +1 in, -1 out, 0 back to 100 %
     void setMuted(Tab&, bool muted);
+    // A tab of any window by its id.
+    Tab* findTab(uint64_t id) const;
+    // Mute All Tabs (#1367; again: unmutes those it muted) and Pause All
+    // Media, in every window; how many tabs. WindowCommands.cpp.
+    bool allMuted() const;
+    size_t muteAll();
+    size_t pauseAll();
     // Freezing tabs hidden for a while (#617, core TabFreezing.h): asks the
     // engine to freeze or wake tabs whose time came and sets a timer for the
     // next. Runs with every budget check, the engine's answers, the timer and
@@ -2290,16 +2409,21 @@ public:
     const summit::PlacedPin* placeOfPin(const std::string& id) const;
     // A container's name, empty for a temporary one; and its number, 0 for none.
     std::string containerName(uint32_t id) const;
-    uint32_t containerNumber(const std::string& name) const;
+    uint32_t containerNumber(const std::string& name) const; // also by an earlier name
+    std::map<uint32_t, std::string> containerNames() const; // without temporary ones
+    // Where the pin opens (summit::ContainerOfPin): kUnknownContainer asks first.
+    uint32_t containerOfPin(const std::string& id) const;
     // A tab of the saved session (window's index'th) as it was: pinned,
     // with its pinned page and own name, and its last use (#632, #633).
     void restoreTab(Tab&, const summit::WindowSession& window, size_t index);
     // Preferences › Tabs changed (profile.tabPreferences): the lists of tabs
     // and the clean-up timers follow.
     void tabPreferencesChanged();
-    // Recently Cleaned (#633, profile.recentlyCleaned, newest last): opens
-    // one (its index) or all of them again in window and takes them out.
-    void reopenCleaned(Window&, std::optional<size_t> index);
+    // Recently Cleaned (#633, profile.recentlyCleaned): the latest for a menu
+    // (ArchiveID and name), and one opened again in its space, which takes it
+    // out. The page with all of them is summit:archive (#1355).
+    std::vector<std::pair<std::string, std::string>> cleanedMenu() const;
+    void reopenCleaned(Window&, const std::string& id);
     // Moves the tab, with its page, into another window of the same kind (at
     // index, clamped); false when it cannot go there.
     bool transferTab(Tab&, Window& target, size_t index);
@@ -2376,7 +2500,10 @@ public:
     Window* openSmallWindow(const std::string& url, bool isPrivate, uint32_t container);
     bool canBeSmall(const Tab&) const;
     void moveToSmallWindow(Tab&);
-    void openInMainWindow(Window& small);
+    // space: the one it goes to ("": the one shown there).
+    void openInMainWindow(Window& small, const std::string& space = {});
+    // Small windows nobody used for the hours in Preferences close (#1371).
+    void scheduleSmallWindows();
     // The page's start or end (Scroll to Top and Bottom, #717).
     void scrollToEnd(Tab&, bool bottom);
     // Draws a tab's chosen icon (#712), an emoji or letters: the front end's.
@@ -2397,7 +2524,7 @@ public:
     // Takes one out of the list (id 0: the newest).
     std::optional<ClosedSession> takeClosed(uint64_t id);
     // Opens a closed tab (in window, else the focused normal window) or window again.
-    std::vector<Tab*> reopen(const ClosedSession&, Window* window = nullptr);
+    std::vector<Tab*> reopen(ClosedSession, Window* window = nullptr);
 
     // Bookmarks of the profile.
     bool isBookmarked(const std::string& url) const;
@@ -2485,6 +2612,13 @@ public:
     // Ctrl+Shift+B). Changing it tells every window (bookmarksChanged).
     void setVerticalTabs(bool);
     void setVerticalTabsCollapsed(bool);
+    std::string readerChoice(std::string_view part) const;
+    void setReaderChoice(std::string_view part, const std::string& id);
+    void applyReaderLook();
+    // The side of the vertical tabs' sidebar, as seen, in right-to-left
+    // languages too (#1378).
+    bool sidebarOnRight() const { return fProfile.sidebarSide == "right"; }
+    void setSidebarOnRight(bool);
     // Preferences › Appearance (#1036): Window::addressInSidebar says when.
     void setAddressInSidebar(bool);
     // The expanded sidebar's width in logical pixels (Profile::verticalTabsWidth);
@@ -2574,6 +2708,8 @@ public:
     void savePageIn(Window&);
     void importBookmarksIn(Window&);
     void exportBookmarksIn(Window&);
+    // Export Spaces… (#1363): a file of bookmarks with a folder for each.
+    void exportSpacesIn(Window&);
     // The profile's bookmarks were changed (by an interface, or by an
     // extension): windows update, extensions hear of the browser's changes.
     void bookmarksEdited(bool byExtension = false);
@@ -2609,6 +2745,10 @@ public:
     Translation& translation() { return *fTranslation; }
     // Since Last Visit (docs/since-last-visit.md).
     SinceLastVisit& sinceLastVisit() { return *fSinceLastVisit; }
+    PageWatches& pageWatches() { return *fPageWatches; }
+    // A page of no tab, for a watched one (#1376): in the container's session,
+    // with the site's settings. The caller's to close.
+    WebKitWebView* makeHiddenView(uint32_t container, const std::string& url);
     // Website colours, Page Tweaks, media and call cards (Look.h).
     Look& look() { return *fLook; }
     // Block Element… (#320, ElementPicker.h).
@@ -2753,8 +2893,11 @@ public:
     // answers) and End This Page (its web process ends; the tab shows that).
     void waitForPage(Tab&);
     void endPage(Tab&);
-    // A tab of any window by its id.
-    Tab* findTab(uint64_t id) const;
+    std::vector<uint64_t> fMutedAll;
+    void closeUnusedSmallWindows();
+    std::vector<summit::HygieneTab> smallWindows() const;
+    guint fSmallWindowsSource = 0;
+    int64_t fSmallWindowsDue = 0;
     Tab* tabForView(WebKitWebView*) const;
 
     // The desktop's icon for a file's type, as a PNG data: URL ("" for none),
@@ -2767,6 +2910,8 @@ private:
     friend class Downloads;
     friend class Pages;
     friend class Feeds;
+    friend class SinceLastVisit;
+    friend class PageWatches;
     friend class LiveFolders;
     friend class SiteForgetting;
     friend class Translation;
@@ -2864,6 +3009,13 @@ private:
     // visited normally since Summit started, and the visits there are.
     void loadOffTheRecordSites();
     void watchPrivateLock();
+    void confirmForSpaces(Window&, std::function<void(const std::string& problem)>);
+    void spacesShut();
+    void locksChanged();
+    void spacesUsed();
+    bool fAskingForSpace = false;
+    std::vector<uint64_t> fHushed; // tabs of locked spaces that were made silent
+    unsigned fSpaceLockTimer = 0;
     void startAutomation();
     bool fAutomation = false;
     void privateLockPulse();
@@ -2875,6 +3027,10 @@ private:
     // The prompt (in the tab, before the request; reason "list" or "header").
     void askOffTheRecord(Tab&, const std::string& url, const char* reason);
     void startOffTheRecord(Tab&, const std::string& url);
+    void askAboutContainer(Tab&);
+    bool findContainerAgain(Tab&);
+    void leaveQuestion(Tab&, uint32_t container);
+    void openWithoutContainer(Tab&);
     void moveTabToVisit(Tab&, std::shared_ptr<OffTheRecordVisit>, const std::string& url);
     // Parts of a page (data: and blob:) about to be downloaded; true: ask where.
     std::map<std::string, bool> fPagePartDownloads;
@@ -2895,6 +3051,10 @@ private:
     std::unique_ptr<summit::ContainerHistories> fContainerHistories;
     void openContainerHistories();
     std::map<uint32_t, WebKitNetworkSession*> fContainerSessions;
+    // A list that can't be read (#1381) gets another name at start, before the
+    // engine writes a new one in its place; which, for the notice.
+    void setAsideUnreadableContainers();
+    std::string fContainersKeptAs;
     void loadContainers();
     // Tor windows (#556): the session, its pages' settings, tor's settings
     // given to the engine (port 0 until tor is ready: nothing loads), and
@@ -2975,6 +3135,14 @@ private:
     // Closed tabs whose container drop says to (with when they closed) go
     // from the list (a closed window with them).
     void dropClosedTabs(const std::function<bool(uint32_t container, int64_t closed)>& drop);
+    // Containers that are gone: closed tabs and windows and cleaned tabs of
+    // theirs go too, and none opens again outside its container; and what only
+    // they used (Profile::ForgetContainers, compiled scripts).
+    bool containerGone(uint32_t id) const;
+    void forgetContainers(const std::function<bool(uint32_t container)>& gone);
+    // What is remembered of a container's pages, its closed tabs and what only it used.
+    void forgetContainerRecords(uint32_t id);
+    void dropOfGoneContainers(std::vector<summit::PageRecord>& pages, Window* window);
     // When each temporary container was made (monotonic seconds): one no
     // tab holds yet is kept a moment.
     std::map<uint32_t, int64_t> fTemporaryMade;
@@ -3215,6 +3383,7 @@ private:
     std::unique_ptr<SiteForgetting> fSiteForgetting;
     std::unique_ptr<Translation> fTranslation;
     std::unique_ptr<SinceLastVisit> fSinceLastVisit;
+    std::unique_ptr<PageWatches> fPageWatches;
     std::unique_ptr<Look> fLook;
     std::unique_ptr<ElementPicker> fElementPicker;
     std::unique_ptr<PictureInPicture> fPictureInPicture;
@@ -3307,5 +3476,15 @@ std::string SiteListText(const std::vector<std::string>& sites);
 // settings (#631): "general", "privacy", "sites", "network", "sync",
 // "containers" or "shortcuts" (#642).
 std::string_view preferencesPage(std::string_view section);
+// What can be chosen for Reader's articles (#1366), as menus and Preferences
+// list it: Browser::readerChoice and setReaderChoice take a part's id.
+struct ReaderPart {
+    const char* id;
+    const char* label;
+    std::vector<std::pair<std::string, std::string>> choices; // id, label
+};
+const std::vector<ReaderPart>& ReaderParts();
+// The commands that Window::runWindowCommand does, in both shells.
+const std::vector<std::string_view>& WindowCommands();
 
 } // namespace summit::desktop

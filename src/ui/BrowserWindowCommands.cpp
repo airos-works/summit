@@ -59,10 +59,10 @@ constexpr Binding kBindings[] = {
     {"zoom-in", kZoomIn}, {"zoom-out", kZoomOut}, {"actual-size", kZoomReset}, {"bookmark", kBookmark},
     {"show-bookmarks", kShowBookmarks}, {"show-history", kShowHistory}, {"clear-history", kClearHistory},
     {"downloads", kToggleDownloadsPanel}, {"extensions", kShowExtensions}, {"add-reading-list", kAddToReadingList},
-    {"show-reading-list", kShowReadingList}, {"feeds", kShowFeeds}, {"privacy-report", kShowPrivacyReport},
+    {"show-reading-list", kShowReadingList}, {"show-archive", kShowArchive}, {"feeds", kShowFeeds}, {"privacy-report", kShowPrivacyReport},
     {"copy-clean-link", kCopyCleanLink}, {"copy-address", kCopyAddress}, {"copy-markdown", kCopyMarkdown},
     {"copy-highlight-link", kCopyLinkWithHighlight}, {"start-speaking", kStartSpeaking}, {"share", kSharePage},
-    {"install-app", kInstallWebApp}, {"vertical-tabs", kToggleVerticalTabs}, {"bookmarks-bar", kToggleBookmarksBar},
+    {"install-app", kInstallWebApp}, {"vertical-tabs", kToggleVerticalTabs}, {"sidebar-side", kSidebarSide}, {"bookmarks-bar", kToggleBookmarksBar},
     {"compact-mode", kToggleCompactMode}, {"page-tweaks", kTogglePageTweaks}, {"focus-mode", kToggleFocusMode}, {"task-manager", kShowTaskManager},
     {"mute-site", kToggleSiteMute}, {"next-tab", kNextTab}, {"previous-tab", kPreviousTab},
     {"next-space", kSwitchSpace, true, "next"}, {"previous-space", kSwitchSpace, true, "previous"},
@@ -71,6 +71,19 @@ constexpr Binding kBindings[] = {
     {"device-tabs", kShowDeviceTabs, false}, {"undo-tabs", kUndoTabChange},
     {"import-browser", kImportFromBrowser}, {"media-controls", kMediaMenu}, {"add-search-engine", kAddSearchEngine},
     {"redo-tabs", kRedoTabChange},
+    {"mute-all-tabs", kTabCommand, false, "mute-all-tabs"}, {"pause-all-media", kTabCommand, false, "pause-all-media"},
+    {"new-space", kTabCommand, false, "new-space"}, {"move-to-space", kTabCommand, false, "move-to-space"}, {"clear-space", kTabCommand, false, "clear-space"},
+    {"watch-page", kTabCommand, false, "watch-page"},
+    {"lock-space", kTabCommand, false, "lock-space"}, {"lock-spaces", kTabCommand, false, "lock-spaces"},
+    {"space-1", kTabCommand, false, "space-1"}, {"space-2", kTabCommand, false, "space-2"}, {"space-3", kTabCommand, false, "space-3"},
+    {"space-4", kTabCommand, false, "space-4"}, {"space-5", kTabCommand, false, "space-5"}, {"space-6", kTabCommand, false, "space-6"},
+    {"space-7", kTabCommand, false, "space-7"}, {"space-8", kTabCommand, false, "space-8"}, {"space-9", kTabCommand, false, "space-9"},
+    {"pin-tab", kTabCommand, false, "pin-tab"}, {"favorite-tab", kTabCommand, false, "favorite-tab"}, {"back-to-pin", kTabCommand, false, "back-to-pin"},
+    {"return-pins", kTabCommand, false, "return-pins"}, {"copy-space-links", kTabCommand, false, "copy-space-links"}, {"export-spaces", kTabCommand, false, "export-spaces"}, {"new-pin-folder", kTabCommand, false, "new-pin-folder"}, {"unload-tab", kTabCommand, false, "unload-tab"},
+    {"close-other-tabs", kTabCommand, false, "close-other-tabs"}, {"close-duplicate-tabs", kTabCommand, false, "close-duplicate-tabs"},
+    {"sort-tabs-site", kTabCommand, false, "sort-tabs-site"}, {"sort-tabs-title", kTabCommand, false, "sort-tabs-title"},
+    {"pane-left", kTabCommand, false, "pane-left"}, {"pane-right", kTabCommand, false, "pane-right"},
+    {"pane-up", kTabCommand, false, "pane-up"}, {"pane-down", kTabCommand, false, "pane-down"},
     {"lock-private-windows", kLockPrivateWindows}, {"preferences", kShowPreferences},
 };
 
@@ -398,13 +411,14 @@ std::vector<Suggestion> BrowserWindow::CommandRows(const std::string& typed)
         if ((id == "next-pane" || id == "previous-pane") && !ShownTiling()) return false;
         if ((id == "next-space" || id == "previous-space") && (!SpacesOn() || fSpaceList.size() < 2)) return false;
         const auto* binding = FindBinding(id);
+        if (binding && binding->what == kTabCommand) return TabCommandFits(std::string(id));
         return binding && (!binding->menu || CommandMenuItem(id));
     };
     auto shortcut = [this](std::string_view id) { return CommandShortcut(id); };
     const int64_t now = std::time(nullptr);
-    return fShared->Read([&](const Profile& profile) {
-        return commands::Suggest(typed, where, profile.commandPicks, now, 5, supported, shortcut);
-    });
+    // Not inside Read(): what fits this window may look into the profile too.
+    const auto picks = fShared->Read([](const Profile& profile) { return profile.commandPicks; });
+    return commands::Suggest(typed, where, picks, now, 5, supported, shortcut);
 }
 
 bool HasCommand(std::string_view id)
@@ -423,9 +437,14 @@ bool BrowserWindow::RunCommand(const std::string& id, const std::string& typed)
             commands::RecordPick(profile.commandPicks, typed, id, std::time(nullptr));
             return SharedProfile::kCommandPicksChanged;
         }, BMessenger(), false, true);
+    RevertAddress();
+    return PerformCommand(id);
+}
+
+void BrowserWindow::RevertAddress()
+{
     HideSuggestions();
-    // The field shows the page's address again, and the page has the focus,
-    // as after Escape.
+    // As after Escape.
     fAddressTyped.clear();
     fAutofill = { };
     if (auto* tab = ActiveTab()) {
@@ -433,7 +452,6 @@ bool BrowserWindow::RunCommand(const std::string& id, const std::string& typed)
         fAddress->SetText(fAddressShown.c_str());
         FocusShown(*tab);
     }
-    return PerformCommand(id);
 }
 
 bool BrowserWindow::PerformCommand(const std::string& id)

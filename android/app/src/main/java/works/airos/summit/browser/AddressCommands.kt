@@ -27,6 +27,10 @@ internal object AddressNative {
   @JvmStatic external fun suggestAnswered(request: Long): String
   @JvmStatic external fun suggestStop(forget: Boolean)
   @JvmStatic external fun suggestNote(): String
+  // Sites never suggested, and what a page's row can lose (#1365).
+  @JvmStatic external fun neverSuggested(): String
+  @JvmStatic external fun neverSuggest(site: String, never: Boolean): Boolean
+  @JvmStatic external fun suggestionOf(url: String, container: Int): String
   @JvmStatic external fun engines(): String
   @JvmStatic external fun saveEngine(json: String): String
   @JvmStatic external fun removeEngine(id: String)
@@ -43,7 +47,7 @@ class AddressCommands(private val browser: Browser, private val context: Context
   /** Set by BrowserScreen: opens a panel for a command, or false. */
   internal var screen: ((id: String) -> Unit)? = null
 
-  private val onScreen = listOf("show-bookmarks", "show-history", "clear-history", "device-tabs", "show-reading-list", "downloads", "extensions", "privacy-report", "share",
+  private val onScreen = listOf("show-bookmarks", "show-history", "clear-history", "device-tabs", "show-archive", "show-reading-list", "downloads", "extensions", "privacy-report", "share",
     "settings:general", "settings:sync", "settings:browsing", "settings:languages", "settings:since-last-visit", "settings:privacy",
     "settings:security", "settings:network", "settings:data", "settings:sites", "settings:developer")
   private val actions: Map<String, (Tab) -> Unit> = mapOf(
@@ -54,8 +58,16 @@ class AddressCommands(private val browser: Browser, private val context: Context
     "duplicate-tab" to { tab -> browser.duplicate(tab) },
     "rename-tab" to { tab -> browser.labelEdit = Browser.LabelEdit(tab, icon = false) },
     "tab-icon" to { tab -> browser.labelEdit = Browser.LabelEdit(tab, icon = true) },
+    "clear-space" to { _ -> browser.archive.clear(browser.spaces.current.id) },
+    "lock-space" to { _ -> browser.spaceLocks.lock(browser.spaces.current) },
+    "lock-spaces" to { _ -> browser.spaceLocks.lockAll() },
+    "copy-space-links" to { _ -> browser.spaces.copySpace(browser.spaces.current.id) },
+    "back-to-pin" to { tab -> if (tab.leftPin) browser.spaces.backToPin(tab)
+      else browser.showBarMessage(Browser.BarMessage(if (tab.pinned) "This tab is on its pinned page" else "This tab is not pinned")) },
+    "return-pins" to { _ -> browser.spaces.returnPins() },
     "tidy-tabs" to { tab -> browser.groups.tidy(tab.private) },
     "mute-site" to { tab -> browser.siteSound.set(tab, !browser.siteSound.muted(tab)) },
+    "watch-page" to { tab -> browser.pageWatch.edit(tab) },
     "reload" to { tab -> browser.reload(tab) },
     "reader" to { tab -> browser.reader.toggle(tab) },
     "find" to { _ -> browser.startFind() },
@@ -69,7 +81,7 @@ class AddressCommands(private val browser: Browser, private val context: Context
     "copy-address" to { tab -> copy(browser.privacy.copiedAddress(tab, tab.url)) },
   )
   // On a phone these open tabs, not windows.
-  private val names = mapOf("new-private-window" to "New Private Tab")
+  private val names = mapOf("new-private-window" to "New Private Tab", "show-archive" to "Archived Tabs")
   internal val supported = JSONObject().apply {
     for (id in actions.keys + onScreen) put(id, names[id] ?: true)
   }.toString()

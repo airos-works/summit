@@ -32,6 +32,14 @@ measure("unicode", i => ({ id: i, title: "買い物 " + i, completed: i % 3 === 
 measure("numbers", i => ({ id: i, x: i * 3, y: i / 2, z: -i }));
 measure("indented", flags, 2);
 
+measure("unicodeIndented", i => ({ id: i, title: "買い物 " + i, completed: i % 3 === 0 }), 2);
+measure("labels", i => ({ title: "文" + i + "✔", lang: "中文", author: "Bàrbara", status: "編集", id: i, description: "📎".repeat(i % 16) }));
+measure("escaped", i => ({ title: "編集\t" + i, text: "買い物 ".repeat(8) + "\n" + i }));
+measure("long", i => ({ id: i, body: "来週の予定を確認 ".repeat(30) + i }));
+measure("tasksIndented", i => ({ id: i, title: "Buy groceries " + i, completed: i % 3 === 0 }), 2);
+measure("numbersIndented", i => ({ id: i, x: i * 3, y: i / 2, z: -i }), 2);
+measure("signed", i => ({ id: -i, x: i - 110, y: -i / 2, z: -i * 40 }));
+
 document.querySelector("pre").textContent = Object.entries(results)
     .map(([name, ms]) => name + "  " + ms.toFixed(2) + " ms").join("\n");
 document.title = JSON.stringify(results);

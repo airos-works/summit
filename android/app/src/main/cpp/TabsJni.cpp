@@ -4,7 +4,10 @@
 #include "core/ChangeStack.h"
 #include "core/EnergySaver.h"
 #include "core/FrequentSites.h"
+#include "core/InternalPages.h"
 #include "core/MemorySaver.h"
+#include "core/Pins.h"
+#include "core/Spaces.h"
 #include "core/TabGroups.h"
 #include "core/TabHygiene.h"
 #include "core/TabOrganizer.h"
@@ -88,59 +91,107 @@ TABS_JNI(jstring, cleanLabel)(JNIEnv* env, jclass, jstring name, jstring icon)
     return ToJava(env, json::array({summit::CleanTabName(ToString(env, name)), summit::CleanTabIcon(ToString(env, icon))}));
 }
 
-// Archived tabs (#741): the profile's "closed because they were not used" list.
-TABS_JNI(jstring, archiveDue)(JNIEnv* env, jclass, jstring list)
+// Browser.tabRecord; undecided when it isn't said.
+static summit::TabRecord Record(const json& tab)
+{
+    const auto name = tab.value("record", "");
+    return name == "allowed" ? summit::TabRecord::Allowed : name == "never" ? summit::TabRecord::Never : name == "own" ? summit::TabRecord::OwnHistory : summit::TabRecord::Undecided;
+}
+
+static std::vector<summit::HygieneTab> HygieneTabs(const std::string& list)
 {
     std::vector<summit::HygieneTab> tabs;
-    for (const auto& tab : List(ToString(env, list))) {
+    for (const auto& tab : List(list)) {
         summit::HygieneTab entry;
+        entry.record = Record(tab);
         entry.id = tab.value("id", int64_t {});
         entry.lastUsed = tab.value("lastUsed", int64_t {});
         entry.pinned = tab.value("pinned", false);
         entry.grouped = tab.value("grouped", false);
         entry.audible = tab.value("audible", false);
+        entry.capturing = tab.value("capturing", false);
         entry.shown = tab.value("shown", false);
+        entry.space = tab.value("space", "");
+        entry.container = tab.value("container", 0u);
         tabs.push_back(std::move(entry));
     }
-    int64_t age;
+    return tabs;
+}
+
+// The ids of a space's unpinned tabs (#1356).
+TABS_JNI(jlongArray, toClear)(JNIEnv* env, jclass, jstring list, jstring space)
+{
+    return ToJava(env, summit::TabsToClear(HygieneTabs(ToString(env, list)), ToString(env, space)));
+}
+
+TABS_JNI(jboolean, leftPin)(JNIEnv* env, jclass, jstring pin, jstring page)
+{
+    return summit::LeftPin(ToString(env, pin), ToString(env, page));
+}
+
+// Archived tabs (#741): the profile's "closed because they were not used" list.
+TABS_JNI(jstring, archiveDue)(JNIEnv* env, jclass, jstring list)
+{
+    auto tabs = HygieneTabs(ToString(env, list));
+    int hours;
+    summit::SpaceMap spaces;
     {
         std::lock_guard lock(gLock);
-        age = int64_t { 3600 } * summit::CloseUnusedHours(gProfile.tabPreferences.closeUnusedHours);
+        hours = summit::CloseUnusedHours(gProfile.tabPreferences.closeUnusedHours);
+        spaces = gProfile.spaces;
     }
     const auto now = summit::TabUseNow();
-    const auto due = summit::TabsToCleanUp(tabs, now, age);
+    const auto due = summit::TabsToCleanUp(tabs, now, hours, spaces);
     std::erase_if(tabs, [&](const auto& tab) { return std::find(due.begin(), due.end(), tab.id) != due.end(); });
-    return ToJava(env, { { "due", due }, { "delay", summit::CleanUpDelay(summit::NextCleanUpTime(tabs, age), now) } });
+    return ToJava(env, { { "due", due }, { "delay", summit::CleanUpDelay(summit::NextCleanUpTime(tabs, hours, spaces), now) } });
 }
 
 TABS_JNI(void, recordArchived)(JNIEnv* env, jclass, jstring list)
 {
-    std::vector<summit::PageRecord> pages;
+    std::vector<summit::CleanedTab> pages;
     for (const auto& page : List(ToString(env, list)))
-        pages.push_back({ page.value("url", ""), page.value("title", "") });
+        pages.emplace_back(page.value("url", ""), page.value("title", ""), page.value("space", ""), page.value("container", 0u), Record(page));
     std::lock_guard lock(gLock);
     gProfile.RecordCleanedTabs(std::move(pages), summit::TabUseNow());
 }
 
+// The archive (#1355), newest first: {"tabs", "locked": some of a locked space were left out}.
 TABS_JNI(jstring, archived)(JNIEnv* env, jclass)
 {
+    summit::ArchivePage archive;
+    {
+        std::lock_guard lock(gLock);
+        archive = summit::SelectArchivePage(gProfile);
+    }
     json pages = json::array();
-    std::lock_guard lock(gLock);
-    for (auto page = gProfile.recentlyCleaned.rbegin(); page != gProfile.recentlyCleaned.rend(); ++page)
-        pages.push_back({ { "url", page->url }, { "title", page->title }, { "time", page->visited } });
-    return ToJava(env, pages);
+    for (const auto& page : archive.tabs) {
+        const auto space = page.closedPlace ? page.closedPlace->space : std::string();
+        pages.push_back({ { "id", summit::ArchiveID(page) }, { "url", page.url }, { "title", page.title }, { "time", page.visited },
+            { "container", summit::ContainerOf(page) },
+            { "space", summit::HasSpace(archive.spaces, space) ? summit::ResolveSpace(archive.spaces, space).id : "" },
+            { "known", summit::HasSpace(archive.spaces, space) } });
+    }
+    return ToJava(env, { { "tabs", pages }, { "locked", archive.locked } });
 }
 
-TABS_JNI(void, removeArchived)(JNIEnv* env, jclass, jstring address, jlong time)
+TABS_JNI(jint, archivedCount)(JNIEnv*, jclass)
 {
-    const auto url = ToString(env, address);
     std::lock_guard lock(gLock);
-    auto& pages = gProfile.recentlyCleaned;
-    if (url.empty())
-        return pages.clear();
-    auto found = std::find_if(pages.begin(), pages.end(), [&](const auto& page) { return page.url == url && page.visited == time; });
-    if (found != pages.end())
-        pages.erase(found);
+    return static_cast<jint>(summit::SelectArchivePage(gProfile).tabs.size());
+}
+
+// Takes one out, to open or remove it; "" for all.
+TABS_JNI(void, removeArchived)(JNIEnv* env, jclass, jstring id)
+{
+    const auto one = ToString(env, id);
+    std::lock_guard lock(gLock);
+    if (one.empty()) gProfile.ClearCleanedTabs();
+    else gProfile.TakeCleanedTab(one);
+}
+
+TABS_JNI(jboolean, leavesPinnedSite)(JNIEnv* env, jclass, jstring page, jstring destination)
+{
+    return summit::LeavesPinnedSite(ToString(env, page), ToString(env, destination));
 }
 
 TABS_JNI(jlong, findOpenTab)(JNIEnv* env, jclass, jstring list, jstring url, jint container)

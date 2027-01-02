@@ -89,6 +89,15 @@ network::ProxySettings ProxyInForce(network::ProxySettings chosen)
     return chosen;
 }
 
+bool WindowsMediaMayConnect(const network::ProxySettings& proxy, bool environmentProxy, unsigned long discoveryError)
+{
+    if (proxy.mode == "none") return true;
+    if (environmentProxy) return false;
+    if (proxy.mode == "system") return true;
+    // Same no-script result as the network process in AutoProxyWin.h.
+    return proxy.mode == "pac" && proxy.pacURL == "wpad:" && discoveryError == ERROR_WINHTTP_AUTODETECTION_FAILED;
+}
+
 std::optional<network::RequestRoute> WindowsRequestRoute(const network::ProxySettings& proxy, const std::string& url)
 {
     if (proxy.mode != "pac") return network::RouteFor(proxy, {}, url);
@@ -122,5 +131,7 @@ sync::HelperNetwork WindowsSyncRoute(const network::ProxySettings& proxy, const 
         if (route->proxy.empty()) helper.direct.push_back(host);
         else helper.proxy = route->proxy;
     }
+    // Direct to all of them: the helper refuses exceptions without a proxy.
+    if (helper.proxy.empty()) helper.direct.clear();
     return helper;
 }

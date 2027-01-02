@@ -12,8 +12,12 @@ video { width: 752px; height: 426px; object-fit: fill; transform: translateZ(0) 
 <pre></pre>
 <script>
 // No device capture. A worker sends video frames with padded rows.
-// Use ?even for 1280 x 720, ?nv12 for interleaved chroma, ?full for
-// full range, or pass an encoded test file in ?file= on the same host.
+// Use ?even for 1280 x 720, ?1080p for 1920 x 1080 or ?2160p for 3840 x 2160.
+// Add nv12 for interleaved chroma, full for full range and grid for the
+// colour patches checked by test-gpu-display.py.
+// Override the default matrix with ?bt601 or ?bt709. For an encoded
+// clip use ?file= on the same host. The mse- clips produced by
+// make-gpu-color-videos.py use the Media Source player.
 function generate() {
     onmessage = async event => {
         try {
@@ -21,7 +25,8 @@ function generate() {
             const gen = new VideoTrackGenerator();
             postMessage({ track: gen.track }, [gen.track]);
             const writer = gen.writable.getWriter();
-            const width = opts.even ? 1280 : 641, height = opts.even ? 720 : 361;
+            const [width, height] = opts['2160p'] ? [3840, 2160] : opts['1080p'] ? [1920, 1080]
+                : opts.even ? [1280, 720] : [641, 361];
             const half = Math.ceil(width / 2), rows = Math.ceil(height / 2);
             const stride = (width + 31) & ~15, chroma = stride / 2;
             const first = height * stride;
@@ -30,22 +35,27 @@ function generate() {
             const layout = [{ offset: 0, stride }, { offset: first, stride: opts.nv12 ? stride : chroma }];
             if (!opts.nv12)
                 layout.push({ offset: second, stride: chroma });
+            // Include the limits of video range and full range, neutral
+            // greys, and both signs of each chroma component.
+            const luma = [0, 15, 16, 17, 32, 64, 96, 128, 160, 192, 224, 234, 235, 236, 240, 255];
+            const cb = [128, 80, 176, 128, 128, 64, 192, 112];
+            const cr = [128, 128, 128, 80, 176, 160, 96, 144];
             data.fill(237);
             for (let row = 0; row < height; ++row) {
                 for (let x = 0; x < width; ++x)
-                    data[row * stride + x] = 24 + (x * 206 / width | 0);
+                    data[row * stride + x] = opts.grid ? luma[Math.floor(x * 16 / width)] : 24 + (x * 206 / width | 0);
             }
             for (let row = 0; row < rows; ++row) {
                 for (let x = 0; x < half; ++x) {
-                    const step = Math.floor(row * 6 / rows);
+                    const step = Math.floor(row * (opts.grid ? 8 : 6) / rows);
                     const index = row * chroma + x;
-                    data[first + (opts.nv12 ? 2 * index : index)] = 52 + step * 29;
-                    data[opts.nv12 ? first + 2 * index + 1 : second + index] = 216 - step * 36;
+                    data[first + (opts.nv12 ? 2 * index : index)] = opts.grid ? cb[step] : 52 + step * 29;
+                    data[opts.nv12 ? first + 2 * index + 1 : second + index] = opts.grid ? cr[step] : 216 - step * 36;
                 }
             }
             const config = { format: opts.nv12 ? 'NV12' : 'I420', codedWidth: width, codedHeight: height,
                 layout, colorSpace: { primaries: 'bt709', transfer: 'bt709',
-                    matrix: opts.even ? 'bt709' : 'smpte170m', fullRange: !!opts.full } };
+                    matrix: opts.bt709 || (height >= 720 && !opts.bt601) ? 'bt709' : 'smpte170m', fullRange: !!opts.full } };
             for (let index = 0; ; ++index) {
                 const frame = new VideoFrame(data, { ...config, timestamp: index * 33333 });
                 await writer.write(frame);
@@ -100,10 +110,41 @@ if (v.requestVideoFrameCallback) {
     const count = () => { ++callbacks; v.requestVideoFrameCallback(count); };
     v.requestVideoFrameCallback(count);
 }
+function playFragments(name, codec) {
+    const source = new MediaSource();
+    v.src = URL.createObjectURL(source);
+    source.addEventListener('sourceopen', async () => {
+        URL.revokeObjectURL(v.src);
+        try {
+            const buffer = source.addSourceBuffer('video/mp4; codecs="' + codec + '"');
+            buffer.onerror = () => fail('SourceBuffer error');
+            buffer.addEventListener('updateend', () => {
+                if (!error) {
+                    source.endOfStream();
+                    v.play().catch(fail);
+                }
+            }, { once: true });
+            const response = await fetch(name);
+            if (!response.ok)
+                throw new Error('HTTP ' + response.status);
+            buffer.appendBuffer(await response.arrayBuffer());
+        } catch (exception) {
+            fail(exception);
+        }
+    }, { once: true });
+}
 let worker;
 if (params.has('file')) {
     const name = params.get('file');
-    if (/^[a-zA-Z0-9-]+\.(?:webm|mp4)$/.test(name))
+    const fragments = /^mse-(avc|hevc)-(480|720)-(full|limited)-(601|709)\.mp4$/.exec(name);
+    if (name === 'mse-avc-1080-full-601.mp4')
+        playFragments(name, 'avc1.640028');
+    else if (fragments) {
+        const hd = fragments[2] === '720';
+        const codec = fragments[1] === 'avc' ? (hd ? 'avc1.64001f' : 'avc1.64001e')
+            : (hd ? 'hvc1.1.6.L93.90' : 'hvc1.1.6.L90.90');
+        playFragments(name, codec);
+    } else if (/^[a-zA-Z0-9-]+\.(?:webm|mp4)$/.test(name))
         v.src = name;
     else
         fail('Expected a local MP4 or WebM file');

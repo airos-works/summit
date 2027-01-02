@@ -71,6 +71,23 @@ constexpr const char* kSqliteLibrary = "libsqlite3.so.0";
 #endif
 
 namespace summit {
+// Windows without Developer Mode or the symlink privilege still runs the
+// rest of the test. Unexpected fixture errors must remain failures.
+inline bool MakeTestSymlink(const std::filesystem::path& target, const std::filesystem::path& link, bool directory = false)
+{
+    std::error_code error;
+    if (directory) std::filesystem::create_directory_symlink(target, link, error);
+    else std::filesystem::create_symlink(target, link, error);
+#ifdef _WIN32
+    if (error == std::error_code(ERROR_PRIVILEGE_NOT_HELD, std::system_category())) {
+        std::fprintf(stderr, "No Windows symlink privilege, skipping link check for %s\n", link.filename().string().c_str());
+        return false;
+    }
+#endif
+    if (error) throw std::filesystem::filesystem_error("creating test symlink", target, link, error);
+    return true;
+}
+
 // A new folder of the test's own; empty if there cannot be one. Not in /tmp by
 // name: Android has none.
 inline std::string MakeTestFolder(const std::string& name)

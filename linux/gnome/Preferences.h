@@ -28,6 +28,7 @@ void AddProfilesGroup(AdwPreferencesPage*);
 void AddTranslationGroup(AdwPreferencesPage*);
 // Since Last Visit (docs/since-last-visit.md).
 void AddSinceLastVisitGroup(AdwPreferencesPage*);
+void AddWatchedPagesGroup(AdwPreferencesPage*);
 // Preferences › Browsing › Energy (#626, #640): Energy Saver's mode, unloading
 // unused tabs, sites kept awake and busy-tab warnings.
 void AddEnergyGroup(AdwPreferencesPage*);

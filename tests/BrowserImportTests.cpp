@@ -361,7 +361,8 @@ static void DiscoveryTests(const fs::path& work)
     chromium(".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser");
     chromium("snap/chromium/common/chromium");
     chromium("snap/brave/12/.config/BraveSoftware/Brave-Browser");
-    fs::create_directory_symlink("12", home / "snap/brave/current");
+    if (!summit::MakeTestSymlink("12", home / "snap/brave/current", true))
+        fs::rename(home / "snap/brave/12", home / "snap/brave/current");
     firefox(".mozilla/firefox");
     firefox(".config/mozilla/firefox");
     firefox(".var/app/org.mozilla.firefox/.mozilla/firefox");
@@ -467,7 +468,7 @@ static void DatabaseTests(const fs::path& work)
         // Only this user can look into the folder of the copy.
         size_t copies = 0;
         for (const auto& entry : fs::directory_iterator(fs::temp_directory_path()))
-            if (entry.path().filename().string().starts_with("summit-import-")) {
+            if (entry.path().filename().u8string().starts_with(u8"summit-import-")) {
                 ++copies;
 #ifndef _WIN32 // No such permissions: the user's temporary folder is private.
                 CHECK((fs::status(entry.path()).permissions() & (fs::perms::group_all | fs::perms::others_all)) == fs::perms::none);
@@ -771,9 +772,18 @@ int main(int argc, char** argv)
     const fs::path fixtures = fs::path(argv[1]) / "tests/fixtures/browser-import";
     if (void* handle = dlopen(kLibrary, RTLD_NOW)) dlclose(handle);
     else { std::cout << "SQLite is not installed: skipped\n"; return 0; }
-    const auto work = fs::temp_directory_path() / ("summit-browser-import-tests-" + std::to_string(getpid()));
-    fs::create_directories(work / "tmp");
-    setenv("TMPDIR", (work / "tmp").string().c_str(), 1);
+    const fs::path work = summit::MakeTestFolder("summit-browser-import-tests");
+    if (work.empty()) return 2;
+    const auto tmp = work / "tmp";
+    fs::create_directory(tmp);
+    // Count only this process's database copies, even when other imports
+    // run concurrently. Windows chooses TMP before TEMP and ignores TMPDIR.
+#ifdef _WIN32
+    if (_wputenv_s(L"TMP", tmp.c_str()) || _wputenv_s(L"TEMP", tmp.c_str())) return 2;
+#else
+    if (setenv("TMPDIR", tmp.c_str(), 1)) return 2;
+#endif
+    if (!fs::equivalent(fs::temp_directory_path(), tmp)) return 2;
     ChromiumTests(fixtures, work);
     WindowsTests(work);
     FirefoxTests(fixtures, work);

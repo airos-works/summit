@@ -20,7 +20,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -125,6 +127,33 @@ void SetAccels(GtkApplication* application, const std::string& action, const std
     gtk_application_set_accels_for_action(application, action.c_str(), list.data());
 }
 
+// What GNOME's own shortcuts take before Summit sees them (switching
+// workspaces, among others), as the person has them set (#1373).
+void KeepSystemKeys()
+{
+    const char* desktop = g_getenv("XDG_CURRENT_DESKTOP");
+    if (!desktop || !strstr(desktop, "GNOME"))
+        return;
+    std::map<std::string, std::string> kept;
+    for (const char* id : { "org.gnome.desktop.wm.keybindings", "org.gnome.settings-daemon.plugins.media-keys" }) {
+        g_autoptr(GSettingsSchema) schema = g_settings_schema_source_lookup(g_settings_schema_source_get_default(), id, TRUE);
+        if (!schema)
+            continue;
+        g_autoptr(GSettings) settings = g_settings_new(id);
+        g_auto(GStrv) keys = g_settings_schema_list_keys(schema);
+        for (char** key = keys; *key; ++key) {
+            g_autoptr(GVariant) value = g_settings_get_value(settings, *key);
+            if (!g_variant_is_of_type(value, G_VARIANT_TYPE_STRING_ARRAY))
+                continue;
+            g_auto(GStrv) accels = g_variant_dup_strv(value, nullptr);
+            for (char** accel = accels; *accel; ++accel)
+                if (const auto shortcut = AccelShortcut(*accel); !shortcut.empty())
+                    kept.emplace(shortcut, strstr(*key, "workspace") ? "the desktop’s workspaces" : "the desktop");
+        }
+    }
+    shortcuts::SetFrontEndKept(std::move(kept));
+}
+
 // ---------------------------------------------------------------- the page
 
 struct Page {
@@ -195,6 +224,68 @@ void Refresh(Page* page)
     gtk_widget_set_sensitive(page->resetAll, anyCustom);
 }
 
+// "Use Arc's shortcuts" (#1373): what would change, before anything does.
+void UseArcKeys(Page* page, GtkWidget* anchor)
+{
+    auto plan = std::make_shared<shortcuts::PresetPlan>(shortcuts::PlanArcPreset(Browser::shared().profile().shortcuts,
+        [](std::string_view id) { return !CommandAction(id).empty(); }));
+    const auto named = [](const std::string& keys) { return keys.empty() ? std::string("None") : ShortcutLabel(keys); };
+    const bool any = !plan->changes.empty();
+    auto* dialog = adw_alert_dialog_new(any ? "Use Arc’s Shortcuts?" : "Nothing to Change",
+        any ? "These keys change. Reset All gives every command its own keys back." : "Summit has Arc’s keys for every command that can have them.");
+    adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "cancel", any ? "_Cancel" : "_Close");
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    if (any) {
+        adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "use", "_Use Them");
+        adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "use", ADW_RESPONSE_SUGGESTED);
+        adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "use");
+    }
+    auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 18);
+    const auto group = [&](const char* title) {
+        auto* made = adw_preferences_group_new();
+        adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(made), title);
+        gtk_box_append(GTK_BOX(box), made);
+        return ADW_PREFERENCES_GROUP(made);
+    };
+    const auto row = [](AdwPreferencesGroup* group, const std::string& title, const std::string& subtitle) {
+        auto* made = adw_action_row_new();
+        adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(made), FALSE);
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(made), title.c_str());
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(made), subtitle.c_str());
+        adw_preferences_group_add(group, made);
+    };
+    if (any) {
+        auto* changes = group("Keys That Change");
+        for (const auto& change : plan->changes)
+            row(changes, Label(change.id), "Now " + named(change.from) + ", then " + named(change.to));
+    }
+    if (!plan->left.empty()) {
+        auto* left = group("Left as They Are");
+        for (const auto& each : plan->left)
+            row(left, Label(each.id) + " (" + named(each.keys) + ")", each.why);
+    }
+    if (any || !plan->left.empty()) {
+        auto* scroll = gtk_scrolled_window_new();
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+        gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll), TRUE);
+        gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll), 420);
+        gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), box);
+        adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), scroll);
+    } else
+        g_object_unref(g_object_ref_sink(box));
+    struct Use {
+        Page* page;
+        std::shared_ptr<shortcuts::PresetPlan> plan;
+    };
+    g_signal_connect_data(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, Use* use) {
+        if (g_strcmp0(response, "use"))
+            return;
+        Browser::shared().profile().shortcuts = use->plan->settings;
+        Saved(use->page, "Summit uses Arc’s shortcuts now.");
+    }), new Use { page, plan }, [](gpointer data, GClosure*) { delete static_cast<Use*>(data); }, GConnectFlags(0));
+    adw_dialog_present(ADW_DIALOG(dialog), anchor);
+}
+
 // Record Keys: a dialog that takes the next Ctrl shortcut pressed.
 void Record(Page* page, const std::string& id, GtkWidget* anchor)
 {
@@ -242,7 +333,7 @@ void Record(Page* page, const std::string& id, GtkWidget* anchor)
         bool usable = false;
         if (shortcut.empty())
             text = "Use Ctrl with a letter, a digit or another key, and Shift or Alt if you like.";
-        else if (const auto kept = shortcuts::Protected(shortcut); !kept.empty())
+        else if (const auto kept = shortcuts::KeptFor(shortcut); !kept.empty())
             text = ShortcutLabel(shortcut) + " is kept for " + std::string(kept) + ".";
         else {
             text = ShortcutLabel(shortcut);
@@ -326,6 +417,7 @@ void ApplyShortcuts(GtkApplication* application)
                 frontEnd[std::string(command->id)] = first;
         }
         shortcuts::SetFrontEndDefaults(std::move(frontEnd));
+        KeepSystemKeys();
         shortcuts::Sanitize(Browser::shared().profile().shortcuts);
     }
     const auto& settings = Browser::shared().profile().shortcuts;
@@ -348,6 +440,10 @@ void ApplyShortcuts(GtkApplication* application)
         SetAccels(application, action, accels);
         customizedActions.push_back(action);
     }
+    // Where + is on the key of =, Zoom In's Ctrl++ is the same as Ctrl+Shift+=,
+    // and the accelerators would prefer it (see BrowserWindow::plusKey).
+    if (std::find(taken.begin(), taken.end(), "<Control><Shift>equal") != taken.end())
+        taken.push_back("<Control>plus");
     // No other action keeps keys the user gave a command (and the others
     // have their own back when the user takes them away again).
     for (const auto& [action, own] : originals) {
@@ -458,6 +554,10 @@ void AddShortcutsPage(AdwDialog* dialog)
         });
     }), page);
     gtk_box_append(GTK_BOX(footer), page->status);
+    auto* arc = gtk_button_new_with_label("Use Arc’s Shortcuts…");
+    gtk_widget_set_valign(arc, GTK_ALIGN_CENTER);
+    g_signal_connect(arc, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer data) { UseArcKeys(static_cast<Page*>(data), GTK_WIDGET(button)); }), page);
+    gtk_box_append(GTK_BOX(footer), arc);
     gtk_box_append(GTK_BOX(footer), page->resetAll);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), footer);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(preferences), ADW_PREFERENCES_GROUP(group));

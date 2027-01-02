@@ -9,6 +9,7 @@
 // site (the engine hands such a navigation back) or closes, or with End
 // Off-the-Record Visit in the address field's mask menu.
 #include "BrowserWindow.h"
+#include "SharedProfile.h"
 #include "Chrome.h"
 #include "core/LinkPrivacy.h"
 #include "core/RequestOtr.h"
@@ -91,6 +92,31 @@ std::shared_ptr<BWebKitContext> BrowserWindow::TabContext(const Tab& tab) const
 {
     if (tab.offTheRecord) return tab.offTheRecord->context;
     return ContainerContext(tab.container);
+}
+
+bool BrowserWindow::LeavesNoRecord(const Tab& tab) const
+{
+    if (tab.offTheRecord || !tab.offTheRecordPending.empty()) return true;
+    if (fPrivate) return false;
+    // Before the question, while the page is asked for.
+    if (!tab.loadSuccessSequence && tab.deferredURL.empty() && AsksForOffTheRecord(tab.url)) return true;
+    // Over an earlier page the tab still has that one's address.
+    return tab.safetyReason.starts_with("request-otr") && (!tab.safetyBack || tab.url == tab.safetyURL);
+}
+
+TabRecord BrowserWindow::MayRecord(const Tab& tab) const
+{
+    const bool asking = !tab.offTheRecordPending.empty() || tab.safetyReason.starts_with("request-otr");
+    return RecordOf(Unrecorded(tab), asking || Unanswered(tab) || GoneContainer(tab.container), true, fShared->HasOwnHistory(tab.container), tab.url);
+}
+
+std::optional<PageRecord> BrowserWindow::ListedPage(const Tab& tab) const
+{
+    if (!LeavesNoRecord(tab) && (fPrivate || !tab.url.starts_with("https://") || tab.url == tab.answeredURL))
+        return PageRecord { tab.url, tab.title };
+    // The question takes nothing back: Visit Normally was the answer before.
+    if (tab.answeredURL.empty() || tab.offTheRecord || !tab.offTheRecordPending.empty()) return std::nullopt;
+    return PageRecord { tab.answeredURL, tab.answeredTitle };
 }
 
 bool BrowserWindow::OffTheRecordMessage(BMessage& message)
@@ -186,6 +212,7 @@ bool BrowserWindow::OffTheRecordMessage(BMessage& message)
 void BrowserWindow::ShowOffTheRecordPrompt(Tab& tab, const std::string& url, const std::string& reason)
 {
     ShowSafetyWarning(tab, url, reason == "header" ? "request-otr-header" : "request-otr-list");
+    SaveSession();
 }
 
 void BrowserWindow::StartOffTheRecord(Tab& tab, const std::string& url)

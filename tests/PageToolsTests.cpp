@@ -129,6 +129,13 @@ static void TestSettings()
     profile = summit::Profile::FromJSON(nlohmann::json::parse(profile.Serialize()), error);
     CHECK(profile.selectionSearchButton && profile.hideToolbarWhileScrolling);
 
+    CHECK(!profile.pageMinimap);
+    profile.pageMinimap = true;
+    auto saved = nlohmann::json::parse(profile.Serialize());
+    CHECK(summit::Profile::FromJSON(saved, error).pageMinimap);
+    saved["pageMinimap"] = "true";
+    CHECK(!summit::Profile::FromJSON(saved, error).pageMinimap);
+
     // Pull to reload (#969).
     using namespace summit;
     CHECK(profile.pullToReload);

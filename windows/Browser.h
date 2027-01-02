@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Instance.h"
+#include "core/ContainerHistory.h"
 #include "core/HistorySwipe.h"
 #include "Paint.h"
 #include "TorService.h"
@@ -26,6 +27,7 @@
 #include "core/ChromeReveal.h"
 #include "core/EnergySaver.h"
 #include "core/FormResend.h"
+#include "core/InternalPages.h"
 #include "core/ScrollChrome.h"
 #include "core/SelectionSearch.h"
 #include "core/SidebarImport.h"
@@ -83,6 +85,9 @@ struct Tab;
 // What the strip, the lists of tabs and the window's title call a tab: the
 // name it was given, a pin's own name, or its page's title.
 std::wstring label(const Tab&);
+// "container Work", or empty (ContainerMenus.cpp).
+std::wstring containerWords(const Tab&);
+std::wstring containerWords(uint32_t container);
 bool update(HWND, bool automatic);
 // The page-world scripts every window's pages get.
 enum class PageKind;
@@ -148,21 +153,26 @@ enum Command : unsigned {
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ShowBookmarks = 321, EditBookmark = 322, BookmarkTabs = 323, NewBookmarkFolder = 324, // Bookmarks.cpp
     BookmarksBar = 325, BarMore = 326, BarEntry = 400, BarEntryEnd = 800, // BookmarkBar.cpp
+    GoToSpace = 810, MoveToSpace = 819, ClearSpace, FavoriteTab, NewPinFolderHere, BackToPin, ReturnPins, UnloadTab, PaneLeft, PaneRight, PaneUp, PaneDown, MuteAllTabs, PauseAllMedia, SidebarSide, LockSpace, LockSpaces, CopySpaceLinks, ExportSpaces, WatchPage, // TabCommands.cpp
     SpaceItem = 1520, // and the numbers after it: the menu Spaces (SpaceMenus.cpp)
     SpaceButton = 1660, MoreSpaces = 1692, AddSpaceButton = 1693, // the marks at the sidebar's foot (SpaceFoot.cpp)
     MediaCard = 1650, MediaCardPrevious, MediaCardPlay, MediaCardNext, MediaCardMute, MediaCardPicture, MediaCardClose, // SideMedia.cpp
-    CleanedTab = 1600, CleanedTabLimit = 40, CleanedAll = 1640, CleanedClear = 1641, // RecentlyCleaned.cpp
+    ContainerChip = 393, ContainerTab = 1950, ContainerTabLimit = 50, // ContainerMenus.cpp
+    CleanedTab = 1600, CleanedTabLimit = 40, CleanedAll = 1640, CleanedClear = 1641, ShowCleaned, // RecentlyCleaned.cpp
     ChooseTab = 2000,
     ChoosePage = 10000
 };
 class BookmarkPages;
 class ReadingList;
+class CleanedPage;
 class OfflineCopies;
 class PrivacyReport;
 class Feeds;
 class WinSync;
 class WinSinceLastVisit;
+class PageWatches;
 class WinExtensions;
+class Containers;
 class McpService;
 class Palette;
 class PopupMenu;
@@ -206,6 +216,13 @@ struct Tab {
     std::string space, pin;
     // An ordinary tab whose pin was removed: that pin's again when it is back.
     std::string lostPin;
+    // Its container (Containers.h, #1032), 0 for none. placed: a rule or the
+    // person put it there, so its first page, placedURL, stays. movedAt: when a
+    // page of it last went to another.
+    uint32_t container = 0;
+    bool placed = false;
+    std::string placedURL;
+    int64_t movedAt = 0;
     bool audible = false, muted = false;
     // Mute Site (#730): the site last looked at, and whether it muted the tab.
     std::string muteSite;
@@ -275,6 +292,8 @@ struct Tab {
     void explainFailure(const std::string& domain, int code, const std::string& url, const std::wstring& description);
     std::wstring failureText() const;
     std::string awaitingTitle;
+    // Loaded again because its site was forgotten: no visit of the person.
+    forgetting::LoadedByForgetting quiet;
     // The title of the page that is shown, and its address: the engine forgets
     // it for a load that then becomes a download or is stopped.
     std::string shownTitle, shownTitleURL;
@@ -356,6 +375,17 @@ struct Tab {
     bool toOpenTab(WKNavigationActionRef);
     bool routed(WKNavigationActionRef);
     bool rewritten(WKNavigationActionRef);
+    bool leavesPin(WKNavigationActionRef);
+    bool toContainer(WKNavigationActionRef);
+    bool withoutContainer();
+    // A web page whose container is not in the list any more (#1382): the tab
+    // shows a question in its place, and keeps the container's number until the
+    // answer (SiteWarnings.cpp).
+    bool containerMissing() const;
+    void askAboutContainer();
+    bool containerAgain(); // of its pin; also true when it opens without one
+    void openWithoutContainer();
+    void leaveQuestion();
     // HttpsOnly.cpp. HTTPS-Only: httpsSent is the https address that loads in
     // place of an http one, and since when. httpOffer: the http address that
     // the failure page lets a person go on to. typedHttp: that of a name typed
@@ -398,6 +428,15 @@ struct Tab {
     bool apart() const;
     BrowsingKind kind() const; // a visit counts as private
     bool unrecorded() const;
+    // The last address here that its site answered, also before a restart. A
+    // site can ask to be left out of the records as it answers: until then
+    // nothing that is written down or sent has the address.
+    std::string answeredURL;
+    bool unanswered() const;
+    // What the closed tabs and the other devices get, empty for nothing.
+    PageRecord answeredPage() const;
+    bool lockedAway() const; // SpaceLocks.cpp (#1377)
+    summit::TabRecord mayRecord() const; // for the clean-up
     bool canGoOffTheRecord() const;
     void visitOffTheRecord(const std::string& url);
     void endVisit();
@@ -497,6 +536,8 @@ struct StripState {
         bool muted = false;
         std::string space, pin;
         bool closing = false; // by the change itself
+        std::string answeredURL;
+        uint32_t container = 0;
     };
     TabStrip strip;
     std::vector<TabTiling> tilings;
@@ -588,6 +629,7 @@ struct Window {
         // Resting on another tab, or over a pane of the page: a split view.
         int64_t join = 0, tile = 0, before = 0;
         std::optional<PinCommand> pin; // what a drop does with a pin
+        unsigned mark = 0; // the button of a space at the sidebar's foot (#1360)
         TileSide side = TileSide::Right;
     } drag;
     static constexpr UINT_PTR joinTimer = 5, dragScrollTimer = 15;
@@ -663,6 +705,12 @@ struct Window {
     void shareLink(const std::string& url, const std::string& title);
     void shareSelection();
     void exportBookmarks();
+    // PlaceLinks.cpp (#1363)
+    void exportSpaces();
+    void copyLinks(const std::vector<BookmarkNode>&);
+    void copySpaceLinks(const std::string& space);
+    void openPinsIn(const std::string& folder);
+    void saveLinksFile(const std::wstring& title, const std::wstring& name, std::function<std::string()> html, const std::wstring& saved);
     // Bookmarks.cpp (#936): the page of all bookmarks, and menus of folders.
     void showBookmarks();
     void bookmarkItems(HMENU, const BookmarkNode& folder);
@@ -834,6 +882,19 @@ struct Window {
     Connection connectionNow() const;
     void connectionChanged();
     int placeConnection(const Painter&, int left, int right);
+    // Containers (ContainerMenus.cpp, #1032): the name before the address, the
+    // dot on a tab, and the menus.
+    std::string containerShown;
+    std::wstring containerName, containerHelp;
+    std::vector<uint32_t> containersShown;
+    uint32_t containerNow() const;
+    std::string containerLook() const;
+    int placeContainer(const Painter&, int left, int right);
+    void paintContainer(const Painter&, const Colors&, const Button&) const;
+    void paintContainerDot(const Painter&, uint32_t container, int x, int y, COLORREF back) const;
+    void containerMenu(HMENU root);
+    bool containerCommand(unsigned);
+    bool containerButtonMenu(unsigned button);
     void paintConnection(const Painter&, const Colors&, const Button&) const;
     void showSiteInfo();
     void paint(HDC, RECT);
@@ -894,7 +955,8 @@ struct Window {
     void toggleFullscreen();
     bool pageFullscreen(Tab&, bool enter);
     void hideFullscreenHint();
-    Tab* open(PageRecord = {}, bool select = true, WKPageConfigurationRef = nullptr, Tab* opener = nullptr);
+    // container: otherwise that of a closed tab that comes back, or the opener's.
+    Tab* open(PageRecord = {}, bool select = true, WKPageConfigurationRef = nullptr, Tab* opener = nullptr, std::optional<uint32_t> container = std::nullopt);
     void insertTab(std::unique_ptr<Tab>, Tab* opener);
     void select(size_t);
     void close(Tab*);
@@ -942,6 +1004,8 @@ struct Window {
     std::shared_ptr<const ClosedPlace> closedPlace(const Tab&) const;
     void putBack(Tab&, size_t index);
     std::vector<Tab*> reopenSession(ClosedSession);
+    std::vector<int64_t> undoable(std::vector<int64_t>) const;
+    std::wstring closedTabs(const std::vector<int64_t>&) const;
     void closeTogether(const std::vector<int64_t>&, const std::wstring& message, bool cleaned = false, const char* change = "Close tabs");
     std::vector<HygieneTab> hygieneTabs() const;
     void closeDuplicates();
@@ -950,7 +1014,8 @@ struct Window {
     void pin(Tab&, bool);
     void editPin(Tab&);
     void separateFromPin(Tab&);
-    void duplicate(Tab&);
+    void duplicate(Tab&, bool show = true);
+    bool openBeside(unsigned button, bool show);
     void group(Tab&, int64_t group = 0, int64_t parent = 0);
     void nameGroup(int64_t);
     std::wstring groupName(int64_t) const; // "Outer / Inner"
@@ -970,6 +1035,7 @@ struct Window {
     std::string space;
     bool spacesOn() const; // not in private and small windows
     const SpaceEntry& activeSpace() const;
+    uint32_t spaceContainer() const;
     std::string newTabSpace() const { return spacesOn() ? activeSpace().id : std::string(); }
     const SpaceEntry& spaceOf(const Tab&) const;
     bool inSpace(const Tab&, const std::string& id) const;
@@ -999,6 +1065,7 @@ struct Window {
         Tab* tab = nullptr;                  // null until it is used here
         std::wstring title;
         std::string icon, color, url;
+        uint32_t container = 0;              // of its pin
     };
     // The tiles that every space shows (a folder is one), and the rows of the
     // space on show with their folders open and closed as in this window.
@@ -1072,6 +1139,8 @@ struct Window {
     void openImported(const std::vector<importing::StoredSidebar::OpenTab>&, uint64_t mark);
     void closeImported(uint64_t mark);
     void pinTip(int64_t key);
+    RECT backIcon(const StripItem&) const;
+    void paintLeft(const Painter&, const Colors&, COLORREF behind, const RECT& icon);
     std::wstring pinTipText;
     bool dropPinPlace(POINT);
     std::shared_ptr<PinChange> pinChange; // of the change going on
@@ -1079,6 +1148,9 @@ struct Window {
     bool staysPut = false; // the tabs change, but the strip does not scroll to the selected one
     // SpaceFoot.cpp
     int spaceFoot() const; // the height of the marks' row
+    bool overSpace(POINT); // a drag, in drag.mark
+    void showMarkedSpace();
+    bool dropOnSpace(int64_t key, unsigned mark);
     void layoutSpaces(RECT, bool narrow, const std::function<void(Button)>& place);
     void paintSpace(const Painter&, const Colors&, const Button&);
     // At the middle of `where`: a theme's colors differ from place to place.
@@ -1101,6 +1173,23 @@ struct Window {
     void spaceMenu(PopupMenu&, const std::string& id);
     void spacesMenu(PopupMenu&);
     void toSpaceMenu(PopupMenu&, Tab&);
+    void spaceChoices(PopupMenu&, Tab&);
+    void homeSpacesMenu(PopupMenu&); // of a small window (#1371)
+    int64_t usedAt = 0;              // when it last had the focus
+    // TabCommands.cpp: what the menus do, as commands (#1354).
+    std::optional<bool> offersTabCommand(unsigned) const;
+    bool tabCommand(unsigned);
+    POINT menuPlace(int64_t key) const;
+    std::vector<int64_t> otherTabs() const;
+    int64_t paneBeside(unsigned command) const;
+    bool leftPin(const Tab&) const; // its tab is at another page (#1357)
+    void backToPin(Tab&);
+    std::vector<int64_t> pinsAway(const std::string& space) const;
+    void returnPins(const std::string& space);
+    void recordCleaned(const std::vector<int64_t>&);
+    std::vector<int64_t> clearable(const std::string& space) const;
+    void clearSpace(const std::string& id);
+    void showPlace(const std::string& id, bool folder);
     // Startup.cpp: the questions before closing (#729).
     bool asking = false;
     bool ask(Closing, const ClosingState&);
@@ -1114,15 +1203,28 @@ struct Window {
     std::string copied(const std::string& url) const;
     // Names and icons of tabs (#712), and Tidy Tabs (#723): core/TabOrganizer.h.
     void renameTab(Tab&);
+    void setTabName(Tab&, const std::string& name);
+    // RowNames.cpp: a name that is typed in its row (#1359). nameRow is false
+    // where the row has no room for it: a dialog asks then.
+    HWND rowName = nullptr;
+    int64_t rowNamed = 0;
+    bool rowNameKeys = false; // from the keyboard, where the focus goes back to
+    RECT nameRect(const StripItem&) const;
+    bool nameRow(int64_t key, bool keyboard);
+    bool rowNameKey(const MSG&);
+    void placeRowName();
+    void endRowName(bool keep);
+    void setRowName(int64_t key, const std::wstring& typed);
     void chooseTabIcon(Tab&);
     void tidyTabs();
     void scheduleCleanUp();
     void cleanUp();
     // RecentlyCleaned.cpp (#1041)
-    std::vector<PageRecord> cleanedShown;
+    std::vector<std::string> cleanedShown; // ArchiveID
     void cleanedMenu(HMENU history);
     bool cleanedCommand(unsigned);
-    void cleanedReturned(const std::string& url);
+    bool openCleaned(PageRecord, bool select); // false: its container is gone
+    void cleanedReturned(const std::string& url, uint32_t container);
     void showToast(const std::wstring& text, const std::wstring& button = {}, std::function<void()> action = {});
     void hideToast();
     void tabMenu(Tab&, POINT screen);
@@ -1145,6 +1247,12 @@ struct Window {
     RECT frameOf(const Tab&) const;
     void showPages(); // the pages on screen, at their places
     void hideForLock(bool); // PrivateLock.cpp
+    // SpaceLocks.cpp (#1377)
+    void leaveLocked();
+    void lockSpace(const std::string& id);
+    void unlockSpace(const std::string& id, std::function<void(Window&)> then);
+    void removeSpaceLock(const std::string& id);
+    void unlockGone();
     void tilingsChanged();
     bool dropTile(int64_t);
     void tile(Tab&, Tab& anchor, TileSide);
@@ -1196,6 +1304,8 @@ struct Window {
     bool captionPressed = false;
     std::wstring groupText(const TabStrip::Group&) const;
     int sideWidth() const;
+    bool sideOnRight() const; // the vertical tabs (#1378)
+    void setSideOnRight(bool);
     void layoutStrip();
     void holdTabs(const StripItem&);
     void releaseTabs();
@@ -1227,6 +1337,7 @@ struct Window {
     void accessCollapsed(int64_t group, bool on);
     void announce(const std::wstring&);
     void focusChrome(bool strip, int64_t key);
+    void revealRow(int64_t key);
     bool chromeKey(unsigned key, bool shift);
     void paintFocus(const Painter&, const Colors&);
 };
@@ -1258,6 +1369,7 @@ struct Application {
     // read-only profile), by PageKind.
     Owned<WKUserContentControllerRef> pageScripts[3];
     std::unique_ptr<PageTools> tools;
+    std::unique_ptr<CleanedPage> cleanedPage;
     std::unique_ptr<win::ReadingList> readingList; // OwnPages.h (#945)
     std::unique_ptr<OfflineCopies> offlineCopies;
     std::unique_ptr<PrivacyReport> privacyReport;
@@ -1288,10 +1400,13 @@ struct Application {
     void newTorConnection(Tab&);
     HttpsOnly httpsOnly;
     std::unique_ptr<WinSinceLastVisit> sinceLastVisit;
+    std::unique_ptr<PageWatches> pageWatches; // #1376
     std::unique_ptr<WinSync> sync;
     std::unique_ptr<WinExtensions> extensions;
+    std::unique_ptr<Containers> containers; // null: the engine has none
     std::unique_ptr<McpService> mcp;
     UINT_PTR saveTimer = 0, updateTimer = 0, syncTimer = 0;
+    bool removal = false; // the next save is of one (scheduleRemoval)
     UINT syncInterval = 0;
     std::unique_ptr<TorService> tor;
     std::unique_ptr<PictureInPicture> pip;
@@ -1302,9 +1417,14 @@ struct Application {
     TypedRedirectWatch typedWatch;
     Application();
     ~Application();
-    WKWebsiteDataStoreRef dataStore(bool privateMode, bool torMode = false);
+    WKWebsiteDataStoreRef dataStore(bool privateMode, bool torMode = false, uint32_t container = 0);
+    // Every store that settings for ordinary windows go to: the main one and
+    // those of the containers in use.
+    std::vector<WKWebsiteDataStoreRef> ordinaryStores() const;
+    // With those of containers that no tab was opened in since Summit started.
+    std::vector<WKWebsiteDataStoreRef> storesForClearing();
     // store: that of an off-the-record visit, whose pages are as private ones.
-    Owned<WKPageConfigurationRef> configuration(bool privateMode, bool torMode = false, WKWebsiteDataStoreRef store = nullptr);
+    Owned<WKPageConfigurationRef> configuration(bool privateMode, bool torMode = false, WKWebsiteDataStoreRef store = nullptr, uint32_t container = 0);
     // OffTheRecord.cpp (#902). Hosts: the list's, and those visited normally
     // until Summit ends.
     std::set<std::string> offTheRecordHosts, offTheRecordNormally;
@@ -1340,6 +1460,10 @@ struct Application {
     std::vector<PlacedPin> placedShown;
     Window* windowForImport(int64_t asked); // SidebarFile.cpp
     void loadPins();
+    // A lasting container's name, which pins keep, and its number here.
+    std::string containerName(uint32_t id) const;
+    uint32_t containerNumber(const std::string& name) const;
+    uint32_t containerOfPin(const std::string& id) const; // kUnknownContainer: asks first
     void lightPins();
     void fitPins();
     // Startup.cpp (#728).
@@ -1369,7 +1493,7 @@ struct Application {
     std::optional<std::string> rewrittenAddress(const std::string& url) const;
     Window* outsideWindow();
     // from: whose link it is.
-    Window* openSmall(bool privateMode, const std::string& url = {}, Window* over = nullptr, Tab* from = nullptr);
+    Window* openSmall(bool privateMode, const std::string& url = {}, Window* over = nullptr, Tab* from = nullptr, uint32_t container = 0);
     void moveToSmall(Tab&);
     void setSiteMuted(const std::string& url, bool);
     std::unique_ptr<PagePictures> pictures; // TabCards.cpp
@@ -1394,7 +1518,20 @@ struct Application {
     // For an extension: nothing is asked, and nothing for done when something
     // would be lost with the page.
     void unloadIfIdle(int64_t tab, std::function<void(Tab*)> done);
+    // Only asks the page; null when something would be lost with it.
+    void ifIdle(int64_t tab, std::function<void(Tab*)> done);
     energy::Tab energyTab(const Tab&) const;
+    void setReaderLook(const std::function<void(ReaderLook&)>& change); // Reader.cpp
+    std::map<std::string, std::vector<PageRecord>> openInSpaces() const; // PlaceLinks.cpp (#1363)
+    // SpaceLocks.cpp (#1377)
+    UINT_PTR spaceTimer = 0;
+    std::string openSpace();
+    std::string closedID() const;
+    void lockSpaces(const std::string& id = {}); // without one: all
+    void spacesLocked();
+    void watchSpaceLocks();
+    void checkSpaceLocks();
+    bool confirmPerson(HWND over, const std::wstring& reason);
     // PrivateLock.cpp (#948)
     UINT_PTR privateTimer = 0;
     void lockPrivateWindows();
@@ -1404,7 +1541,13 @@ struct Application {
     void checkPrivateWindows();
     // MoveTabs.cpp
     Tab* transfer(Tab&, Window& to, size_t index, bool merging = false);
-    void moveToWindow(Tab&, Window&);
+    void moveToWindow(Tab&, Window&, const std::string* space = nullptr);
+    void muteAll(Window& from);
+    void pauseAll(Window& from);
+    std::set<int64_t> mutedTogether;
+    // Small windows that nobody used for some hours close (#1371, Links.cpp).
+    void watchSmallWindows();
+    UINT_PTR smallTimer = 0;
     Window* moveToNewWindow(Tab&, const POINT* at = nullptr);
     size_t mergeWindows(Window& into);
     void torChanged();
@@ -1414,6 +1557,8 @@ struct Application {
     void newTorCircuits();
     void closed(Window*);
     void schedule();
+    // Something was removed that the copy beside the file is not to keep.
+    void scheduleRemoval();
     void setSyncTimer(UINT interval);
     void save();
     void check();
@@ -1461,16 +1606,36 @@ struct Application {
     bool fingerprintingScriptsGiven = false;
     void applyHardened();
     Profile::Hardening hardeningFor(const Tab&) const;
-    std::map<std::string, int> hardenedChoices, hardenedGiven; // what the engine was told, by site; the second with the ordinary session's familiar hosts
-    std::map<std::string, int> fingerprintingGiven; // what the ordinary session was told, by site
+    std::map<std::string, int> hardenedChoices; // what the engine was told, by site
+    std::map<uint32_t, std::map<std::string, int>> hardenedGiven; // with the familiar hosts; by container, 0 for the main store
+    std::map<uint32_t, std::map<std::string, int>> fingerprintingGiven; // what each ordinary store was told, by site; as hardenedGiven
     void redrawWindows();
     // Asks from when on, then clears what sites keep and the cache, or the cache alone.
     void askToClearSiteData(HWND owner, bool everything);
     void clearSitesSince(int64_t since, int64_t until, bool usedBefore, forgetting::SiteUses, std::function<void()> done);
     // History, recently closed tabs and what goes with them, all or since a
     // time (seconds since 1970); false when that is not saved.
-    bool forgetHistory(int64_t since = 0);
-    void forgetForms(int64_t since = 0);
+    // container: that one's own alone (0: the shared one); none: all.
+    bool forgetHistory(int64_t since = 0, std::optional<uint32_t> container = std::nullopt);
+    void forgetForms(int64_t since = 0, std::optional<uint32_t> container = std::nullopt);
+    // Containers with a history of their own (#1318, ContainerHistory.cpp):
+    // the one a tab's pages are looked up in, and the only way to change it.
+    // Of a container only its history and typedRedirects are in the Profile.
+    std::unique_ptr<ContainerHistories> ownHistories;
+    void openOwnHistories();
+    bool hasOwnHistory(uint32_t container) const;
+    const Profile& historyOf(const Tab*) const;
+    bool changeHistory(const Tab&, const std::function<bool(Profile&)>& change, bool removal = false);
+    FormHistory* formsOf(const Tab*) const;
+    size_t formValues() const;
+    void flushForms();
+    std::vector<HistorySource> historySources() const;
+    forgetting::SiteUses siteUses() const;
+    std::string giveOwnHistory(uint32_t container);
+    std::string endOwnHistory(uint32_t container, bool merge);
+    std::wstring ownHistoryText(uint32_t container) const;
+    std::wstring endOwnHistoryText(uint32_t container) const;
+    bool clearOwnHistories(int64_t since, std::optional<uint32_t> container = std::nullopt);
     // Back and Forward of the open tabs lead to no cleared page (#915). Call it
     // before the session is saved. site: only lists that lead to it.
     void clearTabLists(const std::string& site = {});
@@ -1602,6 +1767,7 @@ std::string pressedKeys(const MSG&);
 // is no shortcut.
 bool typesCharacter(const MSG&);
 void copyText(HWND owner, const std::wstring&);
+std::wstring clipboardText(HWND owner);
 // Data.rc: a file built into Summit.exe.
 std::string builtIn(const wchar_t* name);
 bool readsAloud(); // SmallCommands.cpp

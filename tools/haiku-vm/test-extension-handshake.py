@@ -336,6 +336,26 @@ def run(vm, work, packages, server=None, before=None, haiku=None):
         except queue.Empty:
             guest('tail -40 /Data/handshake.log')
             raise SystemExit('No extension handshake result')
+        # Exercise another page in the same installed browser and profile.
+        sys.path.insert(0, str(HERE.parents[1] / 'tests/browser'))
+        sys.path.insert(0, str(HERE.parent))
+        import webcheck
+        import paint
+        from vm import QMP
+        webcheck.run(lambda url: start(guest, token, '/Data/test-profile', url, '/Data/handshake.log'),
+                     host='10.0.2.2')
+        screen = QMP(work / 'qmp.sock')
+
+        def capture():
+            target = work / 'screen.ppm'
+            screen.command('screendump', filename=str(target), format='ppm')
+            return paint.ppm(target.read_bytes())
+
+        try:
+            paint.check(capture, screen.click)
+        finally:
+            screen.file.close()
+            screen.socket.close()
         privacy(env, token)
     finally:
         os.kill(pid, signal.SIGTERM)

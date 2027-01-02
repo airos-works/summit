@@ -150,6 +150,21 @@ int TabWebProcess(Browser& browser, const std::string& tab)
     return pid.get<int>();
 }
 
+// The web processes with a page of a locked space (#1377): the engine tells
+// their addresses, so they aren't asked.
+std::set<int> LockedProcesses(Browser& browser)
+{
+    const Json pids = Sync([&browser] {
+        Json pids = Json::array();
+        for (const auto& window : browser.windows())
+            for (const auto& tab : window->tabs())
+                if (tab->view() && !browser.mayShow(*tab))
+                    pids.push_back(webkit_summit_web_view_get_web_process_id(tab->view()));
+        return pids;
+    });
+    return pids.get<std::set<int>>();
+}
+
 // Asks an engine process about itself (air/OS's BWebKitProcessDiagnostics):
 // its answer, or a tool error when none came.
 Json ProcessReport(int pid, const Json& request, int timeoutMs)
@@ -814,8 +829,17 @@ void RegisterBrowserTools(mcp::Server& server, Browser& browser)
             if (pid < 0 || pid == getpid()) {
                 Json report = EngineReport();
                 report["browser"] = { { "pid", getpid() } };
+                const auto locked = LockedProcesses(*b);
+                if (report.contains("webProcesses") && report["webProcesses"].is_array())
+                    for (auto& process : report["webProcesses"])
+                        if (process.is_object() && locked.contains(process.value("pid", 0))) {
+                            process["pages"] = Json::array();
+                            process["lockedSpace"] = true;
+                        }
                 return ToolResult::Data(report);
             }
+            if (LockedProcesses(*b).contains(pid))
+                throw ToolError("That process has a page of a locked space.");
             Json request = { { "timeoutMs", timeoutMs } };
             const std::string action = mcp::StringArgument(arguments, "action", "");
             if (!action.empty())
@@ -879,9 +903,14 @@ void RegisterBrowserTools(mcp::Server& server, Browser& browser)
                     if (!process.value("prewarmed", false))
                         pids.push_back(process.value("pid", 0));
             Json processes = Json::array();
+            const auto locked = LockedProcesses(*b);
             for (int pid : pids) {
                 if (pid <= 0)
                     continue;
+                if (locked.contains(pid)) {
+                    processes.push_back({ { "pid", pid }, { "lockedSpace", true } });
+                    continue;
+                }
                 try {
                     Json report = ProcessReport(pid, { { "topics", "media" }, { "timeoutMs", 2000 } }, 2000);
                     report["pid"] = pid;

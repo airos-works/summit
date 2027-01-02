@@ -37,6 +37,9 @@
 #include "core/SiteSearch.h"
 #include "core/UserAgent.h"
 #include "core/Zoom.h"
+#include "core/SpaceLock.h"
+#include "core/ReaderLook.h"
+#include "PageWatches.h"
 #include <map>
 #include <mutex>
 #include <shellapi.h>
@@ -455,8 +458,10 @@ PreferencePage tabs(Application& app)
     PreferencePage page { "tabs", L"Tabs", L"\uE7C4" };
     auto& rows = page.rows;
     rows.push_back(heading(L"Layout"));
-    rows.push_back(toggle(app, "vertical-tabs", L"Show vertical tabs on the left", profile.verticalTabs));
+    rows.push_back(toggle(app, "vertical-tabs", L"Show vertical tabs", profile.verticalTabs));
     rows.back().toggle = [&app](bool on) { ordinary(app)->setVertical(on); };
+    rows.push_back(choice("sidebar-side", L"Side of the vertical tabs", { L"Left", L"Right" }, profile.sidebarSide == "right", [&app](int index) { ordinary(app)->setSideOnRight(index); }));
+    rows.back().enabled = profile.verticalTabs;
     rows.push_back(toggle(app, "tab-icons-only", L"Show only icons in the vertical tabs", profile.verticalTabsCollapsed));
     rows.back().enabled = profile.verticalTabs;
     rows.back().words = L"collapse sidebar, narrow sidebar";
@@ -494,7 +499,11 @@ PreferencePage tabs(Application& app)
     rows.push_back(toggle(app, "recent-tabs", L"Cycle through recently used tabs with Ctrl+Tab", profile.recentTabOrder));
     rows.push_back(toggle(app, "tabs-shared", L"Show the same tabs in every window", tabs.shareAcrossWindows,
         L"Click a picture to take over the page. Private and Tor windows keep their own tabs.", &Application::sharingChanged));
-    rows.push_back(toggle(app, "tabs-next", L"Open new tabs next to the current tab", tabs.newTabsNextToCurrent));
+    rows.push_back(choice("new-tab-place", L"Where new tabs open", { L"At the end", L"Next to the current tab", L"At the top, below the pinned tabs" }, int(tabs.NewTabPlace()), [&app](int index) {
+        app.profile.tabPreferences.SetNewTabPlace(Profile::TabPreferences::Place(index));
+        app.schedule();
+    }, L"A link that opens in a tab of its own goes beside its page."));
+    rows.push_back(toggle(app, "new-tabs-in-group", L"Open new tabs in the group of the current tab", tabs.newTabsInGroup));
     rows.push_back(toggle(app, "tabs-opener", L"Return to the opener when closing a tab", tabs.returnToOpener));
     std::vector<std::wstring> ages;
     int age = 0;
@@ -508,6 +517,13 @@ PreferencePage tabs(Application& app)
         for (auto& window : app.windows) window->scheduleCleanUp();
         app.schedule();
     }, L"Pinned tabs, tabs with sound and tabs with typed text stay. A message offers to bring the closed ones back."));
+    std::vector<std::wstring> spans;
+    for (int hours : kSmallWindowChoices) spans.push_back(hours ? std::to_wstring(hours) + L" hours" : L"Never");
+    rows.push_back(choice("small-window-hours", L"Close small windows not used for", spans, int(std::ranges::find(kSmallWindowChoices, SmallWindowHours(profile.smallWindowHours)) - std::begin(kSmallWindowChoices)), [&app](int index) {
+        app.profile.smallWindowHours = kSmallWindowChoices[index];
+        app.watchSmallWindows();
+        app.schedule();
+    }, L"One that plays, captures or has typed text stays. The pages are then in Recently cleaned, in the menu History, but not those of private windows."));
     rows.push_back(names(app, "preview-click-field", L"Preview links with", tabs.linkPreviewClick,
         { { "shift", L"Shift+click" }, { "alt", L"Alt+click" }, { "off", L"Off" } }, L"The page opens over this one. Keep it as a tab, or close it with Esc."));
     rows.push_back(heading(L"Background tabs"));
@@ -543,6 +559,42 @@ PreferencePage browsing(Application& app)
         { L"Open", [&app, ids](int item) { app.webApps->open(ids[size_t(item)]); }, true },
         { L"Remove", [&app, ids](int item) { app.webApps->remove(ids[size_t(item)]); }, true } }));
     rows.back().empty = L"No site is installed as an app";
+    rows.push_back(heading(L"Reader view"));
+    const auto option = [&](const char* id, const wchar_t* title, const auto& all, std::string ReaderLook::* part, const wchar_t* detail = L"") {
+        std::vector<std::wstring> labels;
+        int at = 0;
+        for (const auto& each : all) {
+            if (profile.readerLook.*part == each.id) at = int(labels.size());
+            labels.push_back(wide(each.label));
+        }
+        rows.push_back(choice(id, title, labels, at, [&app, &all, part](int index) { app.setReaderLook([&](ReaderLook& look) { look.*part = all[index].id; }); }, detail));
+    };
+    option("reader-look", L"Reader appearance", kReaderThemes, &ReaderLook::theme, L"For all articles in Reader view. Also in the menu of its button in the address field.");
+    option("reader-font", L"Reader font", kReaderFonts, &ReaderLook::font);
+    std::vector<std::wstring> readerSizes;
+    for (int size : kReaderSizes) readerSizes.push_back(std::to_wstring(size) + L" %");
+    rows.push_back(choice("reader-size", L"Reader text size", readerSizes, int(std::ranges::find(kReaderSizes, profile.readerLook.size) - std::begin(kReaderSizes)), [&app](int index) {
+        app.setReaderLook([&](ReaderLook& look) { look.size = kReaderSizes[index]; });
+    }));
+    option("reader-width", L"Reader text width", kReaderWidths, &ReaderLook::width);
+    if (app.pageWatches) {
+        const auto watched = app.pageWatches->list();
+        std::vector<std::wstring> items;
+        for (const auto& watch : watched) {
+            auto text = wide(DisplayText(watch.Address(), 200)) + L"\t" + wide(pagewatch::ResultText(watch));
+            if (watch.checked && !watch.result.empty()) {
+                const time_t at = watch.checked;
+                tm local {};
+                wchar_t when[80] {};
+                if (!localtime_s(&local, &at) && std::wcsftime(when, std::size(when), L"%x %H:%M", &local)) text += L", " + std::wstring(when);
+            }
+            text += L". " + wide(pagewatch::HoursLabel(watch.hours)) + L", " + wide(pagewatch::ConditionLabel(watch.condition));
+            items.push_back(std::move(text));
+        }
+        rows.push_back(list("page-watches", L"Pages you hear about when they change", L"Chosen in a page’s menu. Summit loads them out of sight at the chosen times.", items, {
+            { L"Open", [&app, watched](int item) { app.pageWatches->open(watched[size_t(item)]); }, true },
+            { L"Stop", [&app, watched](int item) { app.pageWatches->stop(watched[size_t(item)].key); }, true } }));
+    }
     rows.push_back(heading(L"Spelling"));
     rows.push_back(toggle(app, "spell-checking", L"Check spelling while typing", profile.spellChecking,
         L"Windows checks words on this computer.", &Application::applyPreferences));
@@ -676,6 +728,17 @@ PreferencePage privacy(Application& app)
             app.schedule();
         }, true } }));
     rows.back().words = L"third-party cookies, cookie exceptions";
+    std::vector<std::string> silent(profile.neverSuggest.begin(), profile.neverSuggest.end());
+    items.clear();
+    for (const auto& site : silent) items.push_back(wide(site));
+    rows.push_back(list("never-suggest", L"Sites never suggested", L"The address field does not offer or complete them. Their history stays.", items, {
+        { L"Add…", [&app](int) {
+            if (const auto site = askSite(L"Never suggest a site"); !site.empty() && app.profile.NeverSuggest(site)) app.schedule();
+        } },
+        { L"Remove", [&app, silent](int item) {
+            if (app.profile.neverSuggest.erase(silent[size_t(item)])) app.schedule();
+        }, true } }));
+    rows.back().words = L"address field, suggestions, hide site, autocomplete";
     rows.push_back(toggle(app, "fingerprinting-protection", L"Protect against fingerprinting", profile.fingerprintingProtection,
         L"Pages read canvas, WebGL and audio with a little noise, and see fewer details of this computer. Always on in private windows.", &Application::applyFingerprinting));
     rows.push_back(toggle(app, "fingerprinting-blend-in", L"Blend in: tell protected sites this is Safari on a Mac", profile.fingerprintingBlendIn,
@@ -980,10 +1043,10 @@ PreferencePage passwords(Application& app)
         { { L"Open", [&app](int) { showCards(owner(), app); } } }));
     rows.back().enabled = !!app.sync;
     rows.push_back(toggle(app, "form-history-enabled", L"Remember what you type into forms", app.profile.formHistory, L"Names, searches and other text, offered under the same field again. Never in private or Tor windows."));
-    const auto typed = app.sync ? app.sync->forms().Count() : 0;
+    const auto typed = app.formValues();
     rows.push_back(action("clear-form-history", L"Clear form history", typed ? (typed == 1 ? L"1 value is remembered." : std::to_wstring(typed) + L" values are remembered.") : std::wstring(L"Nothing is remembered."),
         { { L"Clear", [&app](int) {
-            app.sync->forms().Clear(0);
+            app.forgetForms();
             refreshPreferences();
         } } }));
     rows.back().enabled = typed > 0;
@@ -1076,7 +1139,8 @@ PreferencePage shortcutsPage(Application& app)
         }, true },
         { L"Remove keys", [&app, ids](int item) { shortcuts::Assign(app.profile.shortcuts, ids[size_t(item)], ""); keysChanged(app); }, true },
         { L"Reset", [&app, ids](int item) { shortcuts::Reset(app.profile.shortcuts, ids[size_t(item)]); keysChanged(app); }, true },
-        { L"Reset all", [&app](int) { shortcuts::ResetAll(app.profile.shortcuts); keysChanged(app); } } }));
+        { L"Reset all", [&app](int) { shortcuts::ResetAll(app.profile.shortcuts); keysChanged(app); } },
+        { L"Use Arc’s shortcuts…", [&app](int) { if (askArcShortcuts(app, owner())) keysChanged(app); } } }));
     if (auto* commands = app.extensions ? app.extensions->commands() : nullptr; commands && !commands->keys().empty()) {
         // As they are now: the list may change while a dialog is open.
         const auto keys = commands->keys();
@@ -1232,6 +1296,18 @@ PreferencePage data(Application& app)
     rows.push_back(toggle(app, "lock-private-saver", L"Also lock them with the screen", app.profile.lockPrivateWindowsOnScreenSaver, L"When Windows is locked or the screen saver starts."));
     minutes("close-private", L"Close private and Tor windows", { 0, 60, 120, 240, 480, 1440 }, &Profile::closePrivateWindowsMinutes,
         L"Without input for this long. Their pages, cookies and site data end with them.");
+    rows.push_back(heading(L"Spaces"));
+    std::vector<std::wstring> waits;
+    int wait = 0;
+    for (int each : spacelock::kMinutes) {
+        if (each == app.profile.spaceLocks.minutes) wait = int(waits.size());
+        waits.push_back(!each ? L"Only with the screen and at the start" : L"After " + std::to_wstring(each) + (each == 1 ? L" minute" : L" minutes"));
+    }
+    rows.push_back(choice("space-locks", L"Lock spaces", waits, wait, [&app](int index) {
+        app.profile.spaceLocks.minutes = spacelock::kMinutes[index];
+        app.schedule();
+    }, L"Those that have a lock, without input for this long. The menu of a space gives it one."));
+    rows.push_back(toggle(app, "space-locks-screen", L"Lock those spaces with the screen", app.profile.spaceLocks.withScreen, L"When Windows is locked or the screen saver starts."));
     rows.push_back(heading(L"When Summit quits, clear"));
     // After a crash or a kill at the next start (Clearing.cpp).
     const auto quits = [&](const char* id, const wchar_t* title, const char* what, const wchar_t* detail) {
@@ -1342,11 +1418,16 @@ PreferencePage compatibility(Application& app)
 std::vector<PreferencePage> preferencePages(Application& app)
 {
     std::vector<PreferencePage> pages { general(app), searchPage(app), tabs(app), browsing(app), privacy(app), network(app), sites(app), languagesPage(app), passwords(app) };
+    if (app.containers) pages.push_back(containersPage(app));
     if (app.sinceLastVisit) pages.push_back(lastVisit(app));
     pages.push_back(shortcutsPage(app));
     pages.push_back(data(app));
     pages.push_back(compatibility(app));
     pages.push_back(developer(app));
+    PreferencePage experimental { "experimental", L"Experimental", L"\uE9D9" };
+    experimental.rows.push_back(toggle(app, "page-minimap", L"Show a page minimap while scrolling", app.profile.pageMinimap,
+        L"Highlights your position in a small overview of the page.", &Application::applyPageTools));
+    pages.push_back(std::move(experimental));
     return pages;
 }
 
@@ -1355,7 +1436,7 @@ std::string_view preferencePageFor(std::string_view section)
     if (section == "sync") return "autofill";
     if (section == "links") return "sites";
     if (section == "security") return "privacy";
-    for (std::string_view page : { "general", "browsing", "autofill", "since-last-visit", "shortcuts", "compatibility", "developer", "privacy", "network", "data", "sites", "languages" })
+    for (std::string_view page : { "general", "browsing", "autofill", "containers", "since-last-visit", "shortcuts", "compatibility", "developer", "experimental", "privacy", "network", "data", "sites", "languages" })
         if (page == section) return page;
     return {};
 }
@@ -1588,9 +1669,9 @@ void Application::applyTracking()
         hosts.push_back(wkString(wide(site)));
         values.push_back(hosts.back().get());
     }
-    if (store) {
-        WKWebsiteDataStoreSetResourceLoadStatisticsEnabled(store.get(), PreventCrossSiteTrackingInForce(profile, false));
-        WKSummitWebsiteDataStoreSetCrossSiteCookieSites(store.get(), adopt(WKArrayCreate(values.data(), values.size())).get());
+    for (auto* data : ordinaryStores()) {
+        WKWebsiteDataStoreSetResourceLoadStatisticsEnabled(data, PreventCrossSiteTrackingInForce(profile, false));
+        WKSummitWebsiteDataStoreSetCrossSiteCookieSites(data, adopt(WKArrayCreate(values.data(), values.size())).get());
     }
     // Private and Tor windows: always on, without the normal windows' exceptions.
     for (auto* data : { privateStore.get(), torStore.get() })
@@ -1610,7 +1691,8 @@ void Application::applyProxy()
             if (auto* shown = window->tab()) window->translationChanged(*shown);
         refreshPreferences();
     }
-    std::vector<WKWebsiteDataStoreRef> stores { store.get(), privateStore.get() };
+    auto stores = ordinaryStores();
+    stores.push_back(privateStore.get());
     const auto visits = openVisits();
     for (const auto& visit : visits) stores.push_back(visit->store.get());
     for (auto* data : stores) {

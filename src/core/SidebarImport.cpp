@@ -26,6 +26,8 @@ struct Storing {
     size_t left = 0, full = 0, there = 0;
     std::vector<SpaceEntry> spaces {};
     std::optional<ManyPins> pins {};
+    bool list = false;
+    OpenAddresses had {}; // the pins from before, for a list
 
     void Add(const std::vector<SidebarNode>& nodes, const std::string& space, const std::string& parent)
     {
@@ -43,6 +45,8 @@ struct Storing {
                 made.space = space;
                 made.parent = parent;
                 if (!node.folder && space == kFavorites && Favorite(url)) { ++there; continue; }
+                // Both of Arc's files have it, under another id.
+                if (!node.folder && list && had.contains({ space, url })) { ++there; continue; }
                 if (!pins->Add(id, std::move(made))) {
                     ++full;
                     Add(node.children, space, parent);
@@ -215,11 +219,38 @@ std::string SidebarContents::Text() const
     return text;
 }
 
+// Without the folders around them.
+static std::vector<SidebarNode> Pages(const std::vector<SidebarNode>& nodes)
+{
+    std::vector<SidebarNode> pages;
+    for (const auto& node : nodes) {
+        if (!node.folder) { pages.push_back(node); continue; }
+        const auto inner = Pages(node.children);
+        pages.insert(pages.end(), inner.begin(), inner.end());
+    }
+    return pages;
+}
+
+std::vector<std::string> ProfilesForContainers(const Sidebar& sidebar, const SpaceMap& mine)
+{
+    auto spaces = mine;
+    MakeHome(spaces, sidebar);
+    Places places(spaces);
+    std::set<std::string> added;
+    for (const auto& space : sidebar.spaces) if (places.Of(space).empty()) added.insert(space.profile);
+    // The first is the one that Arc began with.
+    const auto first = std::any_of(sidebar.spaces.begin(), sidebar.spaces.end(), [](const auto& space) { return space.profile == "Default"; })
+        ? std::string("Default") : sidebar.spaces.empty() ? std::string() : sidebar.spaces[0].profile;
+    added.erase(first);
+    return { added.begin(), added.end() };
+}
+
 Sidebar ChooseSidebar(const Sidebar& sidebar, const SidebarChoice& choice)
 {
     Sidebar chosen;
     chosen.over = sidebar.over;
     chosen.deep = sidebar.deep;
+    chosen.list = sidebar.list;
     if (choice.favorites)
         for (const auto& [profile, favorites] : sidebar.favorites) if (choice.profiles.contains(profile)) chosen.favorites[profile] = favorites;
     for (const auto& space : sidebar.spaces) {
@@ -227,6 +258,10 @@ Sidebar ChooseSidebar(const Sidebar& sidebar, const SidebarChoice& choice)
         if (choice.spaces) {
             chosen.spaces.push_back(space);
             if (!choice.open) chosen.spaces.back().open.clear();
+            if (sidebar.list && choice.asOpen) {
+                chosen.spaces.back().open = Pages(space.pinned);
+                chosen.spaces.back().pinned.clear();
+            }
         } else if (choice.open) chosen.loose.insert(chosen.loose.end(), space.open.begin(), space.open.end());
     }
     return chosen;
@@ -259,12 +294,14 @@ std::string StoredSidebar::Summary() const
     return Listed(parts);
 }
 
-StoredSidebar StoreSidebar(Profile& profile, const Sidebar& sidebar, const OpenAddresses& open, const std::string& shown, size_t room)
+StoredSidebar StoreSidebar(Profile& profile, const Sidebar& sidebar, const OpenAddresses& open, const std::string& shown, size_t room, const ProfileContainers& containers)
 {
     StoredSidebar done;
     if (!profile.pinsKept) return done;
     Storing storing { profile, done };
     storing.room = std::min(room, kMaxSidebarTabs);
+    storing.list = sidebar.list;
+    if (sidebar.list) for (const auto& [id, pin] : profile.pins) if (!pin.folder) storing.had.emplace(pin.space, pin.url);
     const auto before = profile.spaces;
     MakeHome(profile.spaces, sidebar);
     const auto mine = profile.spaces;
@@ -278,7 +315,12 @@ StoredSidebar StoreSidebar(Profile& profile, const Sidebar& sidebar, const OpenA
                 id = OwnID("space", space.id);
                 auto entry = profile.spaces.extract(added);
                 entry.key() = id;
+                if (space.theme) {
+                    entry.mapped().theme = space.theme;
+                    entry.mapped().color = space.theme->color;
+                }
                 profile.spaces.insert(std::move(entry));
+                if (const auto container = containers.find(space.profile); container != containers.end() && container->second) profile.spaceContainers[id] = container->second;
             } else ++noRoom;
         }
         ids.push_back(id);
@@ -326,7 +368,7 @@ StoredSidebar StoreSidebar(Profile& profile, const Sidebar& sidebar, const OpenA
         done.notes.push_back(CountText(sidebar.over, "entry", "entries") + " at the end of the file were not read: it is too long.");
     if (sidebar.deep)
         done.notes.push_back(CountText(sidebar.deep, "folder was", "folders were") + " in too many others: what they held is in the folder around them.");
-    if (profiles.size() > 1)
+    if (profiles.size() > 1 && containers.empty())
         done.notes.push_back("Arc kept the sign-ins of these spaces apart in " + std::to_string(profiles.size())
             + " profiles. To do the same here, give a space a container of its own.");
     return done;

@@ -148,7 +148,7 @@ def main():
     check_itself()
     files = subprocess.run(["git", "ls-files", *FOLDERS], cwd=ROOT, capture_output=True, text=True).stdout.split()
     if not files:  # An export without git.
-        files = [str(p.relative_to(ROOT)) for folder in FOLDERS for p in (ROOT / folder).rglob("*")]
+        files = [p.relative_to(ROOT).as_posix() for folder in FOLDERS for p in (ROOT / folder).rglob("*")]
     files = [f for f in files if f.endswith((".cpp", ".h", ".c", ".cc")) and not f.startswith(SKIP)]
     assert len(files) > 100, "the sources were not found"
     found = 0

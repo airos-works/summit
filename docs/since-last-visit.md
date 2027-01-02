@@ -139,6 +139,62 @@ sites where it was off, set from the counter's ⋯ menu. Those files (`SLV1`)
 are deleted when the folder is first read, since none of those pages were
 chosen; `gapMinutes` and `offSites` in `profile.json` are ignored.
 
+## Hearing of a change without a visit (#1376)
+
+**Notify Me When This Page Changes…** in the page's menu asks how often (every
+hour, 6 hours, day or week) and for what: any change, a text that appears or
+disappears, or a price below an amount. Which platforms have it is in the issue.
+
+- **What is fetched.** At the chosen times Summit loads that page out of sight,
+  with the sign-in of its container and with the blocker and the site's settings,
+  and compares it as above. The site sees a visit. Without a watched page Summit
+  makes no such request. It is in the list of Summit's own connections as
+  **Watched pages** and ends with that list's main switch.
+- **When.** One page at a time, each at most once an hour; not on a metered
+  connection, not while the energy saver is on, and not while only Tor windows
+  are open. On desktops only while Summit runs. On Android the system may also
+  allow it with the app closed: the chosen time is then the earliest, not a
+  promise. After a failure the next wait is twice as long, up to a week. Six
+  failures in a row are told once.
+- **What is told.** One notification for a change; the same one isn't told
+  twice, also if it goes and comes back. Text that only disappears is no change,
+  as in the marks. A text or a price is told when it becomes so, and again only
+  after it was not so. For a price Summit takes what the page says for search
+  engines, or the largest one in sight. A page with a clock or a random text
+  changes at each check: choose a text for it.
+- **What is no change.** An error, a redirect to another site, a page to sign in
+  or a page without text is a failure. A check that was broken off, because
+  Summit quit or the network went, is neither.
+- **Not every page.** Never private, Tor or off-the-record tabs, and no address
+  in the local network: a name without a dot, `.local` and the like, or a private
+  address. Summit doesn't look up what a name stands for, so a public name that
+  leads to a local address is not recognized here. At most 100 pages.
+- **What is kept.** The page's address, the choice with the words or the amount,
+  the times, the last result and the fingerprints that were told. No text and no
+  title. The files are in `since-last-visit/watch`, on this device only.
+- **What ends it.** Whatever stops tracking the page: clearing the history or the
+  site's data, Forget This Site, Stop Tracking Changes, deleting the container.
+  This is also so in an older version of Summit, which doesn't check watched
+  pages and otherwise keeps them; only a container deleted there ends its watches
+  when this version is back. A watched page is not dropped for not being visited.
+- **Locked spaces** (#1377). A notification for a page of a locked space names
+  neither the page nor its address, and the list leaves it out.
+
+On Linux (`linux/common/PageWatches.cpp`) the page loads in a view that no window
+has, 1280 points wide, in the container's session; what it asks for is refused.
+It is read three seconds after it finished loading, or not at all after a minute.
+The first look after a start comes after half a minute. Preferences › Browsing
+lists the watched pages.
+
+`src/core/PageWatch.{h,cpp}` has all rules; a front end loads the page, runs
+`WatchScript()` and shows the notice. The words and the price are looked for in
+the page, so that its text never reaches the browser's process.
+
+On air/OS (`PageWatcher.cpp`) the command is in the page's menu, the list in
+Settings › General. The page is loaded in a view without a window: it gets no
+permission, shows no message, plays no sound, opens no window and saves no file.
+One that starts a download while it loads can't be read and counts as a failure.
+
 ## Privacy
 
 - **Only the pages you track.** The page script asks the browser whether the
@@ -175,7 +231,11 @@ chosen; `gapMinutes` and `offSites` in `profile.json` are ignored.
     from Preferences, from clearing on quit, from Forget When Closed and bounce
     tracking protection, and from an extension's `browsingData.remove`;
   - each container tracks pages apart from the profile and from the other
-    containers, as its cookies are apart.
+    containers, as its cookies are apart. Deleting a container, or the end of a
+    temporary one, forgets its pages. At start Summit forgets those of containers
+    that are no longer in the list, as older versions left them, but only when it
+    could read the whole list and no lost one lies beside it. A new container
+    begins without any. (Not on Android, where containers can't be deleted.)
 
   What the page can't see: the counter's contents (a closed shadow root), the
   times of earlier visits, any other page's memory, and anything at all on a
@@ -289,8 +349,8 @@ The preferences are `SinceLastVisitPreferences` in `src/core/Profile.h`.
 - A page that rewrites every block's markup but not its text shows no change;
   one that rewords every paragraph slightly shows them all as new (the
   "Mostly new" counter then).
-- Changes are found when you visit the page: nothing is fetched in the
-  background.
+- Changes are found when you visit the page. Only for a page that you chose to
+  hear about is anything fetched in the background (below).
 - Pages behind a sign-in are compared like any other page, for the profile
   that tracked them; each profile has its own tracked pages.
 
@@ -307,4 +367,8 @@ The preferences are `SinceLastVisitPreferences` in `src/core/Profile.h`.
   oversized and malformed messages), the menus' `TrackPage()` (results as text
   or as a JSON string, other origins, private tabs, junk), disabled, the
   labels, and the profile's JSON (the first version's choices dropped).
+- `tests/PageWatchTests.cpp` and `tests/page-watch.mjs`: which pages can be
+  watched, times and back-off, a change told once, conditions, failures, two
+  starters, broken-off checks, what ends a watch, no text in any file, locked
+  spaces, amounts, and the script's words and prices.
 - `tests/SiteForgettingTests.cpp`: `sinceLastVisit` is per-site data.

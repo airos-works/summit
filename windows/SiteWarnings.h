@@ -16,5 +16,8 @@ struct SiteWarning {
     bool offTheRecord = false;
     // The page was the answer to a sent form (#912): not sent again by itself.
     bool form = false;
+    // The tab's container is not in the list any more (#1382).
+    bool missingContainer = false;
+    bool question() const { return offTheRecord || form || missingContainer; }
 };
 }

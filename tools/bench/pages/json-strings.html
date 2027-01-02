@@ -1,0 +1,45 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Repeated and distinct JSON strings</title>
+<h1>Repeated and distinct JSON strings</h1>
+<p>Median milliseconds per 96,000 records over nine batches. Each batch cycles through 48 arrays of 100 records.</p>
+<pre>Running…</pre>
+<script>
+"use strict";
+const results = {};
+function measure(name, factory) {
+    const texts = Array.from({ length: 48 }, (_, j) =>
+        JSON.stringify(Array.from({ length: 100 }, (_, i) => factory(j * 100 + i))));
+    for (const text of texts) {
+        if (JSON.stringify(JSON.parse(text)) !== text)
+            throw new Error(name);
+    }
+    const times = [];
+    for (let batch = 0; batch < 9; ++batch) {
+        performance.mark(name + "-start");
+        const start = performance.now();
+        let count = 0;
+        for (let i = 0; i < 20; ++i) {
+            for (const text of texts)
+                count += JSON.parse(text).length;
+        }
+        times.push(performance.now() - start);
+        performance.mark(name + "-end");
+        if (count !== 96000)
+            throw new Error(name);
+    }
+    results[name] = times.sort((a, b) => a - b)[4];
+}
+measure("alternating", i => ({ title: "This is a short label from " + (i % 2) }));
+measure("ascii", i => ({ title: "Read the article from link " + i }));
+measure("compact", i => ({ id: i, title: "Article " + i }));
+measure("escaped", i => ({ title: "Review completed\nresult is " + i }));
+measure("wide", i => ({ title: "引き続きこちらの記事をご覧ください " + i }));
+measure("latin1", i => ({ title: "Une émission déjà réservée " + i, language: "日本語" }));
+measure("commonprefix", i => ({ address: "https://example.test/articles/collection/essays/category/technology/section/" + i }));
+measure("verylong", i => ({ body: "Just a very long paragraph. ".repeat(10) + i }));
+
+document.querySelector("pre").textContent = Object.entries(results)
+    .map(([name, ms]) => name + "  " + ms.toFixed(2) + " ms").join("\n");
+document.title = JSON.stringify(results);
+</script>

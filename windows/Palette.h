@@ -10,12 +10,13 @@
 namespace summit::win {
 struct Window;
 struct PaletteRow {
-    enum class Kind { Search, Bang, Page, Bookmark, Tab, Command, Settings, Calculator, Create, Site };
+    enum class Kind { Search, Bang, Page, Bookmark, Tab, Command, Settings, Calculator, Create, Site, Space, Folder };
     Kind kind = Kind::Search;
     std::wstring title, detail, shortcut;
     // What the field shows for it, and what Enter opens.
     std::string text;
     int64_t tab = 0;
+    std::string place; // a space or a folder of pins (#1354)
     // A one-off search with this engine, a command's id, or the sum's result.
     std::string engine, command, result;
     // Tab's search of one site: what it is entered with.
@@ -44,11 +45,15 @@ public:
     void hide();
     // Up, Down, Page Up and Page Down.
     bool move(unsigned key);
+    // Shift+Delete on a row of the history.
+    bool removePage() { return removePage(selected); }
     // Escape: whether the list was there to be closed.
     bool escape();
     // Enter in the field.
     // word: www. and .com around one word (Ctrl+Enter).
     void accept(Where, bool word = false);
+    // Whether go() would search for it.
+    bool wouldSearch(const std::string& text) const;
     void draw(const DRAWITEMSTRUCT&);
     int rowHeight() const;
 
@@ -86,6 +91,10 @@ private:
     void go(const std::string& text, Where);
     void open(const std::string& url, Where, bool typed, const std::string& title = {}, const std::string& http = {});
     void run(const std::string& command);
+    void fieldMenu(POINT screen);
+    bool removePage(int row);
+    void rebuild();
+    void rowMenu(int row, POINT screen);
 
     Window& window;
     std::string text; // as typed, without the completion

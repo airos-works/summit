@@ -6,6 +6,7 @@
 #include "ConfirmLoss.h"
 #include "EntryProblem.h"
 
+#include "core/SpaceLock.h"
 #include "core/AutoFill.h"
 
 #include "common/Browser.h"
@@ -505,7 +506,11 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
         { "Lock private and Tor windows", { 0, 1, 5, 15, 30, 60 }, &Profile::lockPrivateWindowsMinutes },
         { "Close private and Tor windows", { 0, 60, 2 * 60, 4 * 60, 8 * 60, 24 * 60 }, &Profile::closePrivateWindowsMinutes },
     };
-    for (const auto& time : kTimes) {
+    // Locked spaces (#1377): the time is one for all of them.
+    static const Minutes kSpaces { "Lock spaces", { summit::spacelock::kMinutes, std::end(summit::spacelock::kMinutes) }, nullptr };
+    for (const auto* each : { &kTimes[0], &kTimes[1], &kSpaces }) {
+        const auto& time = *each;
+        const auto value = [&time]() -> int& { return time.field ? Browser::shared().profile().*time.field : Browser::shared().profile().spaceLocks.minutes; };
         auto* names = gtk_string_list_new(nullptr);
         guint selected = 0;
         for (guint i = 0; i < time.choices.size(); ++i) {
@@ -514,7 +519,7 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
                 : minutes < 60 ? "After " + std::to_string(minutes) + (minutes == 1 ? " minute" : " minutes") + " without input"
                 : "After " + std::to_string(minutes / 60) + (minutes == 60 ? " hour" : " hours") + " without input";
             gtk_string_list_append(names, label.c_str());
-            if (minutes == profile.*time.field)
+            if (minutes == value())
                 selected = i;
         }
         auto* row = adw_combo_row_new();
@@ -524,7 +529,9 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
         adw_combo_row_set_selected(ADW_COMBO_ROW(row), selected);
         g_signal_connect(row, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer data) {
             const auto& time = *static_cast<const Minutes*>(data);
-            Browser::shared().profile().*time.field = time.choices[std::min<size_t>(adw_combo_row_get_selected(row), time.choices.size() - 1)];
+            auto& now = time.field ? Browser::shared().profile().*time.field : Browser::shared().profile().spaceLocks.minutes;
+            now = time.choices[std::min<size_t>(adw_combo_row_get_selected(row), time.choices.size() - 1)];
+            Browser::shared().scheduleSpaceLock();
             Browser::shared().saveSoon();
         }), const_cast<Minutes*>(&time));
         adw_preferences_group_add(ADW_PREFERENCES_GROUP(data), row);
@@ -532,6 +539,34 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
     AddSwitch(ADW_PREFERENCES_GROUP(data), "Also lock them when the screen saver starts",
         "Locked windows are hidden and their media paused until unlocked; the menu’s Lock Private Windows locks them at once.",
         &Profile::lockPrivateWindowsOnScreenSaver);
+    auto* spaces = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(spaces), "Lock those spaces with the screen");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(spaces), "A space’s menu gives it a lock. They are locked at each start, and show after your password or fingerprint.");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(spaces), profile.spaceLocks.withScreen);
+    g_signal_connect(spaces, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().profile().spaceLocks.withScreen = adw_switch_row_get_active(row);
+        Browser::shared().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(data), spaces);
+    // Shift+Delete's neighbour in the address field's list (#1365).
+    auto* never = adw_entry_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(never), "Sites never suggested (between commas)");
+    gtk_editable_set_text(GTK_EDITABLE(never), summit::desktop::SiteListText({ profile.neverSuggest.begin(), profile.neverSuggest.end() }).c_str());
+    adw_entry_row_set_show_apply_button(ADW_ENTRY_ROW(never), TRUE);
+    gtk_widget_set_tooltip_text(never, "The address field doesn't offer or complete their pages. Their history and bookmarks stay. A site covers its subdomains.");
+    g_signal_connect(never, "apply", G_CALLBACK(+[](AdwEntryRow* row, gpointer) {
+        std::string wrong;
+        const auto list = summit::desktop::ParseSiteList(gtk_editable_get_text(GTK_EDITABLE(row)), &wrong);
+        if (Refuse(row, summit::desktop::SiteListProblem(wrong)))
+            return;
+        gtk_editable_set_text(GTK_EDITABLE(row), summit::desktop::SiteListText(list).c_str());
+        auto& sites = Browser::shared().profile().neverSuggest;
+        sites.clear();
+        for (const auto& site : list)
+            Browser::shared().profile().NeverSuggest(site);
+        Browser::shared().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(data), never);
     adw_preferences_page_add(privacy, ADW_PREFERENCES_GROUP(data));
 }
 
@@ -2201,6 +2236,7 @@ void AddSinceLastVisitGroup(AdwPreferencesPage* page)
     RefillTrackedPages(ADW_PREFERENCES_GROUP(pages));
     // Pages tracked from a browser window meanwhile.
     g_signal_connect(pages, "map", G_CALLBACK(+[](GtkWidget* pages, gpointer) { RefillTrackedPages(ADW_PREFERENCES_GROUP(pages)); }), nullptr);
+    AddWatchedPagesGroup(page);
 }
 
 void AddEnergyGroup(AdwPreferencesPage* page)

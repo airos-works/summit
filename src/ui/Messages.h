@@ -32,6 +32,9 @@ constexpr uint32 kAddressModified = 'admo';
 constexpr uint32 kAddressUndo = 'adun', kAddressRedo = 'adre';
 // A row of the address field's suggestion list was clicked ("index", "url").
 constexpr uint32 kSuggestionChosen = 'sgch';
+// A secondary click on a page: "url", "where" and "removable". What its
+// menu then sends: "url" and "never" (#1365).
+constexpr uint32 kSuggestionMenu = 'sgmn', kRemoveSuggestion = 'sgrm';
 // After a click: closes the suggestion list if the field lost the focus.
 constexpr uint32 kAddressFocusCheck = 'adfc';
 // Test input for the address field (needs SUMMIT_ENABLE_INPUT_SYNTHESIS=1):
@@ -56,6 +59,12 @@ constexpr uint32 kToggleVerticalTabs = 'tvtb';
 constexpr uint32 kCollapseVerticalTabs = 'tcvt';
 // The tab sidebar's edge was let go: "width" (int32, points at 100 %).
 constexpr uint32 kVerticalTabsWidth = 'tvtw';
+// The sidebar to the "side" ("left" or "right"), or to the other one.
+constexpr uint32 kSidebarSide = 'tsbs';
+// A small window (#1371): the menu of the spaces for Open in Main Window, and
+// the time to look whether it was left alone long enough to close.
+constexpr uint32 kSmallWindowSpaces = 'tsws';
+constexpr uint32 kSmallWindowIdle = 'tswi';
 // View › Compact Mode and Focus Mode (#630); the timer of their edge
 // rests and of their checks while the chrome is revealed.
 constexpr uint32 kToggleCompactMode = 'cmpm';
@@ -87,6 +96,7 @@ constexpr uint32 kOpenBookmarkFolder = 'obkf';
 constexpr uint32 kImportBookmarks = 'imbk';
 constexpr uint32 kExportBookmarks = 'exbk';
 constexpr uint32 kExportBookmarksChosen = 'exbc';
+constexpr uint32 kExportSpaces = 'exsp', kExportSpacesChosen = 'exsc'; // the same for File › Export spaces… (#1363)
 // The import window's worker is done: "message" (what to show), "error" (bool).
 constexpr uint32 kBookmarkImportDone = 'imdn';
 constexpr uint32 kClearHistory = 'clhi';
@@ -448,6 +458,8 @@ constexpr uint32 kAlwaysOpenSiteIn = 'aosi';
 // (the tab's), "url", "container"; or could not (a form submission,
 // "not_moved"): the window says so and offers to open the address there.
 constexpr uint32 kRouteToContainer = 'rtcn';
+// The navigation filter: a click or key press in the page starts a navigation ("view").
+constexpr uint32 kPersonNavigates = 'pnav';
 // Preferences › Containers (#634, #635), to the application: "action"
 // "create" ("name", "color", "icon"), "update" ("container", "name",
 // "color", "icon"), "remove" ("container"), "rule" ("host", "container",

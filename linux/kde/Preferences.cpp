@@ -4,6 +4,7 @@
 #include "Announce.h"
 #include "BrowserWindow.h"
 #include "EntryProblem.h"
+#include "core/SpaceLock.h"
 #include "core/EntryProblems.h"
 #include "common/Fingerprint.h"
 #include "common/LiveFolders.h"
@@ -423,6 +424,43 @@ QWidget* protectionPreferences(QWidget* parent)
         "File › Lock Private Windows locks them at once."), group);
     lockHint->setWordWrap(true);
     form->addRow(QString(), lockHint);
+    // Locked spaces (#1377).
+    auto* spaces = new QComboBox(group);
+    for (const int minutes : summit::spacelock::kMinutes) {
+        spaces->addItem(!minutes ? QStringLiteral("Never") : QStringLiteral("After %1 without input").arg(minutes == 1 ? QStringLiteral("1 minute")
+            : minutes == 60 ? QStringLiteral("1 hour") : QStringLiteral("%1 minutes").arg(minutes)), minutes);
+        if (minutes == profile.spaceLocks.minutes)
+            spaces->setCurrentIndex(spaces->count() - 1);
+    }
+    QObject::connect(spaces, &QComboBox::currentIndexChanged, spaces, [spaces](int) {
+        Browser::shared().profile().spaceLocks.minutes = spaces->currentData().toInt();
+        Browser::shared().scheduleSpaceLock();
+        Browser::shared().saveSoon();
+    });
+    form->addRow(QStringLiteral("Lock spaces:"), spaces);
+    auto* withScreen = new QCheckBox(QStringLiteral("Also with the screen"), group);
+    withScreen->setChecked(profile.spaceLocks.withScreen);
+    withScreen->setToolTip(QStringLiteral("A space’s menu gives it a lock. They are locked at each start, and show after your password or fingerprint."));
+    QObject::connect(withScreen, &QCheckBox::toggled, group, [](bool on) {
+        Browser::shared().profile().spaceLocks.withScreen = on;
+        Browser::shared().saveSoon();
+    });
+    form->addRow(QString(), withScreen);
+    auto* never = new QLineEdit(qt(summit::desktop::SiteListText({ profile.neverSuggest.begin(), profile.neverSuggest.end() })), group);
+    never->setPlaceholderText(QStringLiteral("example.com, music.example.org"));
+    never->setToolTip(QStringLiteral("The address field doesn't offer or complete their pages. Their history and bookmarks stay. A site covers its subdomains."));
+    QObject::connect(never, &QLineEdit::editingFinished, group, [never] {
+        std::string wrong;
+        const auto list = summit::desktop::ParseSiteList(never->text().toStdString(), &wrong);
+        if (refuse(never, summit::desktop::SiteListProblem(wrong)))
+            return;
+        never->setText(qt(summit::desktop::SiteListText(list)));
+        Browser::shared().profile().neverSuggest.clear();
+        for (const auto& site : list)
+            Browser::shared().profile().NeverSuggest(site);
+        Browser::shared().saveSoon();
+    });
+    form->addRow(QStringLiteral("Sites never suggested:"), never);
     return group;
 }
 

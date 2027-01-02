@@ -295,7 +295,10 @@ void requestIcon(Tab& tab)
                 cache.asked.erase(request->key);
                 return;
             }
-            if (&cache == &ordinary && !folder.empty()) {
+            // Asked for again, and kept, when the person goes there.
+            const bool quiet = tab->quiet.Quiet();
+            if (quiet) cache.asked.erase(request->key);
+            if (&cache == &ordinary && !folder.empty() && !quiet) {
                 std::error_code failed;
                 fs::create_directories(folder, failed);
                 std::ofstream file(folder / (wide(request->key) + L".rgba"), std::ios::binary | std::ios::trunc);

@@ -71,6 +71,40 @@ std::string Emoji(const Json& icon)
     return text.size() <= kMaxSpaceIcon ? text : std::string(); // cut, it would be another one
 }
 
+// A gradient or one colour, with its strength and grain.
+std::optional<SpaceTheme> Theme(const Json& background)
+{
+    const Json* look = &Part(Part(background, "single"), "_0");
+    if (!look->is_object()) {
+        // One for light and one for dark windows: Summit makes its own dark one.
+        look = &Part(Part(Part(background, "appearanceBased"), "_0"), "light");
+        if (const auto& inner = Part(*look, "_0"); inner.is_object()) look = &inner;
+    }
+    const auto& kind = Part(Part(Part(*look, "style"), "color"), "_0");
+    const auto& gradient = Part(Part(kind, "blendedGradient"), "_0");
+    const auto& single = Part(Part(kind, "blendedSingleColor"), "_0");
+    SpaceTheme theme;
+    const auto add = [&](const Json& color) {
+        uint32_t value = 0;
+        for (const auto* name : { "red", "green", "blue" }) {
+            const auto& part = Part(color, name);
+            if (!part.is_number()) return;
+            value = value << 8 | uint32_t(std::clamp(part.get<double>(), 0.0, 1.0) * 255 + 0.5);
+        }
+        if (theme.colors.size() < kMaxThemeColors) theme.colors.push_back(value);
+    };
+    if (const auto& colors = Part(gradient, "baseColors"); colors.is_array()) for (const auto& color : colors) add(color);
+    if (theme.colors.empty()) add(Part(single, "color"));
+    if (theme.colors.empty()) return std::nullopt;
+    const auto& modifiers = Part(gradient.is_object() ? gradient : single, "modifiers");
+    const auto percent = [&](const char* name, int& into) {
+        if (const auto& value = Part(modifiers, name); value.is_number()) into = int(std::clamp(value.get<double>(), 0.0, 1.0) * 100 + 0.5);
+    };
+    percent("intensityFactor", theme.strength);
+    percent("noiseFactor", theme.grain);
+    return CleanTheme(std::move(theme));
+}
+
 struct Reader {
     std::map<std::string, const Json*> items;
     std::map<std::string, std::vector<std::string>> inside; // by parentID, in the file's order
@@ -183,6 +217,7 @@ std::optional<Sidebar> ParseSidebar(std::string_view text)
             const auto& info = Part(space, "customInfo");
             made.icon = Emoji(Part(info, "iconType"));
             made.color = ColorName(Part(Part(Part(info, "windowTheme"), "primaryColorPalette"), "midTone"));
+            made.theme = Theme(Part(Part(info, "windowTheme"), "background"));
             made.profile = ProfileFolder(Part(space, "profile"));
             if (made.profile.empty()) made.profile = "Default";
             // The older list names the kinds as text.
@@ -203,12 +238,97 @@ std::optional<Sidebar> ParseSidebar(std::string_view text)
     return std::nullopt;
 }
 
-std::optional<Sidebar> ReadSidebarFile(const std::filesystem::path& file)
+// "# space", "## folder" and "### folder in it", and lines "- address".
+// What is under "## Favorites" are a space's favorites, its pinned tabs
+// outside folders and its open tabs.
+std::optional<Sidebar> ParseSidebarList(std::string_view text, std::string* error)
 {
+    const auto refuse = [&](std::string why) {
+        if (error) *error = std::move(why);
+        return std::nullopt;
+    };
+    if (text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
+    if (!IsUTF8(text)) return refuse("This is no list of links that Arc exported.");
+    Sidebar found;
+    found.list = true;
+    size_t number = 0, entries = 0;
+    // The names of the headings around a line; a folder is found by them again.
+    std::vector<std::string> path;
+    const auto into = [&]() -> std::vector<SidebarNode>& {
+        auto* list = &found.spaces.back().pinned;
+        for (size_t i = 1; i < path.size(); ++i) list = &list->back().children;
+        return *list;
+    };
+    const auto id = [&](const std::string& last) {
+        std::string made = "list\n" + found.spaces.back().id;
+        for (size_t i = 1; i < path.size(); ++i) made += "\n" + path[i];
+        return made + "\n" + last;
+    };
+    std::set<std::string> known;
+    bool loose = true;
+    for (size_t start = 0; start < text.size();) {
+        const auto end = std::min(text.find('\n', start), text.size());
+        auto line = text.substr(start, end - start);
+        start = end + 1;
+        ++number;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.remove_suffix(1);
+        if (line.empty()) continue;
+        const auto level = std::min(line.find_first_not_of('#'), line.size());
+        if (found.spaces.empty() && level != 1) return refuse("This is no list of links that Arc exported.");
+        if (level && level < line.size() && line[level] == ' ') {
+            if (++entries > kMaxItems) { ++found.over; continue; }
+            auto name = CleanTabName(std::string(line.substr(level + 1)));
+            if (level == 1) {
+                SidebarSpace space;
+                space.name = name.empty() ? "Space " + std::to_string(found.spaces.size() + 1) : name;
+                space.id = "list\n" + space.name;
+                while (!known.insert(space.id).second) space.id += "\n";
+                space.profile = "Default";
+                found.spaces.push_back(std::move(space));
+                path = { found.spaces.back().id };
+                loose = true;
+                continue;
+            }
+            loose = level == 2 && name == "Favorites" && found.spaces.back().pinned.empty();
+            path.resize(std::min(path.size(), level - 1));
+            if (loose) continue;
+            if (path.size() > size_t(kMaxDepth)) { ++found.deep; continue; }
+            SidebarNode folder;
+            folder.folder = true;
+            folder.title = name.empty() ? "Folder" : name;
+            folder.id = id(folder.title) + "\n";
+            while (!known.insert(folder.id).second) folder.id += "\n";
+            into().push_back(folder);
+            path.push_back(folder.id);
+        } else if (line.starts_with("- ") || line == "-") {
+            if (++entries > kMaxItems) { ++found.over; continue; }
+            SidebarNode page;
+            page.url = std::string(line.substr(std::min<size_t>(2, line.size())));
+            page.id = id(page.url);
+            if (page.url.empty() || !known.insert(page.id).second) continue;
+            into().push_back(std::move(page));
+        } else
+            return refuse("Line " + std::to_string(number) + " of this file is neither a heading nor a link. It may be damaged, or no list that Arc exported.");
+    }
+    if (found.spaces.empty()) return refuse("This file is empty.");
+    if (std::all_of(found.spaces.begin(), found.spaces.end(), [](const auto& space) { return space.pinned.empty(); })) return refuse("There are no links in this file.");
+    return found;
+}
+
+std::optional<Sidebar> ReadSidebarFile(const std::filesystem::path& file, std::string* error)
+{
+    const auto refuse = [&](const char* why) {
+        if (error) *error = why;
+        return std::nullopt;
+    };
     std::string text;
-    std::error_code error;
-    if (file.empty() || std::filesystem::file_size(file, error) > kMaxSidebarFile || error || !ReadWhole(file, text)) return std::nullopt;
-    return ParseSidebar(text);
+    std::error_code failed;
+    if (file.empty() || (std::filesystem::file_size(file, failed) > kMaxSidebarFile && !failed)) return refuse("This file is too large to be Arc’s.");
+    if (failed || !ReadWhole(file, text)) return refuse("The file could not be read.");
+    const auto first = text.find_first_not_of(" \t\r\n\xef\xbb\xbf");
+    if (first == text.npos || text[first] != '{') return ParseSidebarList(text, error);
+    auto read = ParseSidebar(text);
+    return read ? std::move(read) : refuse("This file is damaged, or not Arc’s.");
 }
 
 std::optional<ArcSidebar> ReadArcSidebar(const Source& source)

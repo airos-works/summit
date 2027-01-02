@@ -4,6 +4,8 @@
 #include "Translation.h"
 #include "core/Address.h"
 #include "core/ReaderScripts.h"
+#include "core/ReaderLook.h"
+#include "Preferences.h"
 #include <nlohmann/json.hpp>
 #include <WebKit/WKPage.h>
 #include <WebKit/WKString.h>
@@ -39,7 +41,7 @@ void open(Tab& tab, bool byItself)
         // The article's address is the page's own: history, bookmarks and the
         // session know only that. Its content policy allows no scripts.
         auto address = adopt(WKURLCreateWithUTF8CString(tab.record.url.c_str()));
-        WKPageLoadAlternateHTMLString(tab.page, wkString(wide(html)).get(), address.get(), address.get());
+        WKPageLoadAlternateHTMLString(tab.page, wkString(wide(WithReaderLook(html, tab.window.app.profile.readerLook))).get(), address.get(), address.get());
     });
 }
 }
@@ -86,12 +88,39 @@ void Window::setReaderAlways(bool on)
     showToast(on ? L"Articles of " + wide(site) + L" open in Reader view." : L"Articles of " + wide(site) + L" open as they are.");
 }
 
+// For all articles, also those that are open (#1366).
+void Application::setReaderLook(const std::function<void(ReaderLook&)>& change)
+{
+    auto look = profile.readerLook;
+    change(look);
+    look = CleanReaderLook(look);
+    if (look == profile.readerLook) return;
+    profile.readerLook = look;
+    schedule();
+    const auto script = ReaderLookScript(look);
+    for (const auto& window : windows)
+        for (const auto& tab : window->tabs) if (tab->page && tab->readerActive) askWorld(*tab, kWorld, script, {});
+    refreshPreferences();
+}
+
 // The menu of the book button.
 void Window::readerMenu(POINT point)
 {
     PopupMenu menu;
     menu.add(tab()->readerActive ? L"Leave &Reader view" : L"&Reader view", [this] { tab()->toggleReader(); });
     menu.add(L"&Always use Reader on this site", [this] { setReaderAlways(!readerAlways()); }, !unrecorded(), readerAlways());
+    menu.separator();
+    const auto& look = app.profile.readerLook;
+    const auto choices = [&](const wchar_t* title, const auto& all, std::string ReaderLook::* part) {
+        auto list = menu.sub(title);
+        for (const auto& each : all)
+            list.add(wide(each.label), [this, id = std::string(each.id), part] { app.setReaderLook([&](ReaderLook& look) { look.*part = id; }); }, true, look.*part == each.id, true);
+    };
+    choices(L"&Colors", kReaderThemes, &ReaderLook::theme);
+    choices(L"&Font", kReaderFonts, &ReaderLook::font);
+    choices(L"&Width", kReaderWidths, &ReaderLook::width);
+    for (const bool larger : { true, false })
+        menu.add(larger ? L"&Larger text" : L"&Smaller text", [this, larger] { app.setReaderLook([&](ReaderLook& look) { look.size = ReaderSizeStep(look.size, larger); }); }, ReaderSizeStep(look.size, larger) != look.size);
     menu.show(hwnd, point);
 }
 }

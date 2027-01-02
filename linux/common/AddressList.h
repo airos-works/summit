@@ -14,6 +14,10 @@ struct AddressChoice {
     std::string command = {}, calculation = {}, site = {}, engine = {};
     int64_t tabID = 0;
     bool enter = false;
+    // A page of the history, which Shift+Delete takes out of it, and the site
+    // of a page that can be kept out of the list (#1365).
+    bool recorded = false;
+    std::string host = {};
 };
 
 struct AddressList {

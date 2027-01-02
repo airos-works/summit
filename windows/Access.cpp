@@ -406,9 +406,11 @@ private:
             if (fKey == Window::morePins) return row->title + L", " + std::to_wstring(row->pages) + (row->pages == 1 ? L" tab" : L" tabs");
             auto text = row->folder ? wide(PinFolderSays(utf8(row->title), row->pages)) : row->title;
             text += row->space == kFavorites ? L", favorite" : row->folder ? L"" : L", pinned";
+            if (const auto words = row->tab ? containerWords(*row->tab) : containerWords(row->container); !words.empty()) text += L", in the " + words;
             if (const auto* folder = window.app.placeOfPin(row->parent)) text += L", in the folder " + wide(PinLabel(folder->pin));
             if (row->folder) return row->unread ? text + L", something unread" : text;
             if (const auto* tab = row->tab) {
+                if (window.leftPin(*tab)) text += L", at another page";
                 if (window.app.profile.tabPreferences.unreadBadges)
                     if (const auto unread = ParseUnreadTitle(tab->record.title).count; unread) text += L", " + wide(UnreadBadgeText(unread)) + L" unread";
                 if (tab->captureKinds()) text += L", capturing";
@@ -433,10 +435,12 @@ private:
         auto text = label(*tab);
         if (entry->pinned) {
             text += L", pinned";
+            if (window.leftPin(*tab)) text += L", at another page";
             if (window.app.profile.tabPreferences.unreadBadges)
                 if (const auto unread = ParseUnreadTitle(tab->record.title).count; unread) text += L", " + wide(UnreadBadgeText(unread)) + L" unread";
         }
         if (entry->group) text += L", in " + (window.strip.FullTitle(entry->group).empty() ? std::wstring(L"a group") : L"group " + window.groupName(entry->group));
+        if (const auto words = containerWords(*tab); !words.empty()) text += L", in the " + words;
         if (tab->captureKinds()) text += L", capturing";
         else if (tab->muted) text += L", muted";
         else if (tab->audible) text += L", playing sound";
@@ -583,6 +587,22 @@ void sayProblem(HWND control, const std::wstring& text)
 
 // ---- The keyboard in the chrome ----
 
+void Window::revealRow(int64_t key)
+{
+    for (const auto& item : stripItems) {
+        if (item.key != key) continue;
+        const bool side = vertical();
+        const int start = side ? item.rect.top : item.rect.left, end = side ? item.rect.bottom : item.rect.right;
+        const int low = side ? stripRect.top : stripRect.left, high = side ? stripRect.bottom : stripRect.right;
+        const int by = start < low ? start - low : end > high ? end - high : 0;
+        if (by) {
+            stripScroll += by;
+            layoutStrip();
+        }
+        break;
+    }
+}
+
 void Window::focusChrome(bool inStrip, int64_t key)
 {
     if (fullscreen) return;
@@ -592,21 +612,7 @@ void Window::focusChrome(bool inStrip, int64_t key)
     focusInStrip = inStrip;
     focusKey = key;
     if (GetFocus() != hwnd) SetFocus(hwnd);
-    if (inStrip) {
-        // Bring it into view.
-        for (const auto& item : stripItems) {
-            if (item.key != key) continue;
-            const bool side = vertical();
-            const int start = side ? item.rect.top : item.rect.left, end = side ? item.rect.bottom : item.rect.right;
-            const int low = side ? stripRect.top : stripRect.left, high = side ? stripRect.bottom : stripRect.right;
-            const int by = start < low ? start - low : end > high ? end - high : 0;
-            if (by) {
-                stripScroll += by;
-                layoutStrip();
-            }
-            break;
-        }
-    }
+    if (inStrip) revealRow(key);
     invalidate();
     if (accessNamed) raise(new Node(hwnd, inStrip ? Node::Item : Node::Command, key), UIA_AutomationFocusChangedEventId);
 }
@@ -672,7 +678,7 @@ bool Window::chromeKey(unsigned key, bool shift)
         return true;
     }
     case VK_F2:
-        if (!focusInStrip) return true;
+        if (!focusInStrip || nameRow(focusKey, true)) return true;
         if (group) nameGroup(-focusKey);
         else if (const auto pin = pinAt(focusKey); !pin.empty()) {
             if (folder) namePinFolder(pin);

@@ -17,7 +17,7 @@ diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDownloadsHaiku
  }
  
 +#if USE(SUMMIT) && PLATFORM(WIN)
-+using ExtensionDownloadClient = uint64_t (*)(WKDownloadRef, WKStringRef, bool);
++using ExtensionDownloadClient = uint64_t (*)(WKDownloadRef, WKWebsiteDataStoreRef, WKStringRef, bool);
 +static ExtensionDownloadClient extensionDownloadClient;
 +extern "C" WK_EXPORT void WKSummitSetExtensionDownloadClient(ExtensionDownloadClient client)
 +{
@@ -50,7 +50,7 @@ diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDownloadsHaiku
 +    // client as page downloads. The app handles filenames, prompts and
 +    // Attachment Services, and reports progress via pageDownload.
 +    auto name = adoptWK(toCopiedAPI(filename));
-+    auto identifier = extensionDownloadClient(toAPI(download.ptr()), name.get(), destination == static_cast<uint8_t>(DownloadRegistryHaiku::Destination::Ask));
++    auto identifier = extensionDownloadClient(toAPI(download.ptr()), toAPI(dataStore ? dataStore : &page.websiteDataStore()), name.get(), destination == static_cast<uint8_t>(DownloadRegistryHaiku::Destination::Ask));
 +    if (!identifier) {
 +        download->cancel([] (auto&&) { });
 +        return makeUnexpected("Could not start the download"_s);
@@ -140,3 +140,32 @@ diff --git a/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreRef.cpp b/Source/We
 +    });
 +}
 +#endif
+diff --git a/Source/WebKit/UIProcess/haiku/ContextualIdentitiesHaiku.cpp b/Source/WebKit/UIProcess/haiku/ContextualIdentitiesHaiku.cpp
+--- a/Source/WebKit/UIProcess/haiku/ContextualIdentitiesHaiku.cpp
++++ b/Source/WebKit/UIProcess/haiku/ContextualIdentitiesHaiku.cpp
+@@ -17,7 +17,9 @@
+ #include <wtf/text/MakeString.h>
+ #include <wtf/text/StringToIntegerConversion.h>
+ 
+-#if !OS(WINDOWS)
++#if OS(WINDOWS)
++#include <windows.h>
++#else
+ #include <fcntl.h>
+ #include <unistd.h>
+ #endif
+@@ -150,7 +152,13 @@ static bool writeList(const String& directory, ASCIILiteral name, std::span<cons
+             if (written)
+                 rest = rest.subspan(*count);
+         }
+-        if (!written || !file.flush()) {
++#if OS(WINDOWS)
++        // FileHandle::flush() is a stub on Windows, and says false.
++        written = written && ::FlushFileBuffers(file.platformHandle());
++#else
++        written = written && file.flush();
++#endif
++        if (!written) {
+             file = { };
+             FileSystem::deleteFile(temporary.impl());
+             return false;

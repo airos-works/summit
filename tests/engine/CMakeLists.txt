@@ -148,6 +148,18 @@ add_executable(engine_worker_webgl_tests ${SUMMIT}/tests/EngineWorkerWebGLFrames
 target_include_directories(engine_worker_webgl_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebKit/GPUProcess/graphics)
 add_test(NAME engine_worker_webgl COMMAND engine_worker_webgl_tests)
 
+add_executable(engine_webgl_uniform_tests ${SUMMIT}/tests/EngineWebGLFloatUniforms.cpp)
+target_include_directories(engine_webgl_uniform_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebKit/Shared)
+add_test(NAME engine_webgl_uniform COMMAND engine_webgl_uniform_tests)
+
+add_executable(engine_canvas_bitmap_tests ${SUMMIT}/tests/EngineCanvasDisplayBitmaps.cpp)
+target_include_directories(engine_canvas_bitmap_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebKit/Shared)
+add_test(NAME engine_canvas_bitmap COMMAND engine_canvas_bitmap_tests)
+
+add_executable(engine_fingerprinting_capabilities_tests ${SUMMIT}/tests/EngineFingerprintingCapabilities.cpp)
+target_include_directories(engine_fingerprinting_capabilities_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebCore/page)
+add_test(NAME engine_fingerprinting_capabilities COMMAND engine_fingerprinting_capabilities_tests)
+
 add_executable(engine_canvas_noise_tests ${SUMMIT}/tests/EngineCanvasNoisePixels.cpp)
 target_include_directories(engine_canvas_noise_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebCore/html)
 add_test(NAME engine_canvas_noise COMMAND engine_canvas_noise_tests)
@@ -160,9 +172,21 @@ add_executable(engine_readback_rows_tests ${SUMMIT}/tests/EngineReadbackRows.cpp
 target_include_directories(engine_readback_rows_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebKit/Shared/haiku)
 add_test(NAME engine_readback_rows COMMAND engine_readback_rows_tests)
 
+add_executable(engine_texture_upload_tests ${SUMMIT}/tests/EngineTextureUpload.cpp)
+target_include_directories(engine_texture_upload_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebCore/platform/graphics/egl)
+add_test(NAME engine_texture_upload COMMAND engine_texture_upload_tests)
+
 add_executable(engine_tile_upload_tests ${SUMMIT}/tests/EngineTileUpload.cpp)
 target_include_directories(engine_tile_upload_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebCore/platform/graphics/texmap/coordinated)
 add_test(NAME engine_tile_upload COMMAND engine_tile_upload_tests)
+
+add_executable(engine_video_color_matrix_tests ${SUMMIT}/tests/EngineVideoColorMatrix.cpp)
+target_include_directories(engine_video_color_matrix_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebCore/platform/graphics/texmap/coordinated)
+add_test(NAME engine_video_color_matrix COMMAND engine_video_color_matrix_tests)
+
+add_executable(engine_video_sequence_tests ${SUMMIT}/tests/EngineVideoSequence.cpp)
+target_include_directories(engine_video_sequence_tests PRIVATE ${CMAKE_SOURCE_DIR} ${MEDIA})
+add_test(NAME engine_video_sequence COMMAND engine_video_sequence_tests ${CMAKE_SOURCE_DIR}/corpus/video-sequence)
 
 add_executable(engine_playback_quality_tests ${SUMMIT}/tests/EnginePlaybackQuality.cpp)
 add_test(NAME engine_playback_quality COMMAND engine_playback_quality_tests)
@@ -191,6 +215,10 @@ add_executable(engine_lunisolar_tests ${SUMMIT}/tests/EngineLunisolarTests.cpp)
 target_include_directories(engine_lunisolar_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/JavaScriptCore/runtime)
 add_test(NAME engine_lunisolar COMMAND engine_lunisolar_tests)
 
+add_executable(engine_serial_tests ${SUMMIT}/tests/EngineSerialTests.cpp)
+target_include_directories(engine_serial_tests PRIVATE ${WEBKIT}/Source/WebKit/UIProcess/haiku/usb)
+add_test(NAME engine_serial COMMAND engine_serial_tests)
+
 add_executable(engine_speech_endpoint_tests ${SUMMIT}/tests/EngineSpeechEndpointTests.cpp)
 target_include_directories(engine_speech_endpoint_tests PRIVATE ${WEBKIT}/Source/WebCore/Modules/speech/haiku)
 add_test(NAME engine_speech_endpoint COMMAND engine_speech_endpoint_tests)
@@ -210,6 +238,10 @@ set_tests_properties(engine_hls_playback PROPERTIES FIXTURES_REQUIRED hls)
 set_tests_properties(engine_cenc engine_cenc_schemes PROPERTIES FIXTURES_REQUIRED eme)
 set_tests_properties(engine_extension_crx PROPERTIES FIXTURES_REQUIRED crx)
 
+# The display tool must verify restrictions for the page, even when a
+# spare web process has already passed. No device or graphics stack needed.
+add_test(NAME engine_gpu_display_tool COMMAND ${Python3_EXECUTABLE} -B ${SUMMIT}/tests/test_gpu_display.py)
+
 # These build their own probe, and compare it with ffprobe.
 add_test(NAME engine_webm_parser COMMAND ${Python3_EXECUTABLE} ${SUMMIT}/tools/bench/test-webm-parser.py
     --engine ${WEBKIT} --output ${FIXTURES}/webm)
@@ -219,12 +251,14 @@ add_test(NAME engine_mpegts_parser COMMAND ${Python3_EXECUTABLE} ${SUMMIT}/tools
     --engine ${WEBKIT} --output ${FIXTURES}/mpegts --headers /usr)
 
 add_executable(engine_fuzz_corpus_tests ${SUMMIT}/tests/fuzz/FuzzCorpusTests.cpp EngineFuzzTargets.cpp)
-target_include_directories(engine_fuzz_corpus_tests PRIVATE ${SUMMIT}/tests/fuzz ${SUMMIT}/engine/windows/platform)
+target_include_directories(engine_fuzz_corpus_tests PRIVATE ${SUMMIT}/tests/fuzz ${SUMMIT}/engine/windows/platform
+    ${WEBKIT}/Source/WebCore/html/parser)
 target_link_libraries(engine_fuzz_corpus_tests PRIVATE engine_media engine_bluetooth engine_brotli engine_crx)
 add_test(NAME engine_fuzz_corpus COMMAND engine_fuzz_corpus_tests ${CMAKE_SOURCE_DIR}/corpus)
 if(SUMMIT_FUZZ)
     add_executable(engine_fuzz ${SUMMIT}/tests/fuzz/LibFuzzer.cpp EngineFuzzTargets.cpp)
-    target_include_directories(engine_fuzz PRIVATE ${SUMMIT}/tests/fuzz ${SUMMIT}/engine/windows/platform)
+    target_include_directories(engine_fuzz PRIVATE ${SUMMIT}/tests/fuzz ${SUMMIT}/engine/windows/platform
+        ${WEBKIT}/Source/WebCore/html/parser)
     target_link_libraries(engine_fuzz PRIVATE engine_media engine_bluetooth engine_brotli engine_crx)
     target_link_options(engine_fuzz PRIVATE -fsanitize=fuzzer)
 endif()

@@ -7,6 +7,7 @@
 #include "common/LiveFolders.h"
 
 #include <QAccessible>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QDialog>
@@ -160,7 +161,7 @@ void BrowserWindow::editLiveFolder(const std::string& id)
     dialog->setWindowTitle(id.empty() ? QStringLiteral("New Live Folder") : QStringLiteral("Edit Live Folder"));
     auto* layout = new QVBoxLayout(dialog);
     auto* note = new QLabel(QStringLiteral("Lists pull requests or issues, asked from the site with the sign-in Summit has there. "
-        "Refreshed every five minutes while it shows."), dialog);
+        "It is refreshed every five minutes while it shows. Or lists the newest posts of a feed Summit follows."), dialog);
     note->setWordWrap(true);
     layout->addWidget(note);
     auto* form = new QFormLayout;
@@ -171,13 +172,20 @@ void BrowserWindow::editLiveFolder(const std::string& id)
         box->setCurrentIndex(selected);
         return box;
     };
-    auto* service = choice({ QStringLiteral("GitHub"), QStringLiteral("GitLab") }, folder.service == live::Service::GitLab);
+    auto* service = choice({ QStringLiteral("GitHub"), QStringLiteral("GitLab"), QStringLiteral("A feed") }, static_cast<int>(folder.service));
+    const bool ofFeed = folder.service == live::Service::Feed;
     auto* host = new QLineEdit(qt(folder.host), dialog);
     host->setPlaceholderText(QStringLiteral("gitlab.com"));
     auto* kind = choice({ QStringLiteral("Pull or merge requests"), QStringLiteral("Issues") }, folder.kind == live::Kind::Issues);
     auto* list = choice({ QStringLiteral("Mine"), QStringLiteral("Reviews for me"), QStringLiteral("Assigned to me"), QStringLiteral("A search or project") },
-        static_cast<int>(folder.list));
-    auto* query = new QLineEdit(qt(folder.query), dialog);
+        ofFeed ? 0 : static_cast<int>(folder.list));
+    auto* query = new QLineEdit(ofFeed ? QString() : qt(folder.query), dialog);
+    auto* feed = new QComboBox(dialog);
+    for (const auto& [id, title] : folders().feeds())
+        feed->addItem(qt(title), qt(id));
+    feed->setCurrentIndex(ofFeed ? feed->findData(qt(folder.query)) : feed->count() ? 0 : -1);
+    auto* drafts = new QCheckBox(QStringLiteral("Hide &drafts"), dialog);
+    drafts->setChecked(folder.hideDrafts);
     query->setMinimumWidth(280);
     auto* name = new QLineEdit(qt(folder.name), dialog);
     name->setPlaceholderText(QStringLiteral("Optional"));
@@ -189,6 +197,8 @@ void BrowserWindow::editLiveFolder(const std::string& id)
     form->addRow(QStringLiteral("&List:"), kind);
     form->addRow(QStringLiteral("&Which:"), list);
     form->addRow(QStringLiteral("&Search:"), query);
+    form->addRow(QStringLiteral("&Feed:"), feed);
+    form->addRow(QString(), drafts);
     form->addRow(QStringLiteral("&Name:"), name);
     form->addRow(QStringLiteral("Show &in:"), space);
     form->setRowVisible(space, browser().spaces().size() > 1);
@@ -206,7 +216,12 @@ void BrowserWindow::editLiveFolder(const std::string& id)
     auto update = [=] {
         const bool lab = service->currentIndex() == 1;
         form->setRowVisible(host, lab);
-        form->setRowVisible(query, list->currentIndex() == 3);
+        const bool site = service->currentIndex() != 2;
+        form->setRowVisible(kind, site);
+        form->setRowVisible(list, site);
+        form->setRowVisible(drafts, site && kind->currentIndex() == 0);
+        form->setRowVisible(feed, !site);
+        form->setRowVisible(query, site && list->currentIndex() == 3);
         query->setPlaceholderText(lab ? QStringLiteral("Project, such as group/name") : QStringLiteral("repo:owner/name label:bug"));
         problem->hide();
     };
@@ -217,13 +232,20 @@ void BrowserWindow::editLiveFolder(const std::string& id)
     connect(buttons, &QDialogButtonBox::accepted, dialog, [=, this] {
         auto changed = folder;
         changed.name = name->text().toStdString();
-        changed.service = service->currentIndex() ? live::Service::GitLab : live::Service::GitHub;
+        changed.service = static_cast<live::Service>(service->currentIndex());
         changed.host = host->text().toStdString();
         changed.kind = kind->currentIndex() ? live::Kind::Issues : live::Kind::Pulls;
         changed.list = static_cast<live::List>(list->currentIndex());
         changed.query = query->text().toStdString();
+        changed.hideDrafts = drafts->isChecked();
+        const bool posts = changed.service == live::Service::Feed;
+        if (posts) {
+            changed.query = feed->currentData().toString().toStdString();
+            changed.list = live::List::Query;
+        }
         changed.space = space->currentIndex() ? here : "";
-        if (const auto wrong = folders().save(changed); !wrong.empty()) {
+        if (const auto wrong = posts && !feed->count() ? std::string("Summit follows no feed yet. The button for a page's feed, in the address field, adds one.")
+                : folders().save(changed); !wrong.empty()) {
             problem->setText(qt(wrong));
             problem->show();
             announce(problem, problem->text(), true);
@@ -291,7 +313,7 @@ QWidget* BrowserWindow::buildLiveFolders(QWidget* parent)
             menu->addSeparator();
         }
         menu->addAction(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("&Refresh"), this, [id] { folders().refresh(id); });
-        menu->addAction(folder->service == live::Service::GitLab ? QStringLiteral("Open the &List on GitLab") : QStringLiteral("Open the &List on GitHub"), this,
+        menu->addAction(folder->service == live::Service::Feed ? QStringLiteral("Open &Feeds") : folder->service == live::Service::GitLab ? QStringLiteral("Open the &List on GitLab") : QStringLiteral("Open the &List on GitHub"), this,
             [this, page] { folders().open(*m_model, page); });
         menu->addAction(QStringLiteral("&Edit…"), this, [this, id] { editLiveFolder(id); });
         menu->addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Re&move"), this, [id] { folders().remove(id); });
@@ -323,7 +345,7 @@ void BrowserWindow::liveFoldersChanged()
     };
     for (const auto& folder : shown) {
         const auto& state = folders().state(folder.id);
-        const std::string name = folder.name.empty() ? live::DefaultName(folder) : folder.name;
+        const std::string name = folders().name(folder);
         const size_t count = state.rows.size() + state.more;
         auto* top = new QTreeWidgetItem(tree, { qt(name) + (count ? QStringLiteral(" (%1)").arg(count) : QString()) });
         top->setData(0, kFolder, qt(folder.id));
@@ -335,9 +357,13 @@ void BrowserWindow::liveFoldersChanged()
             tree->setCurrentItem(top);
         for (const auto& row : state.rows) {
             auto* item = add(top, folder, row.title, row.url);
-            item->setIcon(0, Mark(row.state, tree->palette()));
-            QString detail = qt(row.place) + QStringLiteral(" · ") + QLatin1String(live::StateName(row.state));
-            item->setData(0, Qt::AccessibleTextRole, qt(row.title) + QStringLiteral(", ") + detail);
+            const bool post = row.state == live::Row::State::Post;
+            QString detail;
+            if (!post) {
+                item->setIcon(0, Mark(row.state, tree->palette()));
+                detail = qt(row.place) + QStringLiteral(" · ") + QLatin1String(live::StateName(row.state));
+                item->setData(0, Qt::AccessibleTextRole, qt(row.title) + QStringLiteral(", ") + detail);
+            }
             if (!row.author.empty())
                 detail += QStringLiteral("\nBy ") + qt(row.author);
             if (row.comments > 0)

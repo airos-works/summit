@@ -1,5 +1,6 @@
 #include "PageTweaksPanel.h"
 #if SUMMIT_MODERN_WEBKIT
+#include "core/PageTweaks.h"
 #include <Button.h>
 #include <CheckBox.h>
 #include <Font.h>
@@ -10,6 +11,7 @@
 #include <PopUpMenu.h>
 #include <Screen.h>
 #include <ScrollView.h>
+#include <Slider.h>
 #include <StringItem.h>
 #include <StringView.h>
 #include <String.h>
@@ -24,8 +26,29 @@ namespace summit {
 namespace {
 constexpr uint32 kDarkToggled = 'ptdk', kFontChosen = 'ptfn', kSizeChosen = 'ptsz', kStickyToggled = 'ptsk',
     kCopyToggled = 'pwcp', kEditPressed = 'pted', kHiddenSelected = 'pths', kRemoveHiddenPressed = 'ptrh',
-    kApplyCSSPressed = 'ptac', kApplyScriptPressed = 'ptjs', kResetPressed = 'ptrs';
+    kApplyCSSPressed = 'ptac', kApplyScriptPressed = 'ptjs', kResetPressed = 'ptrs',
+    kOnToggled = 'pton', kTintChosen = 'pttn', kSliderMoved = 'ptsl', kCaseChosen = 'ptcs', kExportPressed = 'ptex', kImportPressed = 'ptim';
 constexpr int32 kSizes[] = { 80, 90, 100, 110, 125, 150, 175, 200 };
+constexpr const char* kTints[][2] = { { "None", "" }, { "Sepia", "#a8763e" }, { "Amber", "#ffb000" }, { "Red", "#d04040" },
+    { "Green", "#3c9a5f" }, { "Blue", "#3c6fd0" }, { "Purple", "#8a4fc8" }, { "Gray", "#808080" } };
+constexpr const char* kCases[][2] = { { "As the page has it", "" }, { "Capitals", "upper" }, { "Small letters", "lower" } };
+
+// Percent under its name; sends the value when it is let go.
+class PercentSlider final : public BSlider {
+public:
+    PercentSlider(const char* field, const char* label, int32 minimum, int32 maximum)
+        : BSlider(field, label, new BMessage(kSliderMoved), minimum, maximum, B_HORIZONTAL, B_TRIANGLE_THUMB)
+    {
+        SetKeyIncrementValue(5);
+    }
+    const char* UpdateText() const override
+    {
+        fText.SetToFormat("%" B_PRId32 " %%", Value());
+        return fText.String();
+    }
+private:
+    mutable BString fText;
+};
 
 // A hidden element's row: its rule's line in My filters.
 class HiddenItem final : public BStringItem {
@@ -60,6 +83,24 @@ PageTweaksPanel::PageTweaksPanel(BWindow* owner, BRect anchor, const BMessage& s
     siteFont.SetSize(std::ceil(be_bold_font->Size() * 1.15f));
     fSite->SetFont(&siteFont);
     fSite->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
+    fOn = new BCheckBox("tweaks-on", "Use the tweaks of this site", new BMessage(kOnToggled));
+    auto choice = [&](const char* name, const char* label, const auto& choices, uint32 what) {
+        auto* menu = new BPopUpMenu(name);
+        for (const auto& [title, value] : choices) {
+            auto* message = new BMessage(what);
+            message->AddString("value", value);
+            menu->AddItem(new BMenuItem(title, message));
+        }
+        return new BMenuField(name, label, menu);
+    };
+    fTint = choice("tint", "Tint:", kTints, kTintChosen);
+    fTintStrength = new PercentSlider("tintStrength", "Strength of the tint", kMinimumTweakTint, kMaximumTweakTint);
+    fContrast = new PercentSlider("contrast", "Contrast", kMinimumTweakColor, kMaximumTweakColor);
+    fBrightness = new PercentSlider("brightness", "Brightness", kMinimumTweakColor, kMaximumTweakColor);
+    fSaturation = new PercentSlider("saturation", "Saturation", 0, kMaximumTweakColor);
+    fCase = choice("letterCase", "Letters:", kCases, kCaseChosen);
+    fExport = new BButton("tweaks-export", "Export…", new BMessage(kExportPressed));
+    fImport = new BButton("tweaks-import", "Import…", new BMessage(kImportPressed));
     fDark = new BCheckBox("tweaks-dark", "Dark", new BMessage(kDarkToggled));
     fDarkNote = new BStringView("tweaks-dark-note", "");
     auto* fonts = new BPopUpMenu("font");
@@ -102,6 +143,7 @@ PageTweaksPanel::PageTweaksPanel(BWindow* owner, BRect anchor, const BMessage& s
     BFont fixed(be_fixed_font);
     fCSS->SetFontAndColor(&fixed);
     auto* cssScroll = new BScrollView("tweaks-css-scroll", fCSS, 0, false, true, B_FANCY_BORDER);
+    cssScroll->SetExplicitMinSize(BSize(em * 14, B_SIZE_UNSET));
     cssScroll->SetExplicitPreferredSize(BSize(em * 22, em * 5));
     fApplyCSS = new BButton("tweaks-apply-css", "Apply CSS", new BMessage(kApplyCSSPressed));
     fApplyCSS->SetToolTip("url(), @import and backslashes are left out");
@@ -117,13 +159,28 @@ PageTweaksPanel::PageTweaksPanel(BWindow* owner, BRect anchor, const BMessage& s
     fNote = new BStringView("tweaks-note", "");
     BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_SMALL_SPACING)
         .SetInsets(B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING, B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING)
-        .Add(fSite)
-        .AddGroup(B_HORIZONTAL, B_USE_SMALL_SPACING).Add(fDark).Add(fDarkNote).AddGlue().End()
-        .Add(fFont)
-        .Add(fTextSize)
-        .Add(fSticky)
-        .Add(fCopy)
-        .AddGroup(B_HORIZONTAL).Add(fEdit).AddGlue().End()
+        .AddGroup(B_HORIZONTAL).Add(fSite).Add(fExport).Add(fImport).End()
+        .AddGroup(B_HORIZONTAL).Add(fOn).AddGlue().End()
+        .AddGroup(B_HORIZONTAL, B_USE_DEFAULT_SPACING)
+            .AddGroup(B_VERTICAL, B_USE_SMALL_SPACING)
+                .AddGroup(B_HORIZONTAL, B_USE_SMALL_SPACING).Add(fDark).Add(fDarkNote).AddGlue().End()
+                .Add(fFont)
+                .Add(fTextSize)
+                .Add(fCase)
+                .Add(fSticky)
+                .Add(fCopy)
+                .AddGroup(B_HORIZONTAL).Add(fEdit).AddGlue().End()
+                .AddGlue()
+            .End()
+            .AddGroup(B_VERTICAL, B_USE_SMALL_SPACING)
+                .Add(fTint)
+                .Add(fTintStrength)
+                .Add(fContrast)
+                .Add(fBrightness)
+                .Add(fSaturation)
+                .AddGlue()
+            .End()
+        .End()
         .Add(new BStringView("tweaks-hidden-title", "Hidden elements (Block element…):"))
         .Add(hiddenScroll)
         .AddGroup(B_HORIZONTAL).AddGlue().Add(fRemoveHidden).End()
@@ -145,7 +202,7 @@ PageTweaksPanel::PageTweaksPanel(BWindow* owner, BRect anchor, const BMessage& s
 
 void PageTweaksPanel::ShowState(const BMessage& state)
 {
-    const bool saved = state.GetBool("saved", true);
+    const bool saved = state.GetBool("saved", true), off = state.GetBool("off", false);
     const std::string host = state.GetString("host", "");
     const bool changed = fHost != host;
     fHost = host;
@@ -154,7 +211,7 @@ void PageTweaksPanel::ShowState(const BMessage& state)
     fDark->SetValue(dark ? B_CONTROL_ON : B_CONTROL_OFF);
     // A page that is dark already keeps its colours (the tweak skips pages
     // that say they are dark; one that is dark without saying would turn light).
-    fDark->SetEnabled(saved && (dark || !pageDark));
+    fDark->SetEnabled(saved && !off && (dark || !pageDark));
     fDarkNote->SetText(!dark && pageDark ? "(the page is dark already)" : "");
     const std::string font = state.GetString("font", "");
     if (!Mark(fFont, font.empty() ? "The page's own" : font.c_str())) {
@@ -172,16 +229,40 @@ void PageTweaksPanel::ShowState(const BMessage& state)
         fTextSize->Menu()->AddItem(new BMenuItem((std::to_string(size) + " %").c_str(), message));
         Mark(fTextSize, (std::to_string(size) + " %").c_str());
     }
+    fOn->SetValue(off ? B_CONTROL_OFF : B_CONTROL_ON);
+    fOn->SetEnabled(saved && state.GetBool("any", false));
+    auto mark = [](BMenuField* field, const char* value, uint32 what) {
+        for (int32 i = 0; auto* item = field->Menu()->ItemAt(i); ++i)
+            if (!std::strcmp(item->Message()->GetString("value", ""), value)) { item->SetMarked(true); return; }
+        // A colour from another device or a file.
+        auto* message = new BMessage(what);
+        message->AddString("value", value);
+        auto* item = new BMenuItem(value, message);
+        field->Menu()->AddItem(item);
+        if (field->Window()) field->Menu()->SetTargetForItems(field->Window());
+        item->SetMarked(true);
+    };
+    mark(fTint, state.GetString("tint", ""), kTintChosen);
+    mark(fCase, state.GetString("letterCase", ""), kCaseChosen);
+    for (BSlider* slider : { fTintStrength, fContrast, fBrightness, fSaturation }) {
+        slider->SetValue(state.GetInt32(slider->Name(), 100));
+        slider->SetEnabled(saved && !off && (slider != fTintStrength || *state.GetString("tint", "")));
+    }
+    fExport->SetEnabled(state.GetBool("any", false));
+    fImport->SetEnabled(saved);
+    fTint->SetEnabled(saved && !off);
+    fCase->SetEnabled(saved && !off);
     fSticky->SetValue(state.GetBool("hideSticky", false) ? B_CONTROL_ON : B_CONTROL_OFF);
     fCopy->SetValue(state.GetBool("allowCopy", false) ? B_CONTROL_ON : B_CONTROL_OFF);
     fEdit->SetLabel(state.GetBool("editing", false) ? "Stop editing" : "Edit text");
     for (BControl* control : std::initializer_list<BControl*> { fSticky, fCopy, fApplyCSS, fReset, fRun, fPrivate, fApplyScript })
         control->SetEnabled(saved);
+    for (BControl* control : { fSticky, fCopy }) control->SetEnabled(saved && !off);
     // The same button takes it back: nothing has to be asked first.
     fCanUndoReset = saved && state.GetBool("canUndoReset", false);
     fReset->SetLabel(fCanUndoReset ? "Undo reset" : "Reset site");
-    fFont->SetEnabled(saved);
-    fTextSize->SetEnabled(saved);
+    fFont->SetEnabled(saved && !off);
+    fTextSize->SetEnabled(saved && !off);
     fCSS->MakeEditable(saved);
     const std::string css = state.GetString("css", "");
     fScript->MakeEditable(saved);
@@ -286,6 +367,21 @@ void PageTweaksPanel::MessageReceived(BMessage* message)
         break;
     case kApplyCSSPressed: change.AddString("value", fCSS->Text()); Send("css", change); break;
     case kResetPressed: Send(fCanUndoReset ? "undoReset" : "reset", change); break;
+    case kOnToggled: change.AddBool("value", fOn->Value() == B_CONTROL_OFF); Send("off", change); break;
+    case kTintChosen: change.AddString("value", message->GetString("value", "")); Send("tint", change); break;
+    case kCaseChosen: change.AddString("value", message->GetString("value", "")); Send("letterCase", change); break;
+    case kSliderMoved: {
+        void* source = nullptr;
+        if (message->FindPointer("source", &source) != B_OK) break;
+        for (BSlider* slider : { fTintStrength, fContrast, fBrightness, fSaturation })
+            if (slider == source) {
+                change.AddInt32("value", slider->Value());
+                Send(slider->Name(), change);
+            }
+        break;
+    }
+    case kExportPressed: Send("export", change); break;
+    case kImportPressed: Send("import", change); break;
     default: BWindow::MessageReceived(message);
     }
 }

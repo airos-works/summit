@@ -189,7 +189,7 @@ public:
 private:
     // Start is not IDOK: Return in the list or on a check box must not read
     // anything. It presses the button only when that has the focus.
-    enum { Browser = 10, Note, Start, File, Progress, Report, EngineText, UseEngine, Choose, OwnFile, Undo, Box = 30, Detail = 40, Profile = 50, Part = 60 };
+    enum { Browser = 10, Note, Start, File, Progress, Report, EngineText, UseEngine, Choose, OwnFile, Undo, AsOpen, InContainers, Box = 30, Detail = 40, Profile = 50, Part = 60 };
     enum class Page { Choose, Working, Done, Sidebar };
 
     HWND create() override
@@ -202,7 +202,7 @@ private:
         int first = 0;
         for (size_t i = sources.size(); i-- > 0;) if (sources[i].lastUsed) first = int(i);
         for (const auto& source : sources) ComboBox_AddString(list, wide(DisplayText(source.Label(), 200)).c_str());
-        if (sidebars) ComboBox_AddString(list, wide(std::string("Arc, from a file (") + kSidebarFile + ")").c_str());
+        if (sidebars) ComboBox_AddString(list, wide(std::string("Arc, from a file (") + kSidebarFile + " or " + kSidebarList + ")").c_str());
         ComboBox_SetCurSel(list, first);
         for (int i = 0; i < int(std::size(kinds)); ++i) {
             const auto box = add(L"BUTTON", wide(KindName(kinds[i])), WS_TABSTOP | BS_AUTOCHECKBOX, Box + i);
@@ -214,6 +214,8 @@ private:
             add(L"BUTTON", L"C&hoose file…", WS_TABSTOP, Choose);
             for (int i = 0; i < int(SidebarFile::kMostProfiles); ++i) add(L"BUTTON", L"", WS_TABSTOP | BS_AUTOCHECKBOX, Profile + i);
             for (int i = 0; i < int(SidebarFile::kParts); ++i) add(L"BUTTON", L"", WS_TABSTOP | BS_AUTOCHECKBOX, Part + i);
+            add(L"BUTTON", L"As &open tabs, not as pinned ones", WS_TABSTOP | BS_AUTOCHECKBOX, AsOpen);
+            add(L"BUTTON", L"", WS_TABSTOP | BS_AUTOCHECKBOX, InContainers);
             DragAcceptFiles(hwnd, TRUE);
         }
         add(PROGRESS_CLASSW, L"Importing", PBS_MARQUEE, Progress);
@@ -261,7 +263,7 @@ private:
     {
         const bool sidebar = fromFile();
         if (PinsWanted())
-            SetWindowTextW(item(Note), sidebar ? wide(std::string("Choose Arc’s file ") + kSidebarFile + ", or drop it on this window. Nothing changes before you press Import.").c_str()
+            SetWindowTextW(item(Note), sidebar ? wide(std::string("Choose Arc’s file ") + kSidebarFile + " or " + kSidebarList + ", or drop it on this window. Nothing changes before you press Import.").c_str()
                                                : L"Nothing is read before you press Import.");
         if (sidebar) tellSidebar();
         show(sidebar ? Page::Sidebar : Page::Choose);
@@ -277,6 +279,8 @@ private:
         SidebarFile::Choice choice;
         for (size_t i = 0; i < file->profiles().size(); ++i) choice.profiles.push_back(ticked(Profile + int(i)));
         for (size_t i = 0; i < choice.parts.size(); ++i) choice.parts[i] = ticked(Part + int(i));
+        choice.asOpen = file->list() && ticked(AsOpen);
+        choice.containers = ticked(InContainers);
         return choice;
     }
 
@@ -304,7 +308,7 @@ private:
             text = file->said();
             for (const auto& note : file->notes()) text += "\n" + note;
         } else if (readable()) text = file->text(app, choice());
-        else text = (file ? SidebarFile::kNone + std::string("\n\n") : std::string()) + kSidebarPlaceOnMac + ".\n" + kSidebarPlaceOnWindows + ".";
+        else text = (file ? file->problem() + "\n\n" : std::string()) + kSidebarPlaceOnMac + ".\n" + kSidebarPlaceOnWindows + ".";
         SetWindowTextW(item(Report), textLines(text).c_str());
     }
 
@@ -332,6 +336,12 @@ private:
             EnableWindow(item(id), waits && count);
             any = any || (count && ticked(id));
         }
+        visible(AsOpen, read && file->list());
+        EnableWindow(item(AsOpen), waits);
+        const auto others = read ? file->newContainers(app, choice()).size() : 0;
+        visible(InContainers, others);
+        EnableWindow(item(InContainers), waits);
+        SetWindowTextW(item(InContainers), (L"A container for each profile a&fter the first, with sign-ins of its own (" + std::to_wstring(others) + L")").c_str());
         visible(Undo, read && file->canUndo());
         if (here) EnableWindow(item(Start), waits && any);
     }
@@ -353,10 +363,11 @@ private:
         reading = false;
         for (int i = 0; i < int(SidebarFile::kMostProfiles); ++i) Button_SetCheck(item(Profile + i), BST_CHECKED);
         for (int i = 0; i < int(SidebarFile::kParts); ++i) Button_SetCheck(item(Part + i), BST_CHECKED);
+        for (int id : { int(AsOpen), int(InContainers) }) Button_SetCheck(item(id), BST_UNCHECKED);
         if (!fromFile()) return;
         choose();
         focus(readable() ? Start : Choose);
-        sayProblem(item(Report), readable() ? L"The file was read. " + wide(file->summary()) + L"." : wide(SidebarFile::kNone));
+        sayProblem(item(Report), readable() ? L"The file was read. " + wide(file->summary()) + L"." : wide(file->problem()));
     }
 
     void storeSidebar()
@@ -409,15 +420,16 @@ private:
             const auto start = arcFile.parent_path().wstring();
             OPENFILENAMEW panel { sizeof(panel) };
             panel.hwndOwner = hwnd;
-            panel.lpstrTitle = L"Choose Arc’s StorableSidebar.json";
-            panel.lpstrFilter = L"Arc’s sidebar (*.json)\0*.json\0All files\0*.*\0";
+            panel.lpstrTitle = L"Choose Arc’s file";
+            panel.lpstrFilter = L"Arc’s sidebar or list of links (*.json, *.md)\0*.json;*.md\0All files\0*.*\0";
             panel.lpstrInitialDir = start.empty() ? nullptr : start.c_str();
             panel.lpstrFile = path.data();
             panel.nMaxFile = DWORD(path.size());
             panel.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT | OFN_HIDEREADONLY;
             if (GetOpenFileNameW(&panel)) readSidebar(path.c_str());
-        } else if (((id >= Profile && id < Profile + int(SidebarFile::kMostProfiles)) || (id >= Part && id < Part + int(SidebarFile::kParts))) && readable() && !file->stored()) {
+        } else if ((id == AsOpen || id == InContainers || (id >= Profile && id < Profile + int(SidebarFile::kMostProfiles)) || (id >= Part && id < Part + int(SidebarFile::kParts))) && readable() && !file->stored()) {
             showSidebar();
+            relayout();
             tellSidebar();
         }
     }
@@ -435,6 +447,12 @@ private:
         if (profiles) y += px(8);
         if (readable()) {
             for (int i = 0; i < int(SidebarFile::kParts); ++i, y += px(23)) place(Part + i, margin, y, inside, px(20));
+            for (int id : { int(AsOpen), int(InContainers) }) {
+                if (GetWindowLongW(item(id), GWL_STYLE) & WS_VISIBLE) {
+                    place(id, margin, y, inside, px(20));
+                    y += px(23);
+                }
+            }
             y += px(8);
         }
         place(Report, margin, y, inside, std::max(px(40), under - y));
@@ -512,14 +530,15 @@ private:
             panel.hwndOwner = hwnd;
             panel.lpstrTitle = L"Import from a file";
             panel.lpstrFilter = PinsWanted()
-                ? L"Bookmarks, history, passwords and Arc sidebar\0*.html;*.htm;*.csv;places.sqlite;Bookmarks;History;*.json\0All files\0*.*\0"
+                ? L"Bookmarks, history, passwords and Arc sidebar\0*.html;*.htm;*.csv;places.sqlite;Bookmarks;History;*.json;*.md\0All files\0*.*\0"
                 : L"Bookmarks, history and passwords\0*.html;*.htm;*.csv;places.sqlite;Bookmarks;History\0All files\0*.*\0";
             panel.lpstrFile = path.data();
             panel.nMaxFile = DWORD(path.size());
             panel.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT | OFN_HIDEREADONLY;
             if (!GetOpenFileNameW(&panel)) return;
             path.resize(wcslen(path.c_str()));
-            if (PinsWanted() && !lstrcmpiW(fs::path(path).extension().c_str(), L".json")) dropped(path);
+            const auto kind = fs::path(path).extension().wstring();
+            if (PinsWanted() && (!lstrcmpiW(kind.c_str(), L".json") || !lstrcmpiW(kind.c_str(), L".md"))) dropped(path);
             else begin({}, 0, path);
         }
     }

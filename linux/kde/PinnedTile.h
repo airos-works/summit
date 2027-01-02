@@ -27,7 +27,7 @@ public:
         setIconSize(QSize(16, 16));
         setAcceptDrops(true);
     }
-    QIcon badge;
+    QIcon badge, left; // left: it is on another page than its pin's (#1357)
     std::function<void()> badgeClicked;
     // A pinned tab's unread count (#632): the badge's text ("" a dot), or
     // none; shown at the top left.
@@ -55,6 +55,8 @@ protected:
         icon().paint(&painter, QRect(QPoint((width() - size.width()) / 2, (height() - size.height()) / 2), size));
         if (!badge.isNull())
             badge.paint(&painter, badgeRect().adjusted(1, 1, -1, -1));
+        if (!left.isNull())
+            left.paint(&painter, QRect(width() - 14, height() - 14, 11, 11));
         if (unread) {
             QFont font = painter.font();
             font.setPixelSize(9);

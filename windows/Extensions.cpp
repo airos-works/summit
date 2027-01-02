@@ -16,6 +16,7 @@
 #include "core/OwnConnections.h"
 #include "core/StoreOffer.h"
 #include "core/UpdateCheck.h"
+#include "Containers.h"
 #include "MainThread.h"
 #include "Menu.h"
 #include "Preferences.h"
@@ -36,7 +37,7 @@
 #include <thread>
 #include <utility>
 
-extern "C" __declspec(dllimport) void WKSummitSetExtensionDownloadClient(uint64_t (*)(WKDownloadRef, WKStringRef, bool));
+extern "C" __declspec(dllimport) void WKSummitSetExtensionDownloadClient(uint64_t (*)(WKDownloadRef, WKWebsiteDataStoreRef, WKStringRef, bool));
 
 namespace summit::win {
 using nlohmann::json;
@@ -98,6 +99,7 @@ std::wstring permissionLabel(const std::string& permission)
         { "alarms", "Schedule background tasks" },
         { "clipboardWrite", "Change what you copied" },
         { "contextMenus", "Add items to the menu of a page" },
+        { "contextualIdentities", "See, add, change and delete your containers" },
         { "fontSettings", "See the names of your fonts" },
         { "idle", "Know whether you are at the computer" },
         { "webRequestAuthProvider", "Answer when a site or a proxy asks for a name and password" },
@@ -277,8 +279,9 @@ struct WinExtensions::Impl {
             return;
         }
         ready = true;
-        WKSummitSetExtensionDownloadClient([](WKDownloadRef download, WKStringRef name, bool saveAs) -> uint64_t {
-            return DownloadList::shared ? DownloadList::shared->fromExtension(download, name, saveAs) : 0;
+        WKSummitSetExtensionDownloadClient([](WKDownloadRef download, WKWebsiteDataStoreRef store, WKStringRef name, bool saveAs) -> uint64_t {
+            const auto* containers = Application::shared ? Application::shared->containers.get() : nullptr;
+            return DownloadList::shared ? DownloadList::shared->fromExtension(download, name, saveAs, containers ? containers->of(store) : 0) : 0;
         });
         commands = std::make_unique<ExtensionCommands>(app, [this](json request, Reply reply) { return call(std::move(request), std::move(reply)); }, [this] {
             for (const auto& window : app.windows) sync(*window);
@@ -499,6 +502,15 @@ struct WinExtensions::Impl {
                     // Not from inside the engine's call: an answer goes back to it.
                     onMain([fields, alive = std::weak_ptr(self.alive), &self] { if (!alive.expired()) self.desk->notify(fields); });
                 } else self.refreshActions();
+            } else if (target == "1" && what == code("wxct")) {
+                // An extension changed a container (Containers.cpp). Not from
+                // inside the engine: tabs may close.
+                const auto id = fields.find("container");
+                const auto number = id != fields.end() && id->is_array() && !id->empty() && id->front().is_number_integer() ? id->front().get<int64_t>() : 0;
+                if (number > 0 && number <= UINT32_MAX)
+                    onMain([event = ExtensionField(fields, "event"), number] {
+                        if (Application::shared && Application::shared->containers) Application::shared->containers->changed(event, uint32_t(number));
+                    });
             } else if (target == "1" || target == "5") { // 5: what an extension asks the person for
                 // At once: its question may be open, which holds up what comes later.
                 if (what == code("wepc")) return self.rights->cancelled(ExtensionField(fields, "identifier"));

@@ -875,6 +875,36 @@ int main(int argc, char** argv)
         const auto blocked = BlockedHosts({ "||a.example^\n||b.example^$3p\n||c.example^$domain=x.com\n||d.example/path\n@@||b.example^\n0.0.0.0 e.example\n||A.example^\n||f.example^\n||f.example^$badfilter\n" });
         Expect(blocked == std::vector<std::string>({ "a.example", "e.example" }), "blocked hosts");
     }
+    {
+        // Preserve both bytes of the list number and all entries for
+        // a host in conversion order, including the exception sentinel.
+        std::vector<std::pair<std::string, std::string_view>> lists(258);
+        lists[1] = { "first", "||one.example^$doc\n||ONE.example^$doc\n||two.example^$doc\n" };
+        lists[256] = { "later", "||one.example^$doc\n||three.example^$doc\n||four.example^$doc\n" };
+        lists[257] = { "exceptions", "@@||two.example^$doc\n@@||three.example^$doc\n" };
+        HostIndex index;
+        index.Build(lists);
+        Expect(index.size() == 5 && index.ListFor("sub.one.example") == "first", "host digest and list order");
+        Expect(index.ListFor("one.example", [](const auto& name) { return name != "first"; }) == "later",
+            "later list number above 255");
+        DocumentBlocks pages;
+        pages.Build(lists);
+        Expect(pages.Hosts() == 7 && pages.ListFor("https://one.example/") == "first"
+            && pages.ListFor("https://sub.four.example/path") == "later", "page list order");
+        Expect(pages.ListFor("https://sub.two.example/").empty() && pages.ListFor("https://three.example/").empty(),
+            "page exceptions override both list numbers");
+
+        std::string text = "||münchen.example^$all\n";
+        for (char delimiter : std::string_view("/$*:|?"))
+            text += std::string("||example.test") + delimiter + "other^\n";
+        index.Build({ { "new", text } });
+        Expect(index.size() == 1 && index.ListFor("münchen.example") == "new" && index.ListFor("one.example").empty(),
+            "host separators, high bytes and rebuilding");
+        Expect(BlockedHosts({ text }) == std::vector<std::string>({ "münchen.example" }), "whole-host separators");
+        pages.Build({ { "price", "||shop.example/prices/$usd/*^$doc\n" } });
+        Expect(pages.ListFor("https://shop.example/prices/$usd/day/") == "price"
+            && pages.ListFor("https://shop.example/prices/usd/day/").empty(), "dollar in pattern before options");
+    }
     // Web fonts (#639): Summit's own rules, content rules for fonts only.
     {
         Expect(FontRules("allow", { }).find('$') == std::string::npos, "fonts allowed: no rules");
@@ -918,6 +948,22 @@ int main(int argc, char** argv)
             "exceptions win");
         Expect(pages.ListFor("https://regex1.example/").empty() && pages.ListFor("not a url").empty(), "no regular expressions");
         Expect(pages.Hosts() == 8 && pages.Patterns() == 4, "counts " + std::to_string(pages.Hosts()) + " " + std::to_string(pages.Patterns()));
+        // Overlapping lists, a mixed-case path key, and exceptions in
+        // both the host index and the unanchored patterns.
+        DocumentBlocks mixed;
+        mixed.Build({ { "first", "||CDN.example/Foo/one^$doc\n/loose-path^$doc\n" },
+            { "second", "||cdn.example/foo/*$doc\n||cdn.example/bar/*$doc\n" },
+            { "allowed", "@@||cdn.example/foo/safe^$doc\n@@/bar/free^$doc\n" } });
+        Expect(mixed.Patterns() == 6 && !mixed.Hosts(), "all anchored and free patterns counted");
+        Expect(mixed.ListFor("https://sub.cdn.example/FOO/one?x") == "first", "earliest overlapping path on a subdomain");
+        Expect(mixed.ListFor("https://cdn.example/foo/two") == "second", "same path key, later match");
+        Expect(mixed.ListFor("https://cdn.example/foo/safe").empty()
+                && mixed.ListFor("https://cdn.example/bar/free").empty(), "both kinds of exception override a path");
+        Expect(mixed.ListFor("https://other.test/loose-path") == "first"
+                && mixed.ListFor("https://other.test/foo/one").empty(), "only unanchored patterns apply elsewhere");
+        mixed.Build({ { "new", "||new.example^$doc\n" } });
+        Expect(!mixed.Patterns() && mixed.Hosts() == 1 && mixed.ListFor("https://cdn.example/foo/one").empty()
+                && mixed.ListFor("https://other.test/loose-path").empty(), "rebuild replaces both groups");
         // The longest literal can be near the end of a 16-bit pattern,
         // well beyond 64 KiB from the start of the index's text.
         DocumentBlocks offsets;

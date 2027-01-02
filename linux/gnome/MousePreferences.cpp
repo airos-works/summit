@@ -1,5 +1,6 @@
 // Summit for GNOME: Preferences › Browsing › Mouse: gestures drawn with the
 // right button and what the extra buttons do (#717, core's MouseGestures.h).
+#include "BrowserWindow.h"
 #include "Preferences.h"
 
 #include "common/Browser.h"
@@ -18,6 +19,14 @@ namespace summit::gnome {
 
 namespace {
 
+// Those that do something here.
+std::vector<const summit::commands::Command*> Commands()
+{
+    auto commands = summit::shortcuts::Editable();
+    std::erase_if(commands, [](const auto* command) { return CommandAction(command->id).empty(); });
+    return commands;
+}
+
 // The commands there are, "Nothing" first; shared by the rows of a page.
 GtkStringList* CommandNames(const std::vector<const summit::commands::Command*>& commands)
 {
@@ -30,7 +39,7 @@ GtkStringList* CommandNames(const std::vector<const summit::commands::Command*>&
 
 GtkWidget* CommandRow(const std::string& title, GtkStringList* names, const std::string& now, std::function<void(const std::string&)> set)
 {
-    static const auto commands = summit::shortcuts::Editable();
+    static const auto commands = Commands();
     auto* row = adw_combo_row_new();
     adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(row), FALSE);
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title.c_str());
@@ -60,7 +69,7 @@ AdwNavigationPage* MousePage()
 {
     const auto& settings = Browser::shared().profile().mouse;
     auto* page = adw_preferences_page_new();
-    auto* names = CommandNames(summit::shortcuts::Editable());
+    auto* names = CommandNames(Commands());
     auto* gestures = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(gestures), "Gestures");
     adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(gestures), "Hold the right mouse button over a page and draw.");

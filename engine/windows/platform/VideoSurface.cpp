@@ -75,7 +75,6 @@ struct VideoSurface::State {
         slots = { };
         processor.Reset();
         enumerator.Reset();
-        staging.Reset();
         videoContext.Reset();
         av_buffer_unref(&device);
         input = { };
@@ -105,7 +104,6 @@ struct VideoSurface::State {
     ComPtr<ID3D11VideoContext1> videoContext;
     ComPtr<ID3D11VideoProcessorEnumerator> enumerator;
     ComPtr<ID3D11VideoProcessor> processor;
-    ComPtr<ID3D11Texture2D> staging;
 };
 
 VideoSurface::VideoSurface()
@@ -276,47 +274,10 @@ std::optional<SharedPicture> VideoSurface::take()
     return m_state->slots[m_state->shown].picture;
 }
 
-bool VideoSurface::read(std::span<uint8_t> output, int width, int height)
-{
-    auto& state = *m_state;
-    std::lock_guard guard(state.lock);
-    if (state.shown < 0 || width <= 0 || height <= 0 || output.size() < size_t(width) * height * 4)
-        return false;
-    auto& slot = state.slots[state.shown];
-    if (slot.picture.width != width || slot.picture.height != height)
-        return false;
-    State::ContextLock context(state.device);
-    auto* d3d = context.context;
-    D3D11_TEXTURE2D_DESC desc { };
-    if (state.staging)
-        state.staging->GetDesc(&desc);
-    if (desc.Width != UINT(width) || desc.Height != UINT(height)) {
-        slot.texture->GetDesc(&desc);
-        desc.Usage = D3D11_USAGE_STAGING;
-        desc.BindFlags = desc.MiscFlags = 0;
-        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        state.staging.Reset();
-        if (FAILED(d3d->device->CreateTexture2D(&desc, nullptr, &state.staging)))
-            return false;
-    }
-    if (slot.mutex->AcquireSync(0, 100) != S_OK)
-        return false;
-    d3d->device_context->CopyResource(state.staging.Get(), slot.texture.Get());
-    slot.mutex->ReleaseSync(0);
-    D3D11_MAPPED_SUBRESOURCE pixels;
-    if (FAILED(d3d->device_context->Map(state.staging.Get(), 0, D3D11_MAP_READ, 0, &pixels)))
-        return false;
-    for (int y = 0; y < height; ++y)
-        std::memcpy(output.data() + size_t(y) * width * 4, static_cast<uint8_t*>(pixels.pData) + size_t(y) * pixels.RowPitch, size_t(width) * 4);
-    d3d->device_context->Unmap(state.staging.Get(), 0);
-    return true;
-}
-
 void VideoSurface::trim()
 {
     auto& state = *m_state;
     std::lock_guard guard(state.lock);
-    state.staging.Reset();
     state.written = -1;
     for (int i = 0; i < int(state.slots.size()); ++i) {
         if (i != state.shown && i != state.sent)

@@ -37,6 +37,7 @@ public:
     // a confirmation lasts five minutes. Without a reader that knows a finger
     // there is nothing to check the user against and nothing is asked.
     bool confirmationNeeded() const;
+    void forgetConfirmation() { fConfirmed = 0; }
     // Waits (two minutes at most) for a finger: status gets what to show,
     // done whether a known finger came (false after five unknown ones or
     // when the reader cannot be used; neither is called after stop()).

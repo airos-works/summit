@@ -3,9 +3,10 @@
 What runs where on the GPU, what the GPU process does today, and the design
 for taking compositing out of the web process. Measured on 18 December 2026
 unless a line says otherwise. The aim is a web process that needs no GPU
-device: then driver bugs cannot be reached from a page, and the kernel
-restriction call (#523, air/OS) and bubblewrap (#486, Linux) can close the
-GPU device nodes to web processes.
+device. The GPU process still runs driver code on behalf of pages.
+Moving it out of the web process lets the kernel restriction call
+(#523, air/OS) and bubblewrap (#486, Linux) deny web processes access
+to GPU device nodes once all local GPU work has moved.
 
 ## Where the GPU is used today
 
@@ -60,6 +61,31 @@ same frame transfer that costs the ROCK 5, and the compositing design below
 removes it: the compositor would use the WebGL texture where it was drawn.
 The default stays as it is: the GPU process on x86-64, the command thread on
 ARM64.
+
+## Testing the GPU process on air/OS
+
+Use a fresh `--testing` instance for each comparison. Start with
+`SUMMIT_GPU_PROCESS_COMPOSITING=1` and `SUMMIT_GPU_DISPLAY_TRACE=1`.
+On x86-64 this runs the compositor and WebGL in the GPU process.
+WebGPU also needs `SUMMIT_WEBGPU=1`. The
+[display checker](../tools/haiku-vm/test-gpu-display.py) connects to that instance
+through `MCP_URL` and `MCP_TOKEN`.
+
+| What to check | Additional setting or test |
+| --- | --- |
+| [A web process without graphics devices](#testing-without-device-access) | Use the restriction self-test, software video decoding and CPU canvases. Check the selected tab with `--no-gpu-devices`. |
+| [Draw rate, delivered frames and CPU](#measuring-webgl-and-webgpu-on-airos) | Use `--measure-display webgl` or `--measure-display webgpu` with the matching benchmark. |
+| [WebGL bitmap reuse](#reusing-webgl-display-bitmaps) | Set `SUMMIT_WEBGL_REUSE_BITMAP=1`. This keeps extra storage for released frames. |
+| [WebGL textures](#sharing-a-webgl-texture-with-the-compositor) | Set `SUMMIT_WEBGL_SHARED_IMAGE=1`. For [workers](#worker-textures-on-airos), add `SUMMIT_WORKER_WEBGL_TEXTURE=1`. Test recovery as well as speed. |
+| [WebGPU bitmap reuse](#reusing-webgpu-display-storage) | Set `SUMMIT_WEBGPU_REUSE_BITMAP=1`. The [display path](#webgpu-presentation) still reads back the texture. |
+| [Video planes](#video-pictures-as-planes) | Use generated frames or clips. Check the decoder separately from where the picture is composited. |
+| [Recovery](#a-gl-context-lost-in-a-gpu-process-that-lives-on) | Check context loss, process exit and [a stalled frame](#keeping-page-timers-running-during-a-stalled-gpu-frame) separately. |
+
+With remote compositing, bitmap reuse and shared WebGL textures are
+opt-in. Test them separately to distinguish the cost of allocating
+storage from the cost of reading pixels. The [accelerated 2D canvas experiment](../engine/experiments/475-remote-canvas/README.md)
+requires a separate build. See
+[what remains before changing the default](#what-remains-before-enabling-remote-compositing-by-default).
 
 ## Measurements for the compositing design
 
@@ -264,12 +290,13 @@ WebGL, WebGPU when on, capture, and recovery after the GPU process exits.
    (DMA-BUF targets, memfd tiles).
 7. GPU tile painting in the GPU process where it measures faster (NVK).
 
-As of 29 December 2026, steps 1 through 4, damage and tiles that follow
+As of 30 December 2026, steps 1 through 4, damage and tiles that follow
 an animation run behind the switch on air/OS. Frame identifiers avoid
 sending the same pixels back to the compositor. Only eligible WebGL
 textures can avoid readback altogether. Step 5 includes video planes and
-CPU canvas layers. Accelerated 2D canvas in the GPU process is still on
-the `issue-475-remote-canvas` branch. Hardware decoding, the default switch,
+CPU canvas layers. Accelerated 2D canvas in the GPU process requires
+the [experimental patch](../engine/experiments/475-remote-canvas/README.md).
+Normal builds ignore that patch. Hardware decoding, the default switch,
 Linux compositing and remote GPU tile painting remain open.
 
 ## Steps 1 and 2: what is in
@@ -340,6 +367,7 @@ each mode against itself.
   descriptors and the clip played at 30 fps. The web process still has
   permission to open the device.
 
+<a id="testing-without-device-access"></a>
 **Testing without device access.** On air/OS with `restrict_team()`, repeat
 the test above with these extra settings and pass `--no-gpu-devices` to
 the script.
@@ -354,15 +382,72 @@ devices, Mesa's cache and driver settings in the restriction self-test only.
 It also checks that opening the device nodes fails with access denied. The
 second line selects CPU canvases and software video decoding. All three
 rectangles should be visible without opening a local display. The test
-requires a successful probe of at least one device. A system without
-`restrict_team()` or a recognised device cannot pass it.
+requires access denied on at least one graphics node under `/dev/dri/`,
+`/dev/graphics/` or `/dev/nvidia*`. The probe must pass in the web
+process displaying the page. A decoder device alone or a successful
+test in the spare process is insufficient.
+
+You can combine `--no-gpu-devices` with another fixture. For example,
+add it to `--webgl-history` or `--webgpu-history`. The script checks
+the selected page's process, the kernel self-test result, the local
+display trace and the process's renderer report. Use
+`--require-renderer` to check the GPU process too. With the remote
+canvas experiment, keep accelerated canvas enabled when checking
+its drawing and recovery.
 
 On the Detachable, both the page and the spare got access denied for
 `/dev/dri/renderD128`, `/dev/dri/card0` and `/dev/graphics/framebuffer`.
 The GPU process held the graphics descriptors. The 98 WebGL checks, the
 WebGPU test and 1080p playback still worked, including after ending the GPU
 process. The denial check failed as expected with the normal policy,
-`=log`, and `=test` without the extra switch.
+`=log`, and `=test` without the extra switch. On both Iris and Zink,
+20 history tests and 20 more with translucent pixels passed with
+graphics devices denied, including held images across a GPU process
+restart.
+
+<a id="measuring-webgl-and-webgpu-on-airos"></a>
+**Measuring WebGL and WebGPU on air/OS.** Serve the corresponding
+[WebGL](../tools/bench/pages/webgl-display.html) or
+[WebGPU](../tools/bench/pages/webgpu-display.html) page. Open one
+visible tab in a fresh test instance with the environment described
+under **Testing without device access**. Use localhost or HTTPS and
+`SUMMIT_WEBGPU=1` for WebGPU. For example, open
+`webgl-display.html?height=1440&worker` with `SUMMIT_WEBGL_REUSE_BITMAP=1`
+and `SUMMIT_WEBGL_SHARED_IMAGE=0`. Set `MCP_URL` and `MCP_TOKEN` for
+that instance.
+
+```sh
+tools/haiku-vm/test-gpu-display.py --measure-display webgl --seconds 4 \
+    --require-renderer 'Mesa Intel' --no-gpu-devices --require-reused-mapping
+```
+
+For `webgpu-display.html?height=1080&latency`, use
+`--measure-display webgpu`. Change the renderer prefix to match the
+driver being tested. It identifies the GL compositor. A WebGPU adapter
+can use a different driver. Omit the mapping requirement when testing
+new handles or textures. Each invocation waits two seconds, then
+samples for 1–10 seconds (default 5). Only the JSON result goes to
+standard output.
+
+- `fps` counts canvas draws, including those a worker finishes between
+  frames. `viewFps` counts frames delivered to the page view over the
+  last sample window. The two intervals can differ by the time spent
+  issuing the measurement commands. Neither counts physical scanouts.
+- `webPercent` and `gpuPercent` use 100% for one CPU core. Multiplying their
+  sum by 10 and dividing by the relevant frame rate gives
+  `cpuMsPerFrame` for draws and `cpuMsPerViewFrame` for delivered frames.
+  Keep the viewport, refresh rate and scale fixed when comparing runs.
+- `viewGapP95Ms` measures gaps between delivered frames. With `&latency`
+  on the WebGPU page, `taskDelay` also describes how soon a queued
+  script task ran after submission. A lost context or a change of tab
+  or process invalidates the sample.
+
+Two-second samples on the Detachable illustrate the distinction. A
+1080p worker drew 66.6 frames/s on each driver. The view received
+59.5 frames/s on Iris and 60 on Zink. On Iris that was 5.56 CPU ms
+per draw and 6.22 per delivered frame. Across both drivers the tool
+accepted twelve WebGL and WebGPU samples. It rejected four controls
+that lacked the requested bitmap reuse or graphics device denial.
 
 **A reset between frames.** An unrelated offscreen read can be the first
 work to notice that the raster thread has replaced its context. The queue
@@ -572,6 +657,7 @@ runs with `?close`, even though the copy showed 27. After the fix all
 142 runs passed, including 96 closes and 16 GPU process restarts after
 the worker had stopped drawing.
 
+<a id="worker-textures-on-airos"></a>
 **Worker textures on air/OS.** To try this with remote compositing, set
 `SUMMIT_WEBGL_SHARED_IMAGE=1` and `SUMMIT_WORKER_WEBGL_TEXTURE=1`.
 The two switches are off by default. An eligible worker can publish a
@@ -718,7 +804,7 @@ exactly. In the plain scaled picture 270 pixels differed by at most two
 levels per channel.
 
 The table gives medians of three alternating five-second runs of the
-800 × 480 `cost.html` workload from the `issue-475-remote-canvas` branch,
+800 × 480 [cost.html](../engine/experiments/475-remote-canvas/cost.html) workload,
 with native Intel graphics, 150% display scale and remote compositing.
 CPU is the combined web and GPU processes as a percentage of one core.
 The first canvas starts accelerated and moves to the CPU. The others
@@ -1069,6 +1155,153 @@ the same tool with `--webgl-frames`. Repeat with the compositor loss
 settings below. Ending the GPU process should restore all three canvases
 in the same web process.
 
+**Converting alpha when writing an 8-bit canvas.** On x86-64 with
+GCC or Clang, WebGL can convert eight pixels at a time for straight
+alpha and opaque sRGB canvases. Straight alpha still rounds to the
+nearest byte for every combination of colour and alpha. This requires
+AVX2. Other CPUs and the end of a row use the ordinary loop. Set
+`SUMMIT_CANVAS_ALPHA_VECTOR=0` to use that loop throughout.
+
+The Detachable matched all 1,572,864 samples across twelve colour
+grids. Four GPU process restarts each restored all three WebGL
+canvases.
+
+Medians of three four-second runs on the Detachable, 30 December
+2026, in CPU milliseconds per frame for the web and GPU processes
+together. For WebGL the figures are **ordinary loop / AVX2 / AVX2
+with bitmap and mapping reuse**. The first two use a new bitmap.
+Both drivers use the same Intel GPU.
+
+| Canvas | Iris | Zink |
+| --- | ---: | ---: |
+| WebGL, straight alpha, 1080p | 12.07 / 9.31 / 6.59 | 13.21 / 10.68 / 7.52 |
+| WebGL, straight alpha, 1440p | 19.42 / 16.64 / 10.35 | 20.82 / 16.82 / 11.47 |
+| WebGL, opaque, 1080p | 12.21 / 9.69 / 6.48 | 12.03 / 9.88 / 6.44 |
+| WebGL, opaque, 1440p | 19.00 / 15.45 / 10.32 | 19.20 / 16.27 / 11.63 |
+
+With straight alpha at 1440p the earlier code in the next table
+took 29.70 ms on Iris and 32.37 ms on Zink for a new bitmap.
+The new ordinary loop itself ran faster on this build. With AVX2
+enabled, the median frame rates were 59.83 and 59.76 fps.
+
+The same experiment on opaque RGBA8 WebGPU canvases showed no
+consistent gain. At 1440p the ordinary loop and AVX2 used 9.42 and
+9.45 ms on Iris and 9.90 and 10.25 ms on Zink. WebGPU keeps its
+existing 8-bit conversion.
+
+<a id="reusing-webgl-display-bitmaps"></a>
+**Reusing WebGL display bitmaps.** On air/OS the GPU process can
+reuse storage when WebGL reads sRGB pixels directly into a shared
+bitmap. With local compositing this is on by default for main-thread
+canvases. Set `SUMMIT_WEBGL_REUSE_BITMAP=0` to disable it. All three
+bitmaps count against the budget because there is no remote registry.
+The version identifies a release only and never goes to the compositor.
+See [Aquarium measurements](webgl.md#webgl-aquarium-on-airos-2-january-2027).
+
+With remote compositing set `SUMMIT_WEBGL_REUSE_BITMAP=1` to try reuse
+for both pages and workers. The compositor already keeps the two latest
+frames, so only additional storage counts. For a page canvas each
+process can offer the third bitmap once its own layers and images have
+released it. With a worker the page often still holds that bitmap when
+the worker submits the next frame. Both processes wait one more frame
+before offering a bitmap for reuse. The worker reserves space for two
+extra bitmaps under the same shared budget.
+The GPU process checks that the versions match for this context and that
+the size is unchanged. It writes every pixel before publishing a new
+version. If either process still needs the old image, the next frame
+gets fresh storage. A texture-only frame or resize clears the history.
+
+The web process can also keep the read-only mapping for that particular
+request. A reply with a new handle replaces it. A reply for a texture
+has no handle and is marked ineligible for reuse. Set
+`SUMMIT_WEBGL_REUSE_MAPPING=0` to request fresh handles for comparison.
+WebGL and WebGPU share a 64 MiB limit per process for the extra bitmaps.
+Each counts for at least 256 KiB and can be at most 16 MiB. The storage
+can live as long as the context. Other live images and the remote
+compositor's two frames still use memory.
+
+For device checks use `SUMMIT_GPU_PROCESS_COMPOSITING=1`,
+`SUMMIT_WEBGL_SHARED_IMAGE=0`, `SUMMIT_WEBGL_REUSE_BITMAP=1` and
+`SUMMIT_GPU_DISPLAY_TRACE=1`. Turn off fingerprinting protection only
+in the test profile. Use a fresh process per case.
+
+- Open [the history fixture](../tests/fixtures/gpu/webgpu-history.html)
+  with `?gl` in a view at least 780 × 341 CSS pixels. Run
+  `tools/haiku-vm/test-gpu-display.py --webgl-history --require-reused-mapping`.
+  Repeat with `&webgl1`, `&straight`, `&opaque` and `&worker`.
+  For WebGL and WebGPU add `&translucent` to exercise one-third,
+  two-thirds and full alpha. The test checks the saved pixels and
+  how they look over black, including after a resize or reconfiguration.
+  A canvas configured as opaque should ignore the written alpha.
+  For `&hold`, end the GPU process at **Holding pictures**, then run the
+  check with `--after-gpu-restart`. Each case compares 72 live frames
+  and 18 saved images. The page cases also check 162 displayed pixels.
+  Use `&immediate` without requiring reuse for reads before presentation.
+- Add `SUMMIT_WEBGPU=1` and `SUMMIT_WEBGPU_REUSE_BITMAP=1`. Serve
+  [the budget fixture](../tests/fixtures/gpu/webgpu-budget.html) on
+  localhost or HTTPS with `?gl&many`. Four WebGPU canvases reserve the
+  full budget. At **Waiting for space** there should be no WebGL reuse
+  message. Click **Release space**. Expect PASS and the trace
+  `Summit WebGL: reused a released display bitmap`. Repeat with
+  `?gl` to cross the single-bitmap size limit.
+- `?three` leaves 16 MiB for a 2048 × 2048 WebGL canvas. It can reuse
+  a bitmap immediately. In `?three&worker`, the worker needs 32 MiB.
+  Only after **Release space** should the WebGL reuse message appear.
+  Both runs check 351 pixels.
+
+On the Detachable, Iris and Zink together passed 20 WebGL history tests,
+12 WebGPU history tests and 12 budget checks, including the controls.
+The retained images survived a GPU process restart. The mixed tests
+checked WebGL and WebGPU in the same tab, nine canvases on three workers,
+and three tabs in separate web processes. Seven-second suspensions
+resumed in the same GPU process. At 25 seconds the frame timeout
+had already replaced it. The longest gap in a 40 ms page timer
+was 119 ms across the four tests. A repeat on 30 December with the
+alpha conversion enabled passed the same checks plus 20 translucent
+history cases. During the longer suspensions both drivers replaced the
+GPU process after 15 seconds. The longest timer gap on that run was 94 ms.
+
+For throughput use [webgl-display.html](../tools/bench/pages/webgl-display.html)
+with `?height=1080` or `?height=1440`, adding `&worker` or `&straight` as
+needed. Measure the web and GPU processes over the same interval as
+`begin()` and `measurement()`. In each cell the three figures are
+**new bitmap / reused bitmap with a new handle / reused bitmap and
+mapping**. These are medians of three four-second runs per setting,
+rotating the order. Shared textures were off. Both drivers ran on
+the same Intel GPU. The table gives CPU milliseconds per frame drawn.
+
+| Canvas | Iris | Zink |
+| --- | ---: | ---: |
+| Page, 1080p | 9.84 / 6.88 / 6.29 | 10.54 / 6.82 / 6.48 |
+| Page, 1440p | 15.65 / 11.13 / 10.53 | 16.69 / 12.18 / 11.78 |
+| Worker, 1080p | 9.45 / 6.42 / 6.15 | 9.66 / 6.85 / 6.28 |
+| Worker, 1440p | 14.83 / 9.57 / 13.44 | 15.20 / 9.75 / 13.84 |
+| Page, straight alpha, 1080p | 17.67 / 15.12 / 15.00 | 19.07 / 15.35 / 14.98 |
+| Page, straight alpha, 1440p | 29.70 / 24.20 / 23.81 | 32.37 / 26.79 / 26.46 |
+
+With premultiplied alpha the page held about 60 fps. The worker drew
+about 66 frames/s for a 60 Hz display. The 1440p worker varied between
+runs. A reference held by either process rules out reusing that bitmap.
+Six more runs at 1440p with a new handle / the same mapping took
+14.95 / 12.07 ms on Iris and 15.54 / 15.49 ms on Zink. With temporary
+counters, fast runs offered 284 or 285 of 288 worker frames for reuse
+and slower runs offered 119 to 124. The GPU process accepted all but
+at most one offer per run. Keeping the mapping alone cannot recover
+the cost of allocating those extra bitmaps.
+
+Waiting one more frame in a worker raised the number of reused 1440p
+bitmaps from 2,117 to 3,795 of 3,840 submissions in a follow-up with
+temporary counters. The mapping was kept on every reuse. With the order
+rotated across five runs per driver and setting, median web and GPU CPU
+time per frame drawn fell from 14.52 to 8.89 ms on Iris and from 13.64
+to 9.39 ms on Zink. At 1080p it was 6.16 to 6.19 ms and 6.66 to 6.64 ms
+respectively. All four cases still displayed 60 frames/s.
+
+With straight alpha at 1440p, the page drew 36.79 / 46.15 / 47.24
+frames/s on Iris and 35.41 / 44.12 / 45.93 on Zink. The straight-alpha
+measurements used scalar conversion.
+
+<a id="sharing-a-webgl-texture-with-the-compositor"></a>
 **Sharing a WebGL texture with the compositor.** For an air/OS test build
 with the GPU process handling WebGL and compositing, set
 `SUMMIT_GPU_PROCESS_COMPOSITING=1 SUMMIT_WEBGL_SHARED_IMAGE=1`. This
@@ -1173,13 +1406,14 @@ both Iris and Zink retained frame 120 and reached 240 in the original tab.
 A 25-second suspension of the GPU process also recovered on the three-canvas
 page. These tests used one Intel GPU. They do not simulate a hardware reset.
 
+<a id="webgpu-presentation"></a>
 **WebGPU presentation.** WebGPU still requires `SUMMIT_WEBGPU=1`.
 Dawn reads the display texture through a mapped buffer. For a GPU process
 presenting an opaque or premultiplied canvas, it can now convert the
 padded rows straight into a shared bitmap. The web process maps it
 read-only for snapshots and recovery. With remote compositing on air/OS,
-the compositor can take the same bitmap by identifier. Each context keeps
-at most two versions. The key includes the web process and the API, so
+the compositor can take the same bitmap by identifier. The registry keeps
+at most two versions per context. The key includes the web process and the API, so
 equal WebGL and WebGPU numbers cannot name each other's frames. A new
 compositor starts with pixels. This path still reads back the GPU texture
 and uploads pixels to the compositor.
@@ -1365,6 +1599,116 @@ The extra handoff can cost CPU. At 1440p latency varied between runs.
 An earlier five-run comparison for BGRA8 gave 17 → 9 ms at the 95th
 percentile, and a shorter one gave 14 → 21 ms. At 1440p in RGBA16Float
 the next frame often caught up with the previous readback.
+
+<a id="reusing-webgpu-display-storage"></a>
+**Reusing WebGPU display storage.** With remote compositing on air/OS,
+`SUMMIT_WEBGPU_REUSE_BITMAP=1` lets Dawn fill a retired display bitmap
+instead of allocating one for every frame. The compositor still knows
+only the newest two versions. On the next presentation the web process
+can release the older, third version if no image still refers to it.
+The GPU process checks the version against the history of this exact
+context and checks its own references independently. A busy image,
+a missing reply, a change of size or a new configuration breaks reuse.
+Dawn writes every pixel before publishing the new version.
+
+This keeps up to one additional frame per context, including when
+drawing stops. It is off by default. Each process reserves at most
+64 MiB for extra frames across all of its WebGL and WebGPU contexts. A frame over
+16 MiB is ineligible and one below 256 KiB counts as 256 KiB. These
+limits cover the extra display storage. The two published versions,
+other live images, Dawn textures and the readback buffer still use
+memory. Turning off direct bitmap conversion or display identifiers
+also disables reuse.
+
+For device checks set `SUMMIT_WEBGPU=1`, `SUMMIT_GPU_PROCESS_COMPOSITING=1`,
+`SUMMIT_WEBGPU_REUSE_BITMAP=1` and `SUMMIT_GPU_DISPLAY_TRACE=1`. Use
+`SUMMIT_FINGERPRINTING_PROTECTION=0` in a fresh test profile for the
+exact pixel comparisons. Serve the fixtures from localhost or HTTPS.
+
+- Open [webgpu-history.html](../tests/fixtures/gpu/webgpu-history.html)
+  with a view at least 780 × 341 CSS pixels. Run
+  `test-gpu-display.py --webgpu-history --require-reused-bitmap`.
+  Repeat with `?immediate` and `?worker`. For `?hold`, end the GPU
+  process when the title says **Holding pictures** and run the same
+  check with `--after-gpu-restart`. Each test checks 72 live frames
+  and 18 retained images across the three formats, two alpha modes
+  and two sizes. Page cases also sample 162 displayed pixels.
+- Open [webgpu-budget.html](../tests/fixtures/gpu/webgpu-budget.html)
+  in a new process. At **Waiting for space** the log should still have
+  no `reused a released display bitmap` line. Click **Release space**.
+  The line should appear and the title should change to PASS. This
+  shrinks a 2049 × 2048 surface to 2048 × 2048. Repeat with `?many`
+  in another fresh process. Four 16 MiB surfaces reserve all the slots
+  that size. Unconfiguring one leaves room for the fifth canvas.
+
+On 30 December the Detachable passed all 16 history cases on Iris and
+Zink, including negative controls for the reuse check, with 12,960
+pixel checks across 288 retained images and the corresponding live
+frames. All four budget tests passed. WebGPU and WebGL passed 31 frame
+tests including 15 GPU process restarts. With reuse enabled, both
+drivers resumed after a seven-second suspension and replaced the GPU
+process during a 25-second suspension. Page timers kept running in the
+same web process. The longest timer gap was 122 ms.
+
+Repeat the asynchronous display measurement above, alternating
+`SUMMIT_WEBGPU_REUSE_BITMAP=0` and `1` in fresh profiles. Set
+`SUMMIT_WEBGPU_REUSE_MAPPING=0` to reproduce these runs. The table
+gives medians of three four-second samples per setting, off → on. The
+two drivers use the same Iris Xe GPU. CPU covers the web and GPU
+processes together. The delay is for the page task after submission.
+
+| GL renderer | Height | WebGPU format | Frames/s | CPU | 95th percentile delay |
+| --- | ---: | --- | ---: | ---: | ---: |
+| Iris | 1080 | BGRA8 | 59.82 → 59.79 | 60.5% → 39.4% | 1 → 1 ms |
+| Iris | 1440 | BGRA8 | 59.85 → 59.80 | 97.1% → 55.6% | 8 → 2 ms |
+| Iris | 1080 | RGBA16Float | 59.65 → 59.54 | 76.2% → 52.9% | 8 → 3 ms |
+| Iris | 1440 | RGBA16Float | 28.20 → 29.56 | 63.3% → 48.1% | 64 → 61 ms |
+| Zink | 1080 | BGRA8 | 59.76 → 59.90 | 62.0% → 42.6% | 1 → 1 ms |
+| Zink | 1440 | BGRA8 | 58.01 → 59.80 | 101.5% → 58.6% | 14 → 2 ms |
+| Zink | 1080 | RGBA16Float | 59.16 → 59.51 | 80.3% → 55.6% | 20 → 3 ms |
+| Zink | 1440 | RGBA16Float | 28.08 → 29.75 | 61.6% → 48.7% | 65 → 62 ms |
+
+Reusing the output reduces CPU time for all eight combinations here.
+At 1440p in RGBA16Float, frames still take about two refresh intervals.
+Dawn still reads back eight bytes per pixel and converts them to four
+for display.
+
+**Keeping the WebGPU display mapping.** With bitmap reuse enabled,
+the web process keeps the read-only mapping of the offered bitmap
+until the matching reply arrives. When Dawn wrote the new frame into
+that bitmap and published a new identifier, the reply can omit the
+handle. The web process creates a fresh image with the existing
+mapping. A timeout or reconfiguration discards the offer. If Dawn
+allocated another bitmap, the reply still needs a handle.
+
+Set `SUMMIT_WEBGPU_REUSE_MAPPING=0` to send a new handle every time.
+Leave that variable unset and add `--require-reused-mapping` to the
+history check to verify both reuse steps. Repeat with the variable set
+to zero. The mapping check should fail and the bitmap check should pass.
+
+To measure a page that also reads the display image, open
+`webgpu-display.html?height=1440&format=bgra8unorm&latency&read`. The
+page draws the submitted frame to a second canvas on the CPU and checks
+a pixel each time. Run again without `&read` for presentation alone.
+With bitmap reuse on, alternate new handles → retained mappings. These
+are medians of four four-second samples on the Detachable. CPU covers
+both processes, with one core at 100%.
+
+| GL renderer | Height | Present only, CPU | Copy, frames/s | Copy, CPU | Copy, 95th percentile task delay |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Iris | 1080 | 39.6% → 37.95% | 59.79 → 59.89 | 56.85% → 44.0% | 7.5 → 5.0 ms |
+| Iris | 1440 | 55.15% → 52.9% | 54.41 → 59.12 | 75.5% → 65.6% | 23.5 → 20.0 ms |
+| Zink | 1080 | 41.8% → 40.1% | 59.84 → 59.84 | 58.05% → 45.45% | 7.0 → 5.0 ms |
+| Zink | 1440 | 56.35% → 55.2% | 52.84 → 59.02 | 75.05% → 65.4% | 23.5 → 19.0 ms |
+
+The updated page also checked one pixel per frame for 3,953 frames in
+24 runs with both renderers, both sizes and all three WebGPU formats.
+Each run used a fresh page. All 12 history checks with the mapping
+requirement gave the expected result, including two negative controls
+that sent new handles. All four budget checks and 31 frame tests passed,
+including 15 GPU process restarts. Both seven-second suspensions resumed
+and both 25-second suspensions recovered in a new GPU process. The
+longest page timer gap was 71 ms.
 
 **Scripted transforms with colour changes.** A moving layer can reuse
 its content until that content changes. If a script changes its transform
@@ -1553,10 +1897,14 @@ runs of 8 s for each page, web process + GPU process):
   during the video, and after 0.06, 0.50 and 1.04 s for three losses in a row
   on the canvas page, the last one in the web process.
 
-**Video pictures as planes.** Pictures that a decoder hands out as NV12 or
-I420, and camera and WebRTC pictures (I420), go to the GPU process as they
-are, 3 MB instead of 8 MB for 1920x1080. The compositor there uploads and
-converts them with the code that the web process's compositor uses
+<a id="video-pictures-as-planes"></a>
+**Video pictures as planes.** NV12 and I420 pictures from decoders and
+MediaStreams go to the GPU process in their original plane layout. At
+1920 × 1080 this takes about 3 MB per picture, compared with 8 MB in RGB.
+NV12 keeps luma separate and interleaves the two chroma components. The
+compositor can upload these as two textures. Only a GL context without
+two-channel textures needs to split the chroma plane for display.
+The GPU process converts the pictures with the web compositor's code
 (`CoordinatedPlatformLayerBufferVideoPlanesHaiku::upload()`), so the colours
 are the same as with the switch off.
 
@@ -1566,10 +1914,11 @@ are the same as with the switch off.
   cannot make memory pile up. The first frame that comes after 5 s without a
   picture lets both processes give it up.
 - The GPU process maps it read-only. From the web process it takes only the
-  size (8192 at most on a side), the format and where a picture starts. It
-  works out the planes and rows itself and checks them against the memory it
-  mapped; a picture that does not fit ends the web process. It uploads before
-  it answers and keeps no pointer into the memory.
+  size (8192 at most on a side), format, colour matrix, sample range and
+  where a picture starts. It works out the planes and rows itself and
+  checks them against the mapped memory. A picture that does not fit
+  ends the web process. It uploads before replying and keeps no pointer
+  into the memory.
 - A frame that finds no shared memory counts as a lost compositor, and the
   page is sent again.
 
@@ -1581,8 +1930,8 @@ pictures in padded rows:
   640x361 and 1280x720 (BT.601 below 720 lines, BT.709 from there), each
   plain, turned by 90 degrees, mirrored, and with round corners and opacity.
   The same for made-up camera pictures (`VideoTrackGenerator`) in BT.601 and
-  BT.709, with odd sizes and with full range, which the switch off also treats
-  as limited range. A WebRTC call from the page to itself plays.
+  BT.709. In that build both compositors treated full range as limited.
+  A WebRTC call from the page to itself plays.
 - A 1920x1080 video at 30 fps costs 89 to 90 + 153 to 164 % CPU, 236 to 255 %
   with the switch off (llvmpipe converts on the CPU in both). The web process
   prepares a frame in 0.9 ms. No frame is dropped.
@@ -1592,8 +1941,8 @@ pictures in padded rows:
 On the Detachable (29 December), with hardware decoding off, five
 1280 × 720 clips played at 30 fps. They used 8-bit H.264 and 10-bit
 H.264, HEVC, VP9 and AV1. They test 10-bit input through software
-decoders. The path that narrows hardware P010 surfaces to NV12 and a
-physical camera still need their own checks.
+decoders. A later test on the same machine also enabled hardware
+decoding. See the checks below.
 
 [Video planes](../tests/fixtures/gpu/video-planes.html) also generates
 synthetic camera frames from padded rows, without opening a device.
@@ -1617,11 +1966,159 @@ python3 tools/haiku-vm/test-gpu-display.py --video-planes --compare-video local.
 ```
 
 Each run checks the original picture, a translucent mirror image and
-a 90-degree rotation.
-All 54 comparisons against the local Iris compositor were identical on
-the Detachable (nine sources, three transforms, Iris and Zink). After
+a 90-degree rotation. For generated frames add `?grid` to check the
+colours independently of the other compositor. Try `?grid&nv12&full&bt709`
+and `?grid&even&bt601` to override the usual matrix for each size.
+
+Both compositors now honour the full-range flag of a MediaStream
+VideoFrame. The test compares 128 patches against the BT.601 or BT.709
+equations before comparing the two pictures. On the Detachable on 30
+December, 3,024 of 3,072 full-range patches previously missed by more
+than one level, some by 20. With the fix all were within one level.
+The 3,072 video-range samples were exact. These counts cover local Iris,
+remote Iris and remote Zink, both matrices, I420 and NV12 at both sizes.
+All 96 remote pictures including the transforms matched local Iris.
+The test used generated frames, with hardware decoding disabled and the
+remote page processes denied access to graphics devices.
+
+In the earlier test without the colour grid, all 54 comparisons against
+the local Iris compositor were identical on the Detachable (nine sources,
+three transforms, Iris and Zink). After
 ending the GPU process with a clip paused or generated frames playing,
 the four tested pictures returned unchanged in the original web process.
+
+**Uploading the planes.** GL counts unpack row length in pixels. NV12
+stores two bytes per chroma sample, so a stride of 643 bytes cannot be
+expressed that way. Summit packs rows with these strides before uploading
+them. It still sends representable strides directly. On the Detachable,
+a test build added one byte to each NV12 chroma row. All 96 remote
+captures matched local compositing, including the mirrored and rotated
+pictures. Six GPU process exits also left the displayed picture unchanged.
+
+On Mesa Intel, a texture update larger than 512 KiB and no larger than
+1 MiB took considerably more CPU than the same transfer in two calls.
+The effect was present for one, two and four bytes per pixel. A 720p
+luma plane and a 1080p interleaved chroma plane are both in this interval.
+Larger transfers, including the 4K planes, were already fast. Summit
+splits just the affected uploads into whole rows of at most 512 KiB per
+call. Set `SUMMIT_TEXTURE_UPLOAD_BANDS=0` to compare. The decision uses
+the current GL renderer, so Zink on the same Intel card keeps one call.
+
+On the Detachable with Mesa 25.3.6, the mean of the 40 affected native
+tests fell from 440 to 67 µs of CPU time and from 1,141 to 731 µs elapsed
+per upload. A separate readback check with padded and tightly packed
+sources gave the same bytes on both drivers for 288 images each.
+
+The following measurements used the remote compositor with Iris and
+generated 30 fps frames. Use `?grid&even`, `?grid&1080p` and `?grid&2160p`
+with the fixture above, each with and without `&nv12`. Each entry is the
+median of four runs of four seconds, alternating the order. CPU is the
+GPU process alone as a percentage of one core. The page creates video
+frames from JavaScript and its CPU use varied by several points even
+on Zink.
+
+| Picture | Format | One upload per plane | Split where applicable |
+| --- | --- | ---: | ---: |
+| 1280 × 720 | I420 | 4.68 | 2.25 |
+| 1280 × 720 | NV12 | 4.59 | 2.23 |
+| 1920 × 1080 | I420 | 2.62 | 2.63 |
+| 1920 × 1080 | NV12 | 4.65 | 2.62 |
+| 3840 × 2160 | I420 | 6.05 | 6.03 |
+| 3840 × 2160 | NV12 | 6.64 | 6.87 |
+
+Across both drivers, the 96 runs delivered 11,389 video frame callbacks.
+The players reported no additional dropped frames. Every sampled patch
+matched the colour grid exactly. The 4K frames played at about 29 fps.
+On the same build the moving tile and scrolling tests still ran at
+about 60 fps. The eight paired scroll captures were identical.
+
+**Checking the decoded format.** For a clip, add
+`--require-video-decoder VA-API --require-video-format NV12` to both
+commands above. A software fallback can otherwise give a matching
+picture. The tool checks the player for the selected URL in its web
+process, including a nonzero decoded frame count. Use a normal window
+so the media report includes the URL. To check RGB output from the
+same hardware decoder on this machine, set `SUMMIT_AMD_NV12=0` and
+require `BGRA`.
+
+On 30 December the Detachable used the amduvd Media Kit add-on, backed
+by Intel's VA-API driver, for 8-bit H.264 and 10-bit HEVC, VP9 and AV1.
+The player reported NV12 for these clips and BGRA with the RGB override.
+10-bit H.264 used software decoding and BGRA. These checks cover the
+output handed to Summit. They do not inspect the decoder's internal
+surfaces. Hardware decoding still needs access to graphics devices in
+the web process. With hardware decoding disabled, all five clips also
+played with the remote page denied those devices.
+
+With the same decoder output and driver for each pair, all 57 remote
+captures matched local compositing. Comparing Zink with Iris instead
+changed one channel by one level at one pixel on the rounded edge of
+the mirrored HEVC, VP9 and AV1 pictures. After each of 24 GPU process
+exits with the video paused, the last picture was unchanged. Playback
+resumed in the same web process with a new GPU process and no additional
+dropped frames. The test compared the resumed picture with the original.
+
+**Decoded video colour.** A file and a Media Source track can use
+different players. On air/OS the NV12 format supplied by the decoder
+does not say which range or colour matrix to use. Both players now look
+for this information in the first sequence parameter set in the AVC or
+HEVC decoder configuration. The compositor and the CPU path used by
+`drawImage()` share that choice. The CPU conversion also keeps an extra
+bit of precision when scaling luma. A missing range still means limited.
+An unknown matrix still selects BT.601 below 720 lines and BT.709 from
+720 lines up. This handles the initial configuration. It does not track
+changes signalled only inside later frames or add HDR conversion.
+
+To test, use an empty directory and FFmpeg with libx264 and libx265.
+The [generator](../tools/haiku-vm/make-gpu-color-videos.py) prints
+the URLs and verifies the encoded patch centres with FFmpeg.
+
+```sh
+python3 tools/haiku-vm/make-gpu-color-videos.py /tmp/video-grid
+cp tests/fixtures/gpu/video-planes.html /tmp/video-grid/
+```
+
+Serve that directory. For example, compare
+`video-planes.html?grid&file=avc-720-full-601.mp4` with
+`video-planes.html?grid&file=mse-avc-720-full-601.mp4`. The latter
+appends the same video in a fragmented MP4 to a Media Source.
+On the Detachable use `SUMMIT_HARDWARE_VIDEO=1` and, for this test,
+`SUMMIT_HARDWARE_VIDEO_MIN_PIXELS=0`. Otherwise the 480p clips use a
+software decoder on this machine. Apply both decoder checks above.
+For Media Source the tool requires the MSE player and presented frames.
+
+On 30 December on the Detachable, the earlier NV12 path missed
+1,444 of 2,048 displayed patches across 16 H.264 and HEVC clips
+on Iris. The clips cover 480p and 720p, full and limited range, and
+both matrices. The old CPU readback missed 1,604 of 2,048 patches.
+
+The fixed build also ran a longer 1080p H.264 clip. With both players,
+both drivers and both local and remote compositing, all 136 NV12 cases
+passed. All 204 remote pictures matched the local reference on the same
+driver across the three transforms. The 16 shorter files also passed
+with BGRA output on Iris. Across all 152 cases, each of the 19,456
+displayed samples and 19,456 canvas samples agreed with the equations
+within one level per colour channel.
+
+In 13 completed recovery checks the paused and resumed pictures matched, playback
+resumed in the same web process and the GPU process changed. Three
+Media Source checks each recorded one dropped frame during restart.
+In a separate attempt a third exit in 30 seconds ended the web process
+as expected. Use fresh sessions to test recovery from individual exits.
+
+With the 1080p clip on the remote compositor, median combined web and
+GPU process CPU fell from 16.28% to 13.78% of one core on Iris when
+splitting the uploads. Zink used 14.80% and 14.65% with the switch off
+and on. Its upload pattern was unchanged. Five nine-second samples per
+setting alternated the order. All 20 samples stayed near 30 fps with
+no dropped frames.
+
+[MediaStream frame callbacks](../tests/fixtures/media-stream-frames.html)
+also exercises a local WebRTC call with a generated video track. Run
+`testRemoteStreamFrameCallbacks()` for the two peers and
+`testStreamFrameCallbacks()` for the local preview. On the Detachable
+all seven calls and five preview tests passed, including a GPU process
+exit during a call on each driver. A physical camera remains untested.
 
 **Whole pictures.** A decoder that hands out RGB (FFmpeg on the CPU) and any
 other contents that replace earlier ones, such as a canvas, use the same
@@ -1839,6 +2336,7 @@ after ending the GPU process. With `SUMMIT_SKIP_EMPTY_TILES=0` the trace
 check should fail. The benefit here is fewer bytes copied. Both builds
 used about 21% of one core at 60 fps during continuous updates.
 
+<a id="a-gl-context-lost-in-a-gpu-process-that-lives-on"></a>
 **A GL context lost in a GPU process that lives on.** The answer to a frame
 says whether it was drawn. When a compositor in the GPU process finds its
 context lost, before or after it drew, the web process replaces it with
@@ -1908,6 +2406,7 @@ process. With `repeat` or `refuse` the forced failure also affects
 software GL, exercising the existing fallback to the web process.
 These tests simulate context loss.
 
+<a id="keeping-page-timers-running-during-a-stalled-gpu-frame"></a>
 **Keeping page timers running during a stalled GPU frame**
 
 With the remote compositor, a page can wait for a frame while the
@@ -1967,16 +2466,22 @@ kept their GPU process. In the long tests the replacement sent a frame
 88–105 ms after the timeout. Timer gaps stayed within 91 ms. The same
 web process displayed the expected colours at the new size each time.
 
-**What stands between `=1` and the default:**
+## What remains before enabling remote compositing by default
 
-- radv, Panfrost and V3D are not tested.
-- 2D canvas is drawn and read back in the web process (step 5), which the
-  table above shows as its extra CPU.
+- Check RADV, Panfrost and V3D. Iris and Zink on the Detachable share a GPU.
+- In normal builds accelerated 2D canvas still draws and reads back in
+  the web process (step 5).
   Accelerated 2D canvas is 2.3 times faster than a CPU canvas on the X399
-  (59.9 against 26.3 fps, 1500 arcs and 3000 lines), so it has to move to
-  the GPU process, not fall back to the CPU.
+  (59.9 against 26.3 fps with 1,500 arcs and 3,000 lines). The remote canvas
+  experiment still needs to match local drawing speed and CPU use on
+  ordinary pages as well as the heaviest tests. Check for
+  [duplicate loss and restoration events](../engine/experiments/475-remote-canvas/README.md#four-canvas-recovery)
+  after a GPU process exit.
 - Shared WebGL textures need testing on more drivers, including recovery
-  from a real GPU reset. The bitmap path remains the default.
+  from a real GPU reset. An exit during animation can leave the last
+  saved picture one to six frames behind. Bitmaps remain the default.
+- Hardware video decoding can still open a graphics device in the web
+  process. Track removal of that access separately in #524.
 - Tiles are painted on the CPU, which costs MotionMark 619 to 457 on NVK
   (step 7).
 - Mesa lets two presents be in flight for each process, which all pages in

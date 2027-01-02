@@ -38,11 +38,14 @@ object SinceLastVisit {
 
   fun unrecorded(tab: Tab) = tab.private || tab.tor || tab.visit != null
 
+  /** The page the script runs in: the one on show, not one that was entered and is still on its way. */
+  private fun address(tab: Tab) = if (tab.hasPage) tab.committedUrl else tab.url
+
   fun attach(tab: Tab, page: WebPage) {
     // Installed while the feature is off too: the script asks first and does nothing more then.
     if (unrecorded(tab) || tab.extensionPage) return
     page.addWorldScript(WORLD, HANDLER, script) { body, reply ->
-      val url = tab.url
+      val url = address(tab)
       val unrecorded = unrecorded(tab)
       worker.execute {
         // A container's tabs remember pages apart from the others (their cookies are apart too).
@@ -54,8 +57,8 @@ object SinceLastVisit {
   }
 
   /** Whether the menu offers Track Changes (or Stop Tracking Changes) for the tab's page. */
-  fun canTrack(tab: Tab) = !tab.extensionPage && tab.page != null && SinceLastVisitNative.canTrack(tab.url, unrecorded(tab))
-  fun isTracked(tab: Tab) = SinceLastVisitNative.isTracked(tab.url, tab.container?.id ?: 0)
+  fun canTrack(tab: Tab) = !tab.extensionPage && tab.page != null && SinceLastVisitNative.canTrack(address(tab), unrecorded(tab))
+  fun isTracked(tab: Tab) = SinceLastVisitNative.isTracked(address(tab), tab.container?.id ?: 0)
 
   /**
    * Track Changes: the page's blocks as they are now, read in the script's own world (the page's scripts see nothing
@@ -63,12 +66,12 @@ object SinceLastVisit {
    */
   fun track(tab: Tab, done: (String) -> Unit) {
     val page = tab.page ?: return
-    val url = tab.url
+    val url = address(tab)
     val unrecorded = unrecorded(tab)
     val container = tab.container?.id ?: 0
     val main = android.os.Handler(android.os.Looper.getMainLooper())
     page.evaluateJavascriptInWorld(WORLD, trackScript) { result ->
-      if (result.isEmpty() || result == "null" || tab.url != url) {
+      if (result.isEmpty() || result == "null" || address(tab) != url) {
         main.post { done("Summit couldn’t read this page to track its changes") }
         return@evaluateJavascriptInWorld
       }
@@ -80,7 +83,7 @@ object SinceLastVisit {
   }
 
   fun untrack(tab: Tab, done: (String) -> Unit) {
-    val url = tab.url
+    val url = address(tab)
     val container = tab.container?.id ?: 0
     worker.execute {
       SinceLastVisitNative.untrack(url, container)

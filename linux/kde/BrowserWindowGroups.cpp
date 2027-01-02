@@ -86,7 +86,7 @@ public:
     int indent = 0;
     std::vector<QIcon> icons; // a folder's first pins'
     std::function<void(QPoint)> menu;
-    std::function<void()> toggle, dragged;
+    std::function<void()> toggle, dragged, rename;
     std::function<void(bool)> hovered;
     std::function<bool(const QMimeData*, bool now)> drop;
 
@@ -154,6 +154,8 @@ protected:
             return toggle();
         if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
             return click();
+        if (event->key() == Qt::Key_F2 && !event->modifiers() && rename)
+            return rename();
         QToolButton::keyPressEvent(event);
     }
     void enterEvent(QEnterEvent* event) override
@@ -364,8 +366,9 @@ void BrowserWindow::updateSidebarRows()
 {
     if (!m_groups || !m_model || m_updatingRows)
         return;
-    // Not under a tab being dragged: once it is let go.
-    if (QGuiApplication::mouseButtons() & Qt::LeftButton) {
+    // Not under a tab being dragged along the strip: once it is let go. (A drag
+    // that rests on a space's mark shows that space's rows at once.)
+    if ((QGuiApplication::mouseButtons() & Qt::LeftButton) && m_groups->bar->property("summitHeld").toBool()) {
         m_groups->later.start(60);
         return;
     }
@@ -485,6 +488,7 @@ GroupButton* BrowserWindow::groupHeader(int64_t id)
         drag->setPixmap(header->grab());
         drag->exec(Qt::MoveAction);
     };
+    header->rename = [this, id] { QTimer::singleShot(0, this, [this, id] { nameGroup(id); }); };
     header->drop = [this, id](const QMimeData* data, bool now) {
         if (const int64_t moving = DraggedGroup(data, m_model->id())) {
             if (!m_model->canPutGroup(moving, id))
@@ -544,6 +548,7 @@ void BrowserWindow::fillGroupMenu(QMenu* menu, int64_t id)
         if (auto message = m_model->tileGroup(id); !message.empty())
             showNotice(qt(message));
     });
+    menu->addAction(QStringLiteral("Copy Links"), this, [this, id] { m_model->copyGroupLinks(id); });
     menu->addSeparator();
     menu->addAction(QStringLiteral("Unload Tabs"), this, [this, id] { browser().unloadGroup(*m_model, id); });
     menu->addAction(QStringLiteral("Ungroup"), this, [this, id] { m_model->ungroupAll(id); });
@@ -674,6 +679,7 @@ void BrowserWindow::updateFolderTiles()
             menu->addAction(QStringLiteral("Remove Folder"), this, [this, id] { m_model->removePinFolder(id); });
             menu->popup(global);
         };
+        tile->rename = [this, id] { QTimer::singleShot(0, this, [this, id] { nameFolder(id); }); };
         tile->drop = [this, id](const QMimeData* data, bool now) {
             Tab* tab = draggedTab(data);
             if (!tab || !tab->pinned())
@@ -881,7 +887,7 @@ void BrowserWindow::showPanel(QToolButton* anchor, const QString& name, const st
     panel->adjustSize();
     const QRect place(anchor->mapTo(this, QPoint(0, 0)), anchor->size());
     const QRect side(m_tabSidebar->mapTo(this, QPoint(0, 0)), m_tabSidebar->size());
-    panel->move(std::clamp(side.right() + 2, 4, std::max(4, width() - panel->width() - 4)),
+    panel->move(std::clamp(browser().sidebarOnRight() ? side.left() - panel->width() - 2 : side.right() + 2, 4, std::max(4, width() - panel->width() - 4)),
         std::clamp(place.top(), 4, std::max(4, height() - panel->height() - 4)));
     panel->show();
     panel->raise();

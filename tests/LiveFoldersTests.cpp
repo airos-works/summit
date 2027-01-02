@@ -1,6 +1,9 @@
 // Live folders (#737): requests, answers as GitHub and GitLab give them (22
 // December 2026), signing out and the schedule.
 #include "core/LiveFolders.h"
+#include <filesystem>
+#include "TestPosix.h"
+#include "core/Feeds.h"
 #include "core/Profile.h"
 #include <iostream>
 
@@ -152,6 +155,67 @@ int main()
     Expect(error.empty() && read.liveFolders == profile.liveFolders, "round trip " + error);
     Expect(read.ForgetSite("github.com") && read.liveFolders.size() == 1, "forget the site");
     Expect(FromJson(nlohmann::json::parse(R"([{"id":"a"},{"id":"a"},{"id":"../x"},5,{"id":"b","service":"gitlab","list":"query","query":"x"}])")).size() == 1, "unusable folders go");
+
+    // Hide drafts (#1368).
+    auto shown = mine, hidden = mine;
+    hidden.hideDrafts = true;
+    Expect(RequestURL(shown).find("draft") == std::string::npos && RequestURL(hidden).find("draft%3Afalse") != std::string::npos, "GitHub leaves them out");
+    hidden.list = List::Query;
+    hidden.query = "draft:true repo:a/b";
+    Expect(RequestURL(hidden).find("draft%3Afalse") == std::string::npos, "unless the search asks for them");
+    Folder merges = project;
+    merges.kind = Kind::Pulls;
+    merges.hideDrafts = true;
+    Expect(RequestURL(merges).ends_with("&wip=no") && !RequestURL(project).ends_with("&wip=no"), "GitLab too");
+    State without;
+    Read(merges, without, 200, R"([{"web_url":"https://git.example.com/a","title":"A","draft":true},{"web_url":"https://git.example.com/b","title":"B"}])", 5);
+    Expect(without.rows.size() == 1 && without.rows[0].title == "B", "and a server that doesn't know the filter");
+    hidden = project;
+    hidden.hideDrafts = true;
+    Expect(!Cleaned(hidden).hideDrafts, "issues have none");
+
+    // A feed's folder.
+    const auto directory = std::filesystem::temp_directory_path() / ("summit-live-" + std::to_string(getpid()));
+    {
+        FeedStore store(directory);
+        const auto id = store.Follow("https://blog.test/feed", "The <b>Blog", "https://blog.test/", "", 60);
+        ParsedFeed feed;
+        for (int i = 0; i < 60; ++i) {
+            FeedPost post;
+            post.id = post.title = "Post " + std::to_string(i);
+            post.link = "https://blog.test/" + std::to_string(i);
+            post.published = 1000 + i;
+            feed.posts.push_back(post);
+        }
+        feed.posts[3].link = "javascript:alert(1)";
+        store.Merge(id, feed, 5000);
+        const auto folder = FeedFolder("f3", id);
+        State posts;
+        ReadFeed(folder, posts, store);
+        Expect(Problem(folder).empty() && posts.status == State::Status::Listed && posts.rows.size() == kMaxRows && posts.more == 9 && posts.rows[0].title == "Post 59" && posts.rows[0].url == "https://blog.test/59", "newest first, only web pages");
+        Expect(*StateName(posts.rows[0].state) == 0 && Message(folder, posts).empty() && RequestURL(folder).empty(), "no request");
+        Expect(FolderName(folder, &store) == "The <b>Blog" && FolderName(folder, nullptr) == "Feed", "its name");
+        store.Unfollow(id);
+        ReadFeed(folder, posts, store);
+        Expect(posts.rows.empty() && Message(folder, posts) == "You don’t follow this feed any more.", "not followed");
+
+        Profile both;
+        both.liveFolders = { folder, mine, project };
+        both.liveFolders[1].id = "f1";
+        both.liveFolders[1].hideDrafts = true;
+        both.liveFolders[2].id = "f2";
+        both.liveFolders[2].collapsed = true;
+        auto saved = nlohmann::json::parse(both.Serialize());
+        Expect(saved.dump().find("blog.test") == std::string::npos, "no address in the profile");
+        Expect(Profile::FromJSON(saved, error).liveFolders == both.liveFolders, "kept, in their order");
+        // An older version writes what it knows, without the new fields, and its own changes.
+        Expect(saved["liveFolders"].size() == 2 && !saved["liveFolders"][0].contains("hideDrafts"), "what it reads");
+        saved["liveFolders"].erase(0);
+        const auto back = Profile::FromJSON(saved, error).liveFolders;
+        Expect(back.size() == 2 && back[0].id == "f3" && back[1].id == "f2", "a folder that it removed");
+        Expect(FromJson({}, nlohmann::json::parse(R"([{"id":"a","feed":"https://x.test/"},{"id":"b"},7,{"id":"c","feed":"00ff","at":-5}])")).size() == 1, "odd ones");
+    }
+    std::filesystem::remove_all(directory);
     if (!failures) std::cout << "Live folders tests passed\n";
     return failures != 0;
 }

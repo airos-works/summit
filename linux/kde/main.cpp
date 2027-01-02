@@ -330,8 +330,16 @@ void showPreferences(QWidget* parent, const std::string& page)
             Browser::shared().profile().tabPreferences.shareAcrossWindows = on;
             Browser::shared().sharingChanged();
         });
-        toggle(QStringLiteral("Open new tabs next to the current tab"), preferences.newTabsNextToCurrent,
-            [](bool on) { Browser::shared().profile().tabPreferences.newTabsNextToCurrent = on; });
+        using Place = summit::Profile::TabPreferences::Place;
+        choice(QStringLiteral("Where new tabs open:"),
+            { QStringLiteral("At the end"), QStringLiteral("Next to the current tab"), QStringLiteral("At the top, below the pins") },
+            static_cast<int>(preferences.NewTabPlace()), [](int index) {
+                static constexpr Place places[] = { Place::End, Place::Next, Place::Top };
+                if (index >= 0 && static_cast<size_t>(index) < std::size(places))
+                    Browser::shared().profile().tabPreferences.SetNewTabPlace(places[index]);
+            });
+        toggle(QStringLiteral("Open new tabs in the group of the current tab"), preferences.newTabsInGroup,
+            [](bool on) { Browser::shared().profile().tabPreferences.newTabsInGroup = on; });
         toggle(QStringLiteral("Return to the opener when closing a tab"), preferences.returnToOpener,
             [](bool on) { Browser::shared().profile().tabPreferences.returnToOpener = on; });
         toggle(QStringLiteral("Open pop-up windows as tabs"), Browser::shared().profile().PopUpsAsTabs(true),
@@ -344,10 +352,20 @@ void showPreferences(QWidget* parent, const std::string& page)
             if (summit::kCloseUnusedChoices[i] == summit::CloseUnusedHours(preferences.closeUnusedHours))
                 hours = static_cast<int>(i);
         choice(QStringLiteral("Close tabs not used for:"),
-            { QStringLiteral("Never"), QStringLiteral("12 hours"), QStringLiteral("1 day"), QStringLiteral("7 days"), QStringLiteral("30 days") },
+            { QStringLiteral("Never"), QStringLiteral("8 hours"), QStringLiteral("12 hours"), QStringLiteral("1 day"), QStringLiteral("7 days"), QStringLiteral("30 days") },
             hours, [](int index) {
                 if (index >= 0 && static_cast<size_t>(index) < std::size(summit::kCloseUnusedChoices))
                     Browser::shared().profile().tabPreferences.closeUnusedHours = summit::kCloseUnusedChoices[index];
+            });
+        int small = 0;
+        for (size_t i = 0; i < std::size(summit::kSmallWindowChoices); ++i)
+            if (summit::kSmallWindowChoices[i] == summit::SmallWindowHours(Browser::shared().profile().smallWindowHours))
+                small = static_cast<int>(i);
+        choice(QStringLiteral("Close small windows not used for:"),
+            { QStringLiteral("Never"), QStringLiteral("6 hours"), QStringLiteral("12 hours"), QStringLiteral("1 day") }, small, [](int index) {
+                if (index >= 0 && static_cast<size_t>(index) < std::size(summit::kSmallWindowChoices))
+                    Browser::shared().profile().smallWindowHours = summit::kSmallWindowChoices[index];
+                Browser::shared().scheduleSmallWindows();
             });
         choice(QStringLiteral("When closing a pinned tab:"),
             { QStringLiteral("Unload and go back to its page"), QStringLiteral("Unload only"), QStringLiteral("Close") },
@@ -433,14 +451,22 @@ void showPreferences(QWidget* parent, const std::string& page)
     browsingLayout->addWidget(summit::kde::mouseGroup(dialog));
     browsingLayout->addWidget(summit::kde::translationGroup(dialog));
     browsingLayout->addWidget(summit::kde::sinceLastVisitGroup(dialog));
+    browsingLayout->addWidget(summit::kde::watchedPagesGroup(dialog));
     browsingLayout->addWidget(summit::kde::energyGroup(dialog));
     browsingLayout->addWidget(summit::kde::webAppsGroup(dialog));
     auto* appearance = new QGroupBox(QStringLiteral("Window"), dialog);
     auto* appearanceForm = new QFormLayout(appearance);
-    auto* vertical = new QCheckBox(QStringLiteral("Show vertical tabs on the left"), appearance);
+    auto* vertical = new QCheckBox(QStringLiteral("Show vertical tabs in a sidebar"), appearance);
     vertical->setChecked(profile.verticalTabs);
     QObject::connect(vertical, &QCheckBox::toggled, dialog, [](bool on) { Browser::shared().setVerticalTabs(on); });
     appearanceForm->addRow(vertical);
+    auto* side = new QComboBox(appearance);
+    side->addItems({ QStringLiteral("Left"), QStringLiteral("Right") });
+    side->setCurrentIndex(Browser::shared().sidebarOnRight());
+    side->setEnabled(profile.verticalTabs);
+    QObject::connect(vertical, &QCheckBox::toggled, side, &QComboBox::setEnabled);
+    QObject::connect(side, &QComboBox::currentIndexChanged, dialog, [](int index) { Browser::shared().setSidebarOnRight(index == 1); });
+    appearanceForm->addRow(QStringLiteral("Side of the sidebar:"), side);
     auto* sideAddress = new QCheckBox(QStringLiteral("Show the address field in the sidebar"), appearance);
     sideAddress->setToolTip(QStringLiteral("With vertical tabs: Back, Forward, Reload and the address above the tabs.\n"
         "While the sidebar is collapsed they are in the toolbar."));
@@ -466,6 +492,19 @@ void showPreferences(QWidget* parent, const std::string& page)
     appearanceForm->addRow(websiteColors);
     summit::kde::addLookRows(appearance, appearanceForm);
     lookLayout->addWidget(appearance);
+    auto* reader = new QGroupBox(QStringLiteral("Reader appearance"), dialog);
+    auto* readerForm = new QFormLayout(reader);
+    for (const auto& part : summit::desktop::ReaderParts()) {
+        auto* box = new QComboBox(reader);
+        for (const auto& [id, label] : part.choices)
+            box->addItem(QString::fromStdString(label), QString::fromStdString(id));
+        box->setCurrentIndex(box->findData(QString::fromStdString(Browser::shared().readerChoice(part.id))));
+        QObject::connect(box, &QComboBox::currentIndexChanged, dialog, [box, id = part.id](int) {
+            Browser::shared().setReaderChoice(id, box->currentData().toString().toStdString());
+        });
+        readerForm->addRow(QLatin1String(part.label) + QLatin1Char(':'), box);
+    }
+    lookLayout->addWidget(reader);
     // Accessibility (as air/OS's Preferences › Browsing; also View › Accessibility).
     auto* accessibility = new QGroupBox(QStringLiteral("Accessibility"), dialog);
     auto* accessibilityForm = new QFormLayout(accessibility);
@@ -554,6 +593,16 @@ void showPreferences(QWidget* parent, const std::string& page)
     developerForm->addRow(summit::kde::automationBox(developer));
     developerLayout->addWidget(developer);
     developerLayout->addWidget(summit::kde::mcpGroup(dialog));
+    auto* experimental = pages->addScrolled("experimental", QStringLiteral("Experimental"), "applications-science");
+    auto* minimap = new QCheckBox(QStringLiteral("Show a page minimap while scrolling"), dialog);
+    minimap->setChecked(Browser::shared().profile().pageMinimap);
+    QObject::connect(minimap, &QCheckBox::toggled, dialog, [](bool on) {
+        Browser::shared().profile().pageMinimap = on;
+        Browser::shared().applySettings();
+        Browser::shared().saveSoon();
+    });
+    experimental->addWidget(minimap);
+    experimental->addStretch();
     for (auto* page : { layout, lookLayout, tabsLayout, browsingLayout, privacyLayout, autofillLayout, developerLayout })
         page->addStretch();
     // A section the address field's settings rows name (#631).

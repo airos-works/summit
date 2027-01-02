@@ -221,7 +221,8 @@ bool BrowserWindow::EnergyFormResult(const BMessage& message)
     const std::string title = tab->title;
     if (const auto error = DiscardTab(id); error.empty()) {
         std::fprintf(stderr, "Summit: Energy Saver unloaded a tab unused for %d minutes\n", minutes);
-        fStatus->SetText(("Energy saver unloaded “" + DisplayText(title, 60) + "”, unused for "
+        if (const auto* unloaded = FindTabByID(id); unloaded && MayShow(*unloaded))
+            fStatus->SetText(("Energy saver unloaded “" + DisplayText(title, 60) + "”, unused for "
             + energy::UnloadLabel(minutes) + "; it loads again when you select it.").c_str());
     }
     return true;
@@ -284,7 +285,8 @@ bool BrowserWindow::MemorySaverFormResult(const BMessage& message)
     const int64 id = tab->id;
     if (!DiscardTab(id).empty()) return true;
     if (Tab* unloaded = FindTabByID(id)) unloaded->savedAt = now;
-    fStatus->SetText(("Memory saver unloaded “" + title + "”; it loads again when you select it.").c_str());
+    if (const auto* unloaded = FindTabByID(id); unloaded && MayShow(*unloaded))
+        fStatus->SetText(("Memory saver unloaded “" + title + "”; it loads again when you select it.").c_str());
     return true;
 }
 
@@ -304,11 +306,11 @@ nlohmann::json BrowserWindow::TaskManagerTabs() const
 {
     auto tabs = nlohmann::json::array();
     for (const auto& tab : fTabs) {
-        const bool hidden = fPrivate || tab.offTheRecord;
+        const bool locked = !MayShow(tab), hidden = fPrivate || tab.offTheRecord || locked;
         tabs.push_back({{"id", std::to_string(fKey) + "." + std::to_string(tab.id)}, {"tab", tab.id},
             {"title", hidden ? std::string() : tab.title}, {"url", hidden ? std::string() : tab.url},
             {"pid", tab.deferredURL.empty() ? tab.processID : 0}, {"shown", TabOnScreen(tab.id)},
-            {"unloaded", !tab.deferredURL.empty()}, {"private", hidden}});
+            {"unloaded", !tab.deferredURL.empty()}, {"private", hidden}, {"locked", locked}});
     }
     return tabs;
 }

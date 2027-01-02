@@ -676,6 +676,83 @@ static void SpaceThemes()
     CHECK(!pa.at(work).theme && pa.at(work).color == "blue" && Themes(drive) == 0);
 }
 
+// The settings of January 2027: a space's hours (#1361), sites never suggested
+// (#1365), the sidebar's side (#1378). A space's lock (#1377) stays here.
+static void LaterSettings()
+{
+    Client a, b;
+    a.groups = b.groups = Preferences;
+    auto& pa = a.data.profile;
+    auto& pb = b.data.profile;
+    std::string home;
+    const auto work = summit::AddSpace(pa.spaces, "Work", "", "", &home);
+    CHECK(summit::SetSpaceHours(pa.spaces, work, 8) && pa.NeverSuggest("https://www.bank.test/x") && pa.NeverSuggest("news.test"));
+    pa.sidebarSide = "right";
+    pa.smallWindowHours = 12;
+    pa.spaceLocks.spaces = { work };
+    Archive drive;
+    a.run(drive);
+    for (const auto& [id, row] : drive.rows) CHECK(id.find("spaceLocks") == id.npos && row.value.dump().find("withScreen") == std::string::npos);
+    b.run(drive);
+    CHECK(pb.spaces == pa.spaces && pb.neverSuggest == pa.neverSuggest && pb.sidebarSide == "right" && pb.smallWindowHours == 12 && pb.spaceLocks.spaces.empty());
+    CHECK(pa.spaceLocks.spaces == std::set<std::string> { work });
+
+    // Two devices change different ones.
+    CHECK(pa.neverSuggest.erase("bank.test") && pb.NeverSuggest("shop.test") && summit::SetSpaceHours(pb.spaces, work, 0));
+    a.run(drive);
+    b.run(drive);
+    a.run(drive);
+    CHECK(pa.neverSuggest == std::set<std::string>({ "news.test", "shop.test" }) && pa.neverSuggest == pb.neverSuggest && pa.spaces.at(work).hours == 0);
+
+    // A version from before 25 December wrote the file without them: the next
+    // sync brings them, and deletes them nowhere.
+    auto file = nlohmann::json::parse(pb.Serialize());
+    for (const char* name : { "spaceHours", "neverSuggest", "sidebarSide", "smallWindowHours" }) file.erase(name);
+    std::string error;
+    pb = summit::Profile::FromJSON(file, error);
+    CHECK(error.empty() && pb.neverSuggest.empty() && pb.lostSettings.size() == 4 && summit::Profile::FromJSON(nlohmann::json::parse(pb.Serialize()), error).lostSettings.size() == 4);
+    b.run(drive);
+    a.run(drive);
+    for (const auto* profile : { &pa, &pb })
+        CHECK(profile->neverSuggest.size() == 2 && profile->sidebarSide == "right" && profile->smallWindowHours == 12 && profile->spaces.at(work).hours == 0 && profile->lostSettings.empty());
+    // From then on a change there counts.
+    pb.sidebarSide = "left";
+    pb.neverSuggest.clear();
+    b.run(drive);
+    a.run(drive);
+    CHECK(pa.sidebarSide == "left" && pa.neverSuggest.empty());
+
+    // A site's tweaks (#1362) and Reader's look (#1366). An older version writes
+    // its part of the tweaks, and removes the site without the newer part.
+    summit::PageTweak tweak;
+    tweak.dark = true;
+    tweak.tint = "#ff0000";
+    pa.pageTweaks["a.test"] = tweak;
+    tweak.dark = false;
+    tweak.off = true;
+    pa.pageTweaks["b.test"] = tweak;
+    pa.readerLook.theme = "sepia";
+    a.run(drive);
+    b.run(drive);
+    CHECK(pb.pageTweaks == pa.pageTweaks && pb.pageTweaks.size() == 2 && pb.readerLook.theme == "sepia");
+    Client older;
+    older.groups = Preferences;
+    older.run(drive);
+    older.data.profile.pageTweaks.clear();
+    Rename(drive, older, "s/pageTweakLooks/", "s/pageTweakThings/");
+    older.run(drive);
+    Rename(drive, older, "s/pageTweakThings/", "s/pageTweakLooks/");
+    a.run(drive);
+    b.run(drive);
+    CHECK(pa.pageTweaks.size() == 1 && pa.pageTweaks.contains("b.test") && pb.pageTweaks == pa.pageTweaks);
+
+    // The hours go with the space.
+    summit::SpaceContainers none;
+    CHECK(summit::RemoveSpace(pa.spaces, none, work));
+    a.run(drive);
+    for (const auto& [id, row] : drive.rows) CHECK(!id.starts_with("s/spaceHours/") || row.value.is_null());
+}
+
 // Pinned tabs (#1031): one record per pin. A version of Summit without them
 // must neither lose them nor delete them, and two devices that make pins of
 // the same tabs have one set.
@@ -1180,6 +1257,7 @@ int main()
     DifferentVersions();
     Spaces();
     SpaceThemes();
+    LaterSettings();
     Pins();
     PinsThroughOlder();
     // Refuse to publish a version the next device would reject.

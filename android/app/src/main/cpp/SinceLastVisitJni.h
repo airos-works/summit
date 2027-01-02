@@ -12,5 +12,6 @@ namespace summit::android {
 void OpenSinceLastVisit(const std::filesystem::path& profileDirectory, bool enabled, int keepDays);
 // since: seconds since the epoch; 0 forgets every page.
 void ForgetSinceLastVisit(int64_t since);
+void ForgetSinceLastVisitBetween(int64_t since, int64_t until);
 void ForgetSinceLastVisitSite(const std::string& site);
 }

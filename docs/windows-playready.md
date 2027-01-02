@@ -10,7 +10,7 @@ that plays in Edge need not play in Summit.
 
 * `com.microsoft.playready` and `com.microsoft.playready.recommendation`,
   with temporary sessions, `cenc` initialization data and robustness `""`,
-  `150` or `2000`. `3000` (hardware) is refused.
+  `150` or `2000`. Hardware video (`3000`) is opt-in, as described below.
 * H.264 and AAC in fragmented MP4 through Media Source, and HEVC where the
   graphics driver decodes it. Not VP9, AV1, WebM, or protected DASH and HLS
   addresses that Summit's own player opens.
@@ -41,7 +41,10 @@ that plays in Edge need not play in Summit.
 * **Tor windows** expose no encrypted media APIs.
 * **Proxies.** Summit refuses PlayReady setup without asking and displays a
   notice. This applies to manual settings, automatic scripts, environment
-  variables and a separate proxy for private windows. The page fetches
+  variables and a separate proxy for private windows. When Windows is set
+  to detect a proxy automatically, Summit checks for a script before asking
+  and again before granting permission. Only a no-script result allows
+  setup on that route. Discovery errors keep it blocked. The page fetches
   licences through Summit, but Windows can contact Microsoft directly the
   first time it sets up PlayReady for a site. Those connections bypass
   Summit's proxy.
@@ -73,6 +76,47 @@ black in screenshots and recordings.
 `ProtectedSamplesWin.h` converts the samples a page sends to the form Windows
 wants. It is tested with random input (`tests/ProtectedSamplesTests.cpp`) and
 is a target of the engine's fuzzing (`protected-samples`).
+
+## Hardware video on Windows
+
+On a device that supports [PlayReady hardware DRM](https://learn.microsoft.com/en-us/windows/uwp/audio-video-camera/hardware-drm),
+start a new Summit process from Windows PowerShell. Use a separate
+development instance if Summit is already open. The following checks the
+Windows feature locally before enabling the option for that launch.
+
+```powershell
+$playReady = [Windows.Media.Protection.PlayReady.PlayReadyStatics,Windows.Media.Protection.PlayReady,ContentType=WindowsRuntime]
+if (!$playReady::CheckSupportedHardware('HardwareDRM')) { throw 'Hardware DRM unavailable' }
+$env:SUMMIT_PLAYREADY_HARDWARE = '1'
+try { & C:\sw\run\Summit.exe } finally { Remove-Item Env:SUMMIT_PLAYREADY_HARDWARE }
+```
+
+The [hardware key system](https://learn.microsoft.com/en-us/playready/overview/key-system-strings)
+is `com.microsoft.playready.recommendation.3000`. A site can also request
+video robustness `3000` with `com.microsoft.playready.recommendation`.
+Summit offers H.264 (`avc1`) in fragmented MP4 with CENC. Use a separate
+licence at level 2000 for AAC. Hardware HEVC, CBCS and audio at level 3000
+are outside this option. The GPU's ordinary video decoder and its
+protected decoder can have different capabilities.
+
+To check that distinction on the current Windows installation, run the
+following in Windows PowerShell. These are system-wide PlayReady features.
+For ordinary playback, use the D3D11 decoder configurations printed by
+`DecoderBench.exe --adapters` and play a sample with the same profile and bit depth.
+
+```powershell
+$playReady = [Windows.Media.Protection.PlayReady.PlayReadyStatics,Windows.Media.Protection.PlayReady,ContentType=WindowsRuntime]
+'HardwareDRM','HEVC','Aes128Cbc' | ForEach-Object { "$_ = $($playReady::CheckSupportedHardware($_))" }
+```
+
+With `HardwareDRM = True` and `HEVC = False`, try the H.264 CENC test below.
+An ordinary HEVC decoder can work even when PlayReady cannot protect HEVC.
+
+The capability check reads the launch option without starting PlayReady.
+Only after the site's usual permission and proxy checks does Summit ask
+Media Foundation for robustness 3000. If that fails, creating MediaKeys
+fails. The hardware request never retries through the software module.
+The service still chooses the DRM system, licence policy and output limits.
 
 ## Testing
 
@@ -121,7 +165,9 @@ and prompt again when the page reloads.
 The following checks need no media or licence URL. Run the script with one
 of these options at a time and open the address it prints.
 
-* `--robustness 3000 --refused` expects rejection during the capability check.
+* On a default launch, use `--robustness 3000 --refused` and
+  `--system com.microsoft.playready.recommendation.3000 --refused` separately.
+  Both must fail during the capability check.
 * `--denied` expects a successful capability check and refusal at
   `createMediaKeys()`. Choose Don’t allow for a fresh origin. Repeat with a
   proxy configured only for private windows and open a private window.
@@ -129,7 +175,37 @@ of these options at a time and open the address it prints.
   without asking.
 * `--no-eme` checks that the APIs are absent in a Tor window.
 
+### Require a hardware licence
+
+Use the disposable video, server and content key above in the hardware-enabled
+instance. The server enforces the minimum level independently of the browser.
+
+```sh
+python3 "$SUMMIT/tools/windows/test-playready.py" --seek --robustness 3000 \
+  --license "$server?cfg=(persist:false,contentkey:$content,sl:3000)" \
+  --file video.mp4 'video/mp4; codecs="avc1.4d401e"' cenc
+```
+
+Repeat with `--system com.microsoft.playready.recommendation.3000`
+in place of `--robustness 3000`. Both checks must seek and play to the end.
+As a control, leave `sl:3000` in the URL and change the requested robustness
+to `2000`. The software module must not play the clip. For encrypted audio
+and video together, package each with its own key ID and key and use the
+test server's two-licence configuration with video at 3000 and audio at 2000.
+
 ## What was checked
+
+On Windows 11 with a GeForce GTX 1080 Ti, 1 January 2027, the two hardware
+requests above each played a 12-second H.264 and AAC sample with separate
+SL3000 video and SL2000 audio licences, sought to 8 seconds and reached
+the end. Requesting only software protection for the same licence levels
+returned HTTP 500 from the test server. With the launch option unset,
+both hardware requests were refused without a site prompt. This checks
+the Microsoft test service. Commercial sites choose their own DRM systems.
+
+On that same PC Windows reported hardware DRM support but no protected
+HEVC or AES-128 CBC support. D3D11 offered ordinary HEVC Main and Main 10
+at 3840 × 2160. The 12-second 4K Main 10 clip played without dropped frames.
 
 On a PC with Windows 10 22H2 and Intel UHD Graphics, with Microsoft's test
 server, 25 December 2026:
@@ -187,5 +263,7 @@ direct connection a private window asked again. Its temporary store was
 gone by the next launch. Clearing cookies and site data on quit removed
 all four remaining stores.
 
-Protected pictures on Windows 11, other graphics cards, HEVC, a physical
-screen without HDCP and commercial streaming services remain untested.
+The Windows 11 playback tests counted frames and checked playback time.
+Visual inspection of protected pictures on Windows 11, protected HEVC
+playback and a physical screen without HDCP remain unverified. A commercial
+player that requested Widevine did not start playback on the Windows 11 PC.

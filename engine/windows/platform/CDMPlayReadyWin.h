@@ -32,7 +32,7 @@ public:
     ~PlayReadyModuleWin();
 
     // On the queue.
-    bool open(const String& store);
+    bool open(const String& store, bool hardware);
     const std::shared_ptr<SummitPlayReady::Module>& module() const { return m_module; }
 
     // On any thread.

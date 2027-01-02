@@ -23,6 +23,21 @@ Summit way.
     own (below).
   - **Visit Normally** loads it in the window's session and does not ask again
     for that host until Summit quits. The choice is not saved anywhere.
+  - Until the answer the address is in no list either: not among the closed
+    tabs, not in Recently Cleaned, and the session keeps the tab as a New Tab.
+    A tab that showed a page before keeps that one, also the same address
+    after **Visit Normally** and a restart, until **Visit Off the Record** is
+    chosen (air/OS, `BrowserWindow::LeavesNoRecord`, `ListedPage`).
+  - An https site can ask only when it answers. Until a page of it is there,
+    the lists of closed tabs and the tabs that other devices see have the page
+    that answered before in the tab (`BrowserWindow::ListedPage`). A tab
+    without one, also one that failed, was stopped or has not loaded since a
+    restart, is left out, and Summit doesn't close it for its age. The session
+    file marks it by an empty title. Windows (`Tab::answeredPage`) has the same
+    rule also for http, marks it by a last use of 0 as well, and takes the
+    address of the page on its way out of the back list that a closed tab
+    keeps. Undo still brings such a tab back while Summit runs. A pin's own
+    address counts as answered.
 - **Reload Off the Record** in the tab's menu and in the page's context menu
   starts a visit for any http(s) page, asked or not. In an off-the-record tab
   both menus offer **End Off-the-Record Visit** instead.
@@ -134,7 +149,12 @@ List, web apps, remembered permissions). The mask is a header-bar button
 Reload Off the Record and End Off-the-Record Visit are in the tab and page
 menus. See `kit/ui/steps/otr.txt` (GNOME),
 `otr-kde.txt`, with `PRE_SH` writing a `request-otr.json` that lists
-127.0.0.1.
+127.0.0.1. The lists of closed and cleaned-up tabs and the
+tabs other devices see leave out a tab until a page has come from its site
+(`Tab::answered`), also a background tab that was not shown yet and one whose
+question is open, and the clean-up doesn't close it; Undo brings it back from
+memory. A tab that loads its next page is listed with the page it shows. The
+session file marks an unanswered address by a last use of 0.
 
 **Android (WPE)** uses the list and a wpeview response-policy callback
 before committing a marked HTTPS document. Either choice opens the URL

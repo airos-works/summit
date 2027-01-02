@@ -48,12 +48,17 @@ On [Android](android.md#spaces-and-pins), open the tab screen.
 - **Tab menu › Move ▸ To Space ▸** (Linux: **Move Tab to ▸**, with the
   windows) moves a tab to another space or a new one. A moved tab leaves its tiling (on GNOME and KDE its group too). Pinned tabs are not moved: they show by
   their container (below).
+- **Dragging to a mark** (#1360, air/OS) moves a tab, a pin or a folder of pins
+  to that space, or to a new one over the **+**. The mark is outlined. Resting
+  on it for 0.7 s shows the space, and the drag goes on there to a place in
+  its list. With a tab go the others that are selected (extensions can select
+  several). One step of Undo.
 - **New tabs** open in the window's space. New Tab (Command-T, the **+**)
   opens in the space's container when it has one, else in the container
   chosen in Preferences › Containers. Links opened from a page keep that
   page's container, and addresses from other programs follow the container
   rules, as without spaces. A container can have a history of its own
-  (Preferences › Containers, not on Windows yet); the spaces that use it share
+  (Preferences › Containers); the spaces that use it share
   that one.
   A new space starts with the container of the tab on show and a colour no
   other space has.
@@ -66,6 +71,9 @@ On [Android](android.md#spaces-and-pins), open the tab screen.
   Right) takes only the tabs on show in the strip: those of other spaces and
   those an extension has hidden stay (#766). Undo puts a closed tab back in
   the space it was in.
+- **Close unpinned tabs** in a space's menu (#1356) closes its tabs but
+  the pinned ones and those that play or capture, with Undo; they are under
+  Recently Cleaned.
 - **Pinned tabs** belong to a space. Mark one as a favourite to see it in every space.
   The same pins appear in each ordinary window. Folders may contain other
   folders. Existing pins become favourites unless their container already
@@ -129,6 +137,11 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
     colour, the theme is lost. And a colour changed away and back in an older
     version between two syncs leaves the theme, as nothing shows that it was
     gone.
+- **Locks**: see [Locked spaces](#locked-spaces-1377).
+- **Hours** (#1361, `Space::hours`) after which unused tabs of the space close.
+  They are in `spaceHours`, apart like the themes, and go with the space. If a
+  version from before 25 December 2026 drops this or another setting of January
+  2027 from the file, the next sync brings it back (`Profile::lostSettings`).
 - **Pins of the profile** (#1030, `src/core/Pins.{h,cpp}` on all platforms):
   favourites, which every space shows, and pinned
   tabs of one space, in folders that can hold folders (8 deep, 2000 pins).
@@ -180,6 +193,73 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
 - The sideways swipe is counted by `src/core/SpaceSwipe.h`: 40 pixels, one
   space until the fingers lift or pause for 300 ms; a wheel's sideways notch
   counts by itself.
+
+### Links of a space (#1363)
+
+`src/core/PlaceLinks.h`: **Copy Links** gives the links of a space, a folder of
+pins or a tab group as a nested Markdown list, and **Export Spaces** writes the
+favorites and all spaces as an HTML file of bookmarks that browsers import.
+**Open All** on a folder asks before it opens more than ten pages. User names and
+passwords in addresses are left out, and so are locked spaces; the front end says
+that one was left out. On air/OS they are in the menus of a space, a folder and a
+group, and Export Spaces is in the File menu.
+
+### Locked spaces (#1377)
+
+`src/core/SpaceLock.{h,cpp}` has the rules; each front end asks for the
+password and hides things. A lock hides, it encrypts nothing: the pages are in
+the profile's files and its history like all others.
+
+- `Profile::spaceLocks` says which spaces have a lock and when it falls shut:
+  after 15 minutes without input (or 1, 5, 30, 60, never) and with the screen.
+  It is this device's and not synced. Another device shows the synced pins.
+- What is unlocked is only in memory. So every start, also after a crash, is
+  locked.
+- `MayShow` is the one question, for a tab, a pin and a closed tab. Without a
+  clear answer it says no: for a closed tab of an unknown space while any space
+  is locked, and for what belongs to a locked space that was deleted on another
+  device (`GoneSpaces`), which would otherwise show in the first space.
+- A name and a mark of a locked space stay, also in the address field. Its pin
+  folders and open tabs don't show there. Pages in the history do. Favorites are not
+  a space's own and stay, with their pages.
+- On air/OS (`BrowserWindowSpaceLock.cpp`) "Lock this space…" is in the space's
+  menu, and Lock This Space and Lock All Spaces are commands. A lock needs the
+  primary password (Settings › Passwords), which can't be removed while there is
+  one; the fingerprint reader unlocks too. A window that shows a locked space has
+  no tab selected, so that no command finds a page, and a button to unlock it
+  stands in the page's place. Media pauses, and developer tools, a preview and
+  picture in picture close. A sized pop-up of such a page hides with it. A new tab
+  waits for the password; a link from another application opens in a space that is
+  not locked. A notification of such a page doesn't name it. For MCP clients the
+  space has no tabs, and the engine's report and the log come without addresses
+  while any space is locked. The settings (Privacy, "Locked spaces") have the time
+  without input and the screen saver.
+- A version of Summit without locks shows such a space like any other. It
+  carries the setting along, and the lock is back in the next version that
+  knows it.
+
+On Linux (`linux/common/SpaceLocks.cpp`) a space's menu has **Lock This Space…**,
+and then **Lock** and **Remove the Lock…**; the address field has Lock This Space
+and Lock All Spaces. The time and the screen are in Preferences › Privacy.
+
+- A window never shows a locked space: when it locks, the window goes to another
+  one. Its pages are muted, their media paused and the camera and microphone
+  off, and the desktop's player has the title "Summit" for them until the space
+  is open. Next and Previous Space pass it over, and resting a drag on its mark doesn't open it. A
+  drop on the mark does go there. One space has to stay without a lock.
+- The password is asked with the desktop's own dialog, by polkit
+  (`linux/common/SystemPassword.cpp`, action `works.airos.Summit.unlock-space`);
+  Summit never sees it. The packages install that question. The AppImage can't,
+  and asks for a finger that the fingerprint reader knows. Where there is neither,
+  the lock can't be turned on; a try at the start of the lock shows that it works.
+- The undo of earlier tab changes is gone once a space locked, as an Undo could
+  bring its tabs back.
+- The MCP server says that a space is locked, answers for none of its tabs, and
+  doesn't ask the web processes that have one. The Task Manager calls them "A
+  page of a locked space".
+- Limits: a notification that a site sends itself still names the site. A player
+  in another site's frame is silent, but its title can stay in the desktop's
+  player. Your other devices list its open tabs when Sync has open tabs on.
 
 ## Tests
 
@@ -234,5 +314,4 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
 
 ## Not done
 
-- Space lock, per-space bookmarks and routing sites to spaces (Zen has them)
-  are not part of #629.
+- Per-space bookmarks are not part of #629.

@@ -1,6 +1,7 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "McpService.h"
 #include "McpApproval.h"
+#include "BrowserWindow.h"
 #include "core/BuildTarget.h"
 #include <Message.h>
 #include <NetworkAddress.h>
@@ -275,12 +276,27 @@ McpTabRef McpResolveTab(const Json& arguments, bool acting)
         } catch (const mcp::ToolError&) {
         }
     }
+    // The page tools keep connections of their own: not to a tab whose space
+    // was locked since (#1377).
+    if (tab && AnySpaceShut()) McpAsk(ref.window, {{"action", "allowed"}, {"tab", tab}}, 2000000, "The window");
     ref.tab = tab;
     ref.id = std::to_string(ref.windowKey) + "." + std::to_string(tab);
     // The session acting in the tab (#648): the in-control indicator.
     if (const auto& caller = mcp::CurrentCaller(); acting && tab && !caller.session.empty())
         mcp::Clients::Shared().Acted(caller.session, ref.id, mcp::SteadySeconds());
     return ref;
+}
+
+std::string McpWithoutAddresses(std::string text)
+{
+    if (!AnySpaceShut()) return text;
+    for (const std::string_view scheme : { "http://", "https://", "file://" })
+        for (size_t at = 0; (at = text.find(scheme, at)) != std::string::npos;) {
+            size_t end = at;
+            while (end < text.size() && !std::strchr(" \t\n\"'\\<>", text[end])) ++end;
+            text.replace(at, end - at, "(address)");
+        }
+    return text;
 }
 
 std::vector<team_id> McpSummitTeams()

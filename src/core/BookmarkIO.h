@@ -57,4 +57,6 @@ bool ReadFalkonHistory(const std::filesystem::path& browseData, const std::strin
 // The bookmarks bar as a folder marked as the toolbar, then Other Bookmarks'
 // contents, as Chrome exports them.
 std::string WriteNetscapeBookmarks(const Bookmarks& bookmarks);
+// Folders of their own at the top, none of them the bookmarks bar.
+std::string WriteNetscapeBookmarks(const std::vector<BookmarkNode>& nodes);
 }

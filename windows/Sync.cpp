@@ -1,6 +1,7 @@
 #include "Sync.h"
 #include "Bookmarks.h"
 #include "DialogLook.h"
+#include "Containers.h"
 #include "FieldList.h"
 #include "MainThread.h"
 #include "Passwords.h"
@@ -217,6 +218,13 @@ struct WinSync::Impl {
         return nullptr;
     }
 
+    Tab* tabOf(WKPageRef page) const
+    {
+        for (const auto& window : app.windows)
+            for (const auto& each : window->tabs) if (page && each->page == page) return each.get();
+        return nullptr;
+    }
+
     uint32_t enabled() const
     {
         // Passwords, addresses and cards need no Sync (#935). Lock takes
@@ -269,7 +277,7 @@ struct WinSync::Impl {
         auto task = std::make_shared<Pending>();
         task->page = page;
         task->passwords = passwords;
-        task->offer = sync::Details(self.app.profile, self.forms, groups, committed(page), self.engine.secure(page), passwords, json, true, &self.cards);
+        task->offer = sync::Details(self.app.profile, *self.app.formsOf(self.tabOf(page)), groups, committed(page), self.engine.secure(page), passwords, json, true, &self.cards);
         if (task->offer.kind == sync::DetailOffer::None) return reply(listener);
         if (!task->offer.Saving()) {
             if (task->offer.SignIn() && !sync::PopulateSignIns(task->offer, self.store)) return reply(listener);
@@ -306,9 +314,7 @@ struct WinSync::Impl {
             const auto it = message.find(key);
             return it != message.end() && it->is_number() ? it->get<double>() : 0.;
         };
-        Tab* tab = nullptr;
-        for (const auto& window : app.windows)
-            for (const auto& each : window->tabs) if (each->page == task->page) tab = each.get();
+        auto* tab = tabOf(task->page);
         if (!tab) return;
         fieldList.close();
         const auto text = message.value("text", sync::Json());
@@ -329,7 +335,7 @@ struct WinSync::Impl {
         if (offer.kind == sync::DetailOffer::HistoryValue) actions.remove = [this](size_t row) {
             if (!listed || row >= listed->shown.size()) return;
             const auto entry = listed->shown[row];
-            forms.Remove(listed->field, listed->offer.entries[entry].match);
+            app.formsOf(tabOf(listed->page))->Remove(listed->field, listed->offer.entries[entry].match);
             listed->offer.entries.erase(listed->offer.entries.begin() + entry);
             if (listed->offer.entries.empty()) fieldList.close();
             else fieldList.update(rowsOf(*listed));
@@ -535,6 +541,8 @@ void WinSync::tick()
     }
     if (changed & sync::Preferences) app.tools->changed();
     if (changed & (sync::Preferences | sync::History)) app.applyHardened();
+    // Its rules for sites name their containers.
+    if ((changed & sync::Preferences) && app.containers) app.containers->resolveRules();
     if (changed & sync::Bookmarks) app.bookmarksChanged();
     if (changed & sync::ReadingList) app.bookmarkPages->reload(kReadingListPage);
     if (changed & sync::kProfileData) app.refreshSpaces();

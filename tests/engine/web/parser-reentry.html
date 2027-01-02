@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<body>
+<main><span>before</span><script>
+"use strict";
+const events = [];
+customElements.define("test-entry", class extends HTMLElement {
+    connectedCallback() {
+        events.push(this.id);
+        const aside = document.createElement("aside");
+        aside.innerHTML = "<section><h2>Nested</h2><!--end--></section>";
+        this.appendChild(aside);
+    }
+});
+document.write('<test-entry id="first"></test-entry>'
+    + '<script>document.write(\'<test-entry id="middle"></test-entry>\')<\/script>'
+    + '<test-entry id="last"></test-entry>');
+</script><span>after</span></main>
+<script>
+try {
+    const main = document.querySelector("main");
+    if (events.join(",") !== "first,middle,last" || main.querySelectorAll("test-entry").length !== 3)
+        throw new Error("connection order " + events.join(","));
+    if (main.firstElementChild.textContent !== "before" || main.lastElementChild.textContent !== "after")
+        throw new Error("outer parser order");
+    for (const entry of main.querySelectorAll("test-entry")) {
+        if (entry.parentNode !== main || entry.childNodes.length !== 1
+            || entry.querySelector("h2").textContent !== "Nested"
+            || entry.querySelector("section").lastChild.data !== "end")
+            throw new Error("nested insertion " + entry.id);
+    }
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>

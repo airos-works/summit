@@ -28,10 +28,15 @@ std::unique_ptr<Tab> Tab::moved(Window& to)
 {
     auto next = std::make_unique<Tab>(to, record, id);
     next->lastUsed = lastUsed;
+    next->answeredURL = answeredURL;
     next->pinTarget = pinTarget;
     next->pinTitle = pinTitle;
     next->space = space;
     next->pin = pin;
+    next->container = container;
+    next->placed = placed;
+    next->placedURL = placedURL;
+    next->movedAt = movedAt;
     next->audible = audible;
     next->audibleUntil = audibleUntil;
     next->reopened = reopened;
@@ -67,6 +72,7 @@ std::unique_ptr<Tab> Tab::moved(Window& to)
     next->zoom = zoom;
     next->error = error;
     next->awaitingTitle = awaitingTitle;
+    next->quiet = quiet;
     next->drmKeySystem = drmKeySystem;
     next->status = status;
     next->media = media;
@@ -126,9 +132,10 @@ Tab* Application::transfer(Tab& tab, Window& to, size_t index, bool merging)
     return added;
 }
 
-void Application::moveToWindow(Tab& tab, Window& to)
+void Application::moveToWindow(Tab& tab, Window& to, const std::string* space)
 {
     if (auto* moved = transfer(tab, to, to.tabs.size())) {
+        if (space && to.spacesOn()) moved->space = ResolveSpace(spaces(), *space).id;
         to.selectTab(moved->id);
         to.dropBlank();
         if (IsIconic(to.hwnd)) ShowWindow(to.hwnd, SW_RESTORE);
@@ -472,7 +479,9 @@ void copySharedRow(Tab& target, const Tab& owner)
     target.pinTarget = owner.pinTarget;
     target.pinTitle = owner.pinTitle;
     target.space = owner.space;
+    target.container = owner.container;
     target.lastUsed = owner.lastUsed;
+    target.answeredURL = owner.unrecorded() ? std::string() : owner.answeredURL;
 }
 }
 
@@ -556,7 +565,7 @@ void Application::repaintShared()
             if (!item->mirror) continue;
             auto* owner = findTab(item->id);
             if (!owner) continue;
-            if (item->record != owner->record || item->pin != owner->pin || item->space != owner->space
+            if (item->record != owner->record || item->pin != owner->pin || item->space != owner->space || item->container != owner->container
                 || item->pinTitle != owner->pinTitle || item->pinTarget != owner->pinTarget) {
                 copySharedRow(*item, *owner);
                 changed = true;
