@@ -365540,7 +365540,7 @@ index ad99d13ee86ab5b1bfa76125a069813f66f59613..315a636175e399596a475029518a88d1
      // Windows
      DispatchWindowsEvent(WebKit::WebExtensionEventListenerType type, std::optional<WebKit::WebExtensionWindowParameters> windowParameters)
 diff --git a/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp b/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp
-index 90b9674ffe17f862748dbf7fc35f0591fa7ef970..0f1e0a0e8733205cdc3254be76b1117ef1194af8 100644
+index 90b9674ffe17f862748dbf7fc35f0591fa7ef970..52369c6be5b955244d1f182cd44ad16418f39503 100644
 --- a/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp
 +++ b/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp
 @@ -37,10 +37,21 @@
@@ -366643,7 +366643,7 @@ index 90b9674ffe17f862748dbf7fc35f0591fa7ef970..0f1e0a0e8733205cdc3254be76b1117e
      }
  
      // For each loaded extension, install a callback that fires only when an error's sourceURL
-@@ -372,17 +1368,155 @@ void WebExtensionControllerProxy::addTestListenersToContext(WebExtensionContextP
+@@ -372,20 +1368,163 @@ void WebExtensionControllerProxy::addTestListenersToContext(WebExtensionContextP
  static WebExtensionFrameParameters toFrameParameters(WebFrame& frame, const URL& url, bool includeDocumentIdentifier = true)
  {
      auto parentFrameIdentifier = WebExtensionFrameConstants::NoneIdentifier;
@@ -366666,8 +366666,8 @@ index 90b9674ffe17f862748dbf7fc35f0591fa7ef970..0f1e0a0e8733205cdc3254be76b1117e
 +    parameters.processIdentifier = static_cast<int64_t>(getCurrentProcessID());
 +#endif
 +    return parameters;
- }
- 
++}
++
 +#if USE(SUMMIT_EXTENSIONS)
 +// webNavigation's transitionType and transitionQualifiers for a committed
 +// load (#375), from what the frame loader knows about it: Chrome's names.
@@ -366795,13 +366795,21 @@ index 90b9674ffe17f862748dbf7fc35f0591fa7ef970..0f1e0a0e8733205cdc3254be76b1117e
 +        }
 +    }
 +    return "net::ERR_FAILED"_s;
-+}
+ }
 +#endif
-+
+ 
  void WebExtensionControllerProxy::didStartProvisionalLoadForFrame(WebPage& page, WebFrame& frame, const URL& url)
  {
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
++    // Summit also uses main-frame loads for tabs.onUpdated, even without webNavigation permission.
++    if (!hasLoadedContexts() || (!frame.isMainFrame() && !m_hasWebNavigationListeners))
++#else
      if (!hasLoadedContexts() || !m_hasWebNavigationListeners)
-@@ -399,7 +1533,11 @@ void WebExtensionControllerProxy::didCommitLoadForFrame(WebPage& page, WebFrame&
++#endif
+         return;
+ 
+     WebProcess::singleton().send(Messages::WebExtensionController::DidStartProvisionalLoadForFrame(page.webPageProxyIdentifier(), toFrameParameters(frame, url, false), WallTime::now()), identifier());
+@@ -399,17 +1538,47 @@ void WebExtensionControllerProxy::didCommitLoadForFrame(WebPage& page, WebFrame&
      if (!frame.isMainFrame() && !m_hasWebNavigationListeners)
          return;
  
@@ -366814,7 +366822,15 @@ index 90b9674ffe17f862748dbf7fc35f0591fa7ef970..0f1e0a0e8733205cdc3254be76b1117e
  }
  
  void WebExtensionControllerProxy::didFinishLoadForFrame(WebPage& page, WebFrame& frame, const URL& url)
-@@ -410,6 +1548,27 @@ void WebExtensionControllerProxy::didFinishLoadForFrame(WebPage& page, WebFrame&
+ {
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
++    // Summit also uses main-frame loads for tabs.onUpdated, even without webNavigation permission.
++    if (!hasLoadedContexts() || (!frame.isMainFrame() && !m_hasWebNavigationListeners))
++#else
+     if (!hasLoadedContexts() || !m_hasWebNavigationListeners)
++#endif
+         return;
+ 
      WebProcess::singleton().send(Messages::WebExtensionController::DidFinishLoadForFrame(page.webPageProxyIdentifier(), toFrameParameters(frame, url), WallTime::now()), identifier());
  }
  
@@ -366842,7 +366858,7 @@ index 90b9674ffe17f862748dbf7fc35f0591fa7ef970..0f1e0a0e8733205cdc3254be76b1117e
  void WebExtensionControllerProxy::didFailLoadForFrame(WebPage& page, WebFrame& frame, const URL& url)
  {
      if (!hasLoadedContexts() || !m_hasWebNavigationListeners)
-@@ -417,6 +1576,7 @@ void WebExtensionControllerProxy::didFailLoadForFrame(WebPage& page, WebFrame& f
+@@ -417,6 +1586,7 @@ void WebExtensionControllerProxy::didFailLoadForFrame(WebPage& page, WebFrame& f
  
      WebProcess::singleton().send(Messages::WebExtensionController::DidFailLoadForFrame(page.webPageProxyIdentifier(), toFrameParameters(frame, url), WallTime::now()), identifier());
  }
