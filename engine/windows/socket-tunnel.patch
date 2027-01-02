@@ -35,7 +35,7 @@
 +    if (proxy && !proxy->isEmpty() && m_curlHandle->getHttpConnectCode() == 407) {
 +        if (auto methods = m_curlHandle->getProxyAuthAvail().value_or(0)) {
 +            destroyHandle();
-+            m_scheduler.callClientOnMainThread(m_streamID, [streamID = m_streamID, proxy = proxy->isolatedCopy(), methods](Client& client) mutable {
++            m_scheduler.callClientOnMainThread(m_streamID, [streamID = m_streamID, proxy = *proxy, methods](Client& client) mutable {
 +                client.didReceiveProxyChallengeWin(streamID, WTF::move(proxy), methods);
 +            });
 +            return;

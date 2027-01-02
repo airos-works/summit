@@ -1,74 +1,100 @@
 diff --git a/Source/WebCore/Modules/fetch/LocalNetworkAccess.h b/Source/WebCore/Modules/fetch/LocalNetworkAccess.h
+index 0c0ff6dad4..1f009ca0e7 100644
 --- a/Source/WebCore/Modules/fetch/LocalNetworkAccess.h
 +++ b/Source/WebCore/Modules/fetch/LocalNetworkAccess.h
-@@ -41,7 +41,7 @@
- // would block nearly every cross-origin subresource, so the check is skipped instead.
+@@ -42,5 +42,5 @@ struct ClientOrigin;
  constexpr bool canDetermineConnectionAddressSpace()
  {
 -#if PLATFORM(COCOA) || USE(SOUP) || (PLATFORM(HAIKU) && USE(SUMMIT))
 +#if PLATFORM(COCOA) || USE(SOUP) || ((PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT))
      // Summit's curl backend reports it from the connection's address
      // (ResourceResponseCurl.cpp, #340).
-     return true;
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCore/platform/network/curl/CurlRequest.cpp
+index dc4554474a..a1320de4c9 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
-@@ -1299,7 +1299,7 @@
-     if (auto version = m_curlHandle->getHttpVersion())
+@@ -1508,5 +1508,5 @@ size_t CurlRequest::didReceiveHeader(String&& header)
          m_response.httpVersion = *version;
  
 -#if PLATFORM(HAIKU)
 +#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
      char* primaryIP = nullptr;
      if (curl_easy_getinfo(m_curlHandle->handle(), CURLINFO_PRIMARY_IP, &primaryIP) == CURLE_OK && primaryIP && *primaryIP)
-         m_response.primaryIPHaiku = String::fromLatin1(primaryIP);
 diff --git a/Source/WebCore/platform/network/curl/CurlResponse.h b/Source/WebCore/platform/network/curl/CurlResponse.h
+index af247039c7..46ef994009 100644
 --- a/Source/WebCore/platform/network/curl/CurlResponse.h
 +++ b/Source/WebCore/platform/network/curl/CurlResponse.h
-@@ -54,7 +54,7 @@
- 
-         copy.certificateInfo = certificateInfo.isolatedCopy();
-         copy.networkLoadMetrics = networkLoadMetrics.isolatedCopy();
+@@ -55,5 +55,5 @@ public:
+         copy.certificateInfo = certificateInfo;
+         copy.networkLoadMetrics = networkLoadMetrics;
 -#if PLATFORM(HAIKU)
 +#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
-         copy.primaryIPHaiku = primaryIPHaiku.isolatedCopy();
+         copy.primaryIPHaiku = primaryIPHaiku;
  #endif
- 
-@@ -74,7 +74,7 @@
- 
+@@ -75,5 +75,5 @@ public:
      CertificateInfo certificateInfo;
      NetworkLoadMetrics networkLoadMetrics;
 -#if PLATFORM(HAIKU)
 +#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
      // The server's address (webRequest details.ip, #371).
      String primaryIPHaiku;
- #endif
 diff --git a/Source/WebCore/platform/network/curl/ResourceResponseCurl.cpp b/Source/WebCore/platform/network/curl/ResourceResponseCurl.cpp
+index 1767c1a839..47e9e1741c 100644
 --- a/Source/WebCore/platform/network/curl/ResourceResponseCurl.cpp
 +++ b/Source/WebCore/platform/network/curl/ResourceResponseCurl.cpp
-@@ -36,7 +36,7 @@
- #include <wtf/ASCIICType.h>
+@@ -37,5 +37,5 @@
  #include <wtf/text/StringBuilder.h>
  #endif
 -#if PLATFORM(HAIKU) && USE(SUMMIT)
 +#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
  #include "IPAddressSpace.h"
  #include <wtf/text/MakeString.h>
- #endif
-@@ -120,7 +120,7 @@
-     setTextEncodingName(extractCharsetFromMediaType(httpHeaderField(HTTPHeaderName::ContentType)).toString());
+@@ -121,5 +121,5 @@ ResourceResponse::ResourceResponse(CurlResponse& response)
      setCertificateInfo(WTF::move(response.certificateInfo));
      setSource(ResourceResponse::Source::Network);
 -#if PLATFORM(HAIKU) && USE(SUMMIT)
 +#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
      // Local Network Access (#340): the address space of the address the
      // request connected to (DNS rebinding cannot hide a local server behind
-     // a public name). Through a proxy that address is the proxy's, so the
+diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
+index 282a72a92d..5bb54631f2 100644
+--- a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
++++ b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
+@@ -1700,5 +1700,13 @@ void NetworkResourceLoader::checkLocalNetworkAccess(const ResourceRequest& reque
+ 
+     // A web process can label any load as a main frame load, so only trust the label for a load that started at its own validated first party.
+-    if (isMainFrameLoad() && RegistrableDomain { originalRequest().url() } == RegistrableDomain { originalRequest().firstPartyForCookies() })
++    if (isMainFrameLoad()
++#if USE(SUMMIT) && PLATFORM(WIN)
++        // A cross-origin download link can start as a main-frame navigation.
++        // It is a page's request until we hear Content-Disposition, too late
++        // to ask then. A typed address or reload can have a requester too.
++        && (!m_parameters.navigationRequester || (m_parameters.mainResourceNavigationDataForAnyFrame
++            && m_parameters.mainResourceNavigationDataForAnyFrame->isRequestFromClientOrUserInput))
++#endif
++        && RegistrableDomain { originalRequest().url() } == RegistrableDomain { originalRequest().firstPartyForCookies() })
+         return completionHandler(std::nullopt);
+ 
+@@ -1844,5 +1852,13 @@ IPAddressSpace NetworkResourceLoader::localNetworkGuardSummit() const
+     if (!WebCore::canDetermineConnectionAddressSpace() || !m_connection->localNetworkAccessEnabled())
+         return IPAddressSpace::Loopback;
+-    if (isMainFrameLoad() && RegistrableDomain { originalRequest().url() } == RegistrableDomain { originalRequest().firstPartyForCookies() })
++    if (isMainFrameLoad()
++#if USE(SUMMIT) && PLATFORM(WIN)
++        // A cross-origin download link can start as a main-frame navigation.
++        // It is a page's request until we hear Content-Disposition, too late
++        // to ask then. A typed address or reload can have a requester too.
++        && (!m_parameters.navigationRequester || (m_parameters.mainResourceNavigationDataForAnyFrame
++            && m_parameters.mainResourceNavigationDataForAnyFrame->isRequestFromClientOrUserInput))
++#endif
++        && RegistrableDomain { originalRequest().url() } == RegistrableDomain { originalRequest().firstPartyForCookies() })
+         return IPAddressSpace::Loopback;
+ #if USE(CURL)
 diff --git a/Source/WebKit/UIProcess/API/C/WKPage.cpp b/Source/WebKit/UIProcess/API/C/WKPage.cpp
+index 47b351eba3..c115f6a589 100644
 --- a/Source/WebKit/UIProcess/API/C/WKPage.cpp
 +++ b/Source/WebKit/UIProcess/API/C/WKPage.cpp
-@@ -1735,6 +1735,17 @@
- static bool summitPagePrints;
+@@ -1749,4 +1749,15 @@ static bool summitPagePrints;
  #endif
  
 +#if PLATFORM(WIN) && USE(SUMMIT)
@@ -84,9 +110,7 @@ diff --git a/Source/WebKit/UIProcess/API/C/WKPage.cpp b/Source/WebKit/UIProcess/
 +
  void WKPageSetPageUIClient(WKPageRef pageRef, const WKPageUIClientBase* wkClient)
  {
-     CRASH_IF_SUSPENDED;
-@@ -2097,8 +2108,17 @@
-             m_client.decidePolicyForNotificationPermissionRequest(toAPI(&page), toAPI(&origin), toAPI(NotificationPermissionRequest::create(WTF::move(completionHandler)).ptr()), m_client.base.clientInfo);
+@@ -2111,6 +2122,15 @@ void WKPageSetPageUIClient(WKPageRef pageRef, const WKPageUIClientBase* wkClient
          }
  
 -        void decidePolicyForLocalNetworkAccessPermissionRequest(WebPageProxy&, API::SecurityOrigin& requestingOrigin, API::SecurityOrigin&, WebCore::IPAddressSpace addressSpace, CompletionHandler<void(bool)>&& completionHandler) final
@@ -103,60 +127,11 @@ diff --git a/Source/WebKit/UIProcess/API/C/WKPage.cpp b/Source/WebKit/UIProcess/
 +#endif
              queryPermission(addressSpace == WebCore::IPAddressSpace::Loopback ? "loopback-network"_s : "local-network"_s, requestingOrigin, [completionHandler = WTF::move(completionHandler)](std::optional<WebCore::PermissionState> state) mutable {
                  completionHandler(state == WebCore::PermissionState::Granted);
-             });
-diff --git a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
---- a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
-+++ b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
-@@ -2428,7 +2428,7 @@
- 
- void WebsiteDataStore::finishLocalNetworkAccessPrompt(const LocalNetworkAccessPermissionKey& key, WebCore::PermissionState state, RecordLocalNetworkAccessDecision record)
- {
--#if USE(SUMMIT) && USE(SOUP)
-+#if USE(SUMMIT) && (USE(SOUP) || PLATFORM(WIN))
-     // Summit's site permissions own the decision, including its expiry.
-     // Keep grouping concurrent requests but recheck future ones with the app.
-     record = RecordLocalNetworkAccessDecision::No;
-diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
---- a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
-+++ b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
-@@ -1522,7 +1522,15 @@
-         return completionHandler(std::nullopt);
- 
-     // A web process can label any load as a main frame load, so only trust the label for a load that started at its own validated first party.
--    if (isMainFrameLoad() && RegistrableDomain { originalRequest().url() } == RegistrableDomain { originalRequest().firstPartyForCookies() })
-+    if (isMainFrameLoad()
-+#if USE(SUMMIT) && PLATFORM(WIN)
-+        // A cross-origin download link can start as a main-frame navigation.
-+        // It is a page's request until we hear Content-Disposition, too late
-+        // to ask then. A typed address or reload can have a requester too.
-+        && (!m_parameters.navigationRequester || (m_parameters.mainResourceNavigationDataForAnyFrame
-+            && m_parameters.mainResourceNavigationDataForAnyFrame->isRequestFromClientOrUserInput))
-+#endif
-+        && RegistrableDomain { originalRequest().url() } == RegistrableDomain { originalRequest().firstPartyForCookies() })
-         return completionHandler(std::nullopt);
- 
-     CheckedPtr networkSession = protect(connectionToWebProcess())->networkSession();
-@@ -1666,7 +1674,15 @@
- {
-     if (!WebCore::canDetermineConnectionAddressSpace() || !m_connection->localNetworkAccessEnabled())
-         return IPAddressSpace::Loopback;
--    if (isMainFrameLoad() && RegistrableDomain { originalRequest().url() } == RegistrableDomain { originalRequest().firstPartyForCookies() })
-+    if (isMainFrameLoad()
-+#if USE(SUMMIT) && PLATFORM(WIN)
-+        // A cross-origin download link can start as a main-frame navigation.
-+        // It is a page's request until we hear Content-Disposition, too late
-+        // to ask then. A typed address or reload can have a requester too.
-+        && (!m_parameters.navigationRequester || (m_parameters.mainResourceNavigationDataForAnyFrame
-+            && m_parameters.mainResourceNavigationDataForAnyFrame->isRequestFromClientOrUserInput))
-+#endif
-+        && RegistrableDomain { originalRequest().url() } == RegistrableDomain { originalRequest().firstPartyForCookies() })
-         return IPAddressSpace::Loopback;
- #if USE(CURL)
-     if (m_localNetworkAllowedSummit)
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
+index 85f4165e01..d0a2df8e1b 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
-@@ -20161,5 +20161,11 @@
+@@ -20358,4 +20358,10 @@ void WebPageProxy::didReceiveAuthenticationChallengeProxy(Ref<AuthenticationChal
  bool WebPageProxy::canShowLocalNetworkAccessPrompt(const WebCore::ClientOrigin& origin) const
  {
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -167,4 +142,14 @@ diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/
 +#endif
      // A page that navigated away would otherwise show the prompt under whatever origin it shows now.
      return protocolHostAndPortAreEqual(pageLoadState().activeURL(), origin.topOrigin.toURL());
- }
+diff --git a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
+index ec63197f88..c20acf8fa0 100644
+--- a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
++++ b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
+@@ -2429,5 +2429,5 @@ void WebsiteDataStore::askPageForLocalNetworkAccess(const LocalNetworkAccessPerm
+ void WebsiteDataStore::finishLocalNetworkAccessPrompt(const LocalNetworkAccessPermissionKey& key, WebCore::PermissionState state, RecordLocalNetworkAccessDecision record)
+ {
+-#if USE(SUMMIT) && USE(SOUP)
++#if USE(SUMMIT) && (USE(SOUP) || PLATFORM(WIN))
+     // Summit's site permissions own the decision, including its expiry.
+     // Keep grouping concurrent requests but recheck future ones with the app.

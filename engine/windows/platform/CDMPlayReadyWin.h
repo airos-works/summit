@@ -46,7 +46,7 @@ public:
 
 private:
     explicit PlayReadyModuleWin(const String& identity)
-        : m_identity(identity.isolatedCopy()) { }
+        : m_identity(identity) { }
 
     const String m_identity;
     String m_temporaryStore;

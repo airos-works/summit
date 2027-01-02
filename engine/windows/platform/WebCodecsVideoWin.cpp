@@ -621,7 +621,7 @@ public:
 
 private:
     InternalEncoderWin(const String& codecName, const VideoEncoder::Config& config, VideoEncoder::DescriptionCallback&& descriptionCallback, VideoEncoder::OutputCallback&& outputCallback)
-        : m_codecName(codecName.isolatedCopy())
+        : m_codecName(codecName)
         , m_config(config)
         , m_descriptionCallback(WTF::move(descriptionCallback))
         , m_outputCallback(WTF::move(outputCallback))
@@ -873,7 +873,7 @@ public:
 
 private:
     InternalAV1EncoderWin(const String& codecName, const VideoEncoder::Config& config, VideoEncoder::DescriptionCallback&& descriptionCallback, VideoEncoder::OutputCallback&& outputCallback)
-        : m_codecName(codecName.isolatedCopy())
+        : m_codecName(codecName)
         , m_config(config)
         , m_descriptionCallback(WTF::move(descriptionCallback))
         , m_outputCallback(WTF::move(outputCallback))

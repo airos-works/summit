@@ -132,7 +132,7 @@ index 4456182db5fb4e6940f74c8e7655476e544baf75..8dd2fb9a3bd8102e7522f13c909d8472
  #endif
 +#if PLATFORM(WIN) && USE(SUMMIT)
 +    // The session and top-level site whose HTTP/3 memory the request uses.
-+    void setHttp3ScopeHaiku(const String& scope) { m_http3ScopeHaiku = scope.isolatedCopy(); }
++    void setHttp3ScopeHaiku(const String& scope) { m_http3ScopeHaiku = scope; }
 +#endif
  #if PLATFORM(HAIKU)
      // Connects (DNS, TCP, TLS) and stops before sending the request: libcurl

@@ -116,7 +116,7 @@ int main()
     ModifyHeadersAction::AppliedHeaders applied;
     for (auto& action : selected) {
         if (auto* headerAction = std::get_if<ModifyHeadersAction>(&action.data())) {
-            auto owned = headerAction->isolatedCopy();
+            auto owned = *headerAction;
             owned.applyToRequest(request, applied, "compound"_s);
         }
     }

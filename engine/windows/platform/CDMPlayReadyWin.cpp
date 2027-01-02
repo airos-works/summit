@@ -60,7 +60,7 @@ PlayReadyModuleWin::~PlayReadyModuleWin()
 {
     if (!m_module && m_temporaryStore.isNull())
         return;
-    playReadyQueueWin().dispatch([module = WTF::move(m_module), store = WTF::move(m_temporaryStore).isolatedCopy()]() mutable {
+    playReadyQueueWin().dispatch([module = WTF::move(m_module), store = WTF::move(m_temporaryStore)]() mutable {
         module = nullptr;
         if (!store.isNull())
             FileSystem::deleteNonEmptyDirectory(store.impl());
@@ -356,7 +356,7 @@ void CDMInstancePlayReadyWin::initializeWithConfiguration(const CDMKeySystemConf
         callback(SuccessValue::Failed);
         return;
     }
-    playReadyQueueWin().dispatch([module = m_module, hardware, store = m_store.isolatedCopy(), callback = WTF::move(callback)]() mutable {
+    playReadyQueueWin().dispatch([module = m_module, hardware, store = m_store, callback = WTF::move(callback)]() mutable {
         bool opened = module->open(store, hardware);
         callOnMainThread([opened, callback = WTF::move(callback)]() mutable {
             callback(opened ? SuccessValue::Succeeded : SuccessValue::Failed);

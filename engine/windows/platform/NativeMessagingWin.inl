@@ -272,14 +272,14 @@ private:
             Vector<uint8_t> payload(length);
             if (!readAll(m_output, std::as_writable_bytes(payload.mutableSpan())))
                 break;
-            RunLoop::mainSingleton().dispatch([protectedThis = Ref { *this }, message = String::fromUTF8(payload.span()).isolatedCopy()]() mutable {
+            RunLoop::mainSingleton().dispatch([protectedThis = Ref { *this }, message = String::fromUTF8(payload.span())]() mutable {
                 if (protectedThis->m_messageHandler)
                     protectedThis->m_messageHandler(WTF::move(message));
             });
         }
         ::CloseHandle(m_output);
         ::WaitForSingleObject(m_process, INFINITE);
-        RunLoop::mainSingleton().dispatch([protectedThis = Ref { *this }, error = error.isolatedCopy()]() mutable {
+        RunLoop::mainSingleton().dispatch([protectedThis = Ref { *this }, error = error]() mutable {
             protectedThis->m_exited = true;
             if (auto handler = std::exchange(protectedThis->m_exitHandler, nullptr))
                 handler(WTF::move(error));

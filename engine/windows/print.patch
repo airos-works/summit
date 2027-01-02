@@ -1,18 +1,8 @@
---- a/Source/cmake/OptionsWin.cmake
-+++ b/Source/cmake/OptionsWin.cmake
-@@ -96,6 +96,8 @@
- WEBKIT_OPTION_DEFAULT_PORT_VALUE(USE_WOFF2 PRIVATE ON)
- 
- # Enabled features
-+# Save page as a web archive (#944).
-+WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_MHTML PRIVATE ON)
- WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_DARK_MODE_CSS PRIVATE ON)
- WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_LEGACY_ENCRYPTED_MEDIA PUBLIC OFF)
- WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_RELEASE_LOG PRIVATE ON)
+diff --git a/Source/ThirdParty/skia/CMakeLists.txt b/Source/ThirdParty/skia/CMakeLists.txt
+index 25a0adbc07..c69a30028c 100644
 --- a/Source/ThirdParty/skia/CMakeLists.txt
 +++ b/Source/ThirdParty/skia/CMakeLists.txt
-@@ -1209,4 +1209,11 @@
-     WEBKIT_ADD_COMPILER_FLAGS(CXX SOURCE src/opts/SkOpts_lasx.cpp -mlasx)
+@@ -1217,3 +1217,10 @@ if (WTF_CPU_LOONGARCH64)
  endif ()
  
 +if (WIN32 AND USE_SUMMIT)
@@ -23,10 +13,95 @@
 +endif ()
 +
  add_library(Skia::Skia ALIAS Skia)
+diff --git a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
+index 1716c21920..0674a7fd86 100644
+--- a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
++++ b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
+@@ -57,6 +57,13 @@
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/Vector.h>
++#if PLATFORM(WIN)
++#include <wtf/URL.h>
++#endif
+ #endif
+ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include <skia/core/SkAnnotation.h>
++#include <skia/core/SkData.h>
++#endif
+ #include <skia/core/SkColorFilter.h>
+ #include <skia/core/SkImage.h>
+@@ -1764,4 +1771,35 @@ RenderingMode GraphicsContextSkia::renderingMode() const
+ }
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++// PrintContext paints with the page transform already installed. SkPDF
++// transforms the annotation too, but the link must stay inside this page.
++static SkRect clippedLink(SkCanvas& canvas, const FloatRect& rect)
++{
++    auto bounds = SkRect::MakeXYWH(rect.x(), rect.y(), rect.width(), rect.height());
++    return bounds.intersect(canvas.getLocalClipBounds()) ? bounds : SkRect::MakeEmpty();
++}
++
++void GraphicsContextSkia::setURLForRect(const URL& url, const FloatRect& rect)
++{
++    if (!url.isValid() || !(url.protocolIsInHTTPFamily() || url.protocolIs("mailto"_s) || url.protocolIs("tel"_s)))
++        return;
++    auto bounds = clippedLink(m_canvas, rect);
++    if (!bounds.isEmpty())
++        SkAnnotateRectWithURL(&m_canvas, bounds, SkData::MakeWithCString(makeUTF8CString(url.string()).legacyCStringPointer()).get());
++}
++
++void GraphicsContextSkia::setDestinationForRect(const String& name, const FloatRect& rect)
++{
++    auto bounds = clippedLink(m_canvas, rect);
++    if (!bounds.isEmpty())
++        SkAnnotateLinkToDestination(&m_canvas, bounds, SkData::MakeWithCString(makeUTF8CString(name).legacyCStringPointer()).get());
++}
++
++void GraphicsContextSkia::addDestinationAtPoint(const String& name, const FloatPoint& point)
++{
++    SkAnnotateNamedDestination(&m_canvas, { point.x(), point.y() }, SkData::MakeWithCString(makeUTF8CString(name).legacyCStringPointer()).get());
++}
++#endif
++
+ } // namespace WebCore
+ 
+diff --git a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h
+index 3aeec9cccb..0617bd67c0 100644
+--- a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h
++++ b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h
+@@ -58,4 +58,10 @@ public:
+     SkCanvas* platformContext() const final;
+     bool isGraphicsContextSkia() const final;
++#if USE(SUMMIT) && PLATFORM(WIN)
++    bool supportsInternalLinks() const final { return true; }
++    void setURLForRect(const URL&, const FloatRect&) final;
++    void setDestinationForRect(const String&, const FloatRect&) final;
++    void addDestinationAtPoint(const String&, const FloatPoint&) final;
++#endif
+ 
+     const ColorSpace& colorSpace() const final;
+diff --git a/Source/WebCore/platform/win/MIMETypeRegistryWin.cpp b/Source/WebCore/platform/win/MIMETypeRegistryWin.cpp
+index fc997caea4..cb9ca20d42 100644
+--- a/Source/WebCore/platform/win/MIMETypeRegistryWin.cpp
++++ b/Source/WebCore/platform/win/MIMETypeRegistryWin.cpp
+@@ -72,4 +72,10 @@ String MIMETypeRegistry::mimeTypeForExtension(StringView string)
+         return String();
+ 
++#if USE(SUMMIT) && ENABLE(MHTML)
++    // Windows can associate both extensions with message/rfc822. WebKit
++    // recognizes this archive type and limits MHTML to local URLs.
++    if (equalLettersIgnoringASCIICase(string, "mhtml"_s) || equalLettersIgnoringASCIICase(string, "mht"_s))
++        return "application/x-mimearchive"_s;
++#endif
+     auto ext = string.toString();
+     static HashMap<String, String> mimetypeMap;
+diff --git a/Source/WebKit/PlatformWin.cmake b/Source/WebKit/PlatformWin.cmake
+index 0125719998..07c47dc7ed 100644
 --- a/Source/WebKit/PlatformWin.cmake
 +++ b/Source/WebKit/PlatformWin.cmake
-@@ -30,7 +30,8 @@
-     list(APPEND WebKit_PRIVATE_INCLUDE_DIRECTORIES "${WEBKIT_DIR}/Platform/summit")
+@@ -31,5 +31,6 @@ if (USE_SUMMIT)
      list(APPEND WebKit_SOURCES
          Platform/summit/SummitWebPagePreferences.cpp
 -        Platform/summit/SummitSpareProcess.cpp)
@@ -34,19 +109,17 @@
 +        WebProcess/WebPage/summit/WebPagePrintSummitWPE.cpp)
      if (ENABLE_WEB_AUDIO AND ENABLE_GPU_PROCESS)
          list(APPEND WebKit_SOURCES GPUProcess/media/RemoteAudioDestinationManager.cpp)
-     endif ()
+diff --git a/Source/WebKit/UIProcess/API/C/WKPage.cpp b/Source/WebKit/UIProcess/API/C/WKPage.cpp
+index 1960aac9cb..f97790af1d 100644
 --- a/Source/WebKit/UIProcess/API/C/WKPage.cpp
 +++ b/Source/WebKit/UIProcess/API/C/WKPage.cpp
-@@ -118,6 +118,7 @@
- #include <WebCore/SharedBuffer.h>
+@@ -119,4 +119,5 @@
  #include <WebCore/WindowFeatures.h>
  #include <wtf/Borrow.h>
 +#include <wtf/SetForScope.h>
  #include <wtf/StdLibExtras.h>
  #include <wtf/TZoneMallocInlines.h>
- #include <wtf/text/StringBuilder.h>
-@@ -1720,6 +1721,12 @@
-     protect(toImpl(listener))->call(result);
+@@ -1734,4 +1735,10 @@ void WKPageRequestStorageAccessConfirmResultListenerCall(WKPageRequestStorageAcc
  }
  
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -57,9 +130,7 @@
 +
  void WKPageSetPageUIClient(WKPageRef pageRef, const WKPageUIClientBase* wkClient)
  {
-     CRASH_IF_SUSPENDED;
-@@ -2147,6 +2154,9 @@
- 
+@@ -2161,4 +2168,7 @@ void WKPageSetPageUIClient(WKPageRef pageRef, const WKPageUIClientBase* wkClient
          void printFrame(WebPageProxy& page, WebFrameProxy& frame, const WebCore::FloatSize&, CompletionHandler<void()>&& completionHandler) final
          {
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -67,9 +138,7 @@
 +#endif
              if (m_client.printFrame)
                  m_client.printFrame(toAPI(&page), toAPI(&frame), m_client.base.clientInfo);
-             completionHandler();
-@@ -2877,6 +2887,41 @@
-                 callback(bitmap->span().data(), bitmap->size().width(), bitmap->size().height(), bitmap->bytesPerRow(), context);
+@@ -2903,4 +2913,39 @@ extern "C" WK_EXPORT void WKSummitTakeSnapshot(WKPageRef pageRef, int x, int y,
          });
  }
 +
@@ -109,116 +178,38 @@
 +}
  #endif
  
- static void callAsyncJavaScript(bool withUserGesture, WKPageRef page, WKStringRef script, WKDictionaryRef arguments, WKFrameInfoRef frame, void* context, WKPageEvaluateJavaScriptFunction callback)
+diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.h b/Source/WebKit/WebProcess/WebPage/WebPage.h
+index b76e6f7163..f92f5e0e72 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.h
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
-@@ -1002,7 +1002,7 @@
-     bool suspendForProcessSwap();
+@@ -1003,5 +1003,5 @@ public:
  
      void sendSetWindowFrame(const WebCore::FloatRect&);
 -#if USE(SUMMIT) && PLATFORM(WPE)
 +#if USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
      // Printing and Save as PDF on Linux (WebPagePrintSummitWPE.cpp): the
      // frame laid out for printInfo, every page in one PDF.
-     void drawPagesForPrintingSummit(WebCore::FrameIdentifier, const PrintInfo&, bool printBackgrounds,
+diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
+index 614bb9604a..6b29c038db 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
-@@ -625,7 +625,7 @@
-     RemoteFrameAccessibilityParentHaiku(WebCore::FrameIdentifier frameID, String parentReference)
+@@ -627,6 +627,6 @@ messages -> WebPage WantsAsyncDispatchMessage {
  #endif
  #endif
 -#if USE(SUMMIT) && PLATFORM(WPE)
-+#if USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
 -    DrawPagesForPrintingSummit(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo, bool printBackgrounds) -> (std::optional<WebCore::SharedMemory::Handle> data, uint32_t pageCount)
++#if USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
 +    DrawPagesForPrintingSummit(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo, bool printBackgrounds) -> (std::optional<WebCore::SharedMemory::Handle> data, uint32_t pageCount) AllowedWhenWaitingForSyncReply
  #endif
  #if PLATFORM(GTK)
-diff --git a/Source/WebCore/platform/win/MIMETypeRegistryWin.cpp b/Source/WebCore/platform/win/MIMETypeRegistryWin.cpp
---- a/Source/WebCore/platform/win/MIMETypeRegistryWin.cpp
-+++ b/Source/WebCore/platform/win/MIMETypeRegistryWin.cpp
-@@ -74,6 +74,12 @@ String MIMETypeRegistry::mimeTypeForExtension(StringView string)
-     if (string.isEmpty())
-         return String();
+diff --git a/Source/cmake/OptionsWin.cmake b/Source/cmake/OptionsWin.cmake
+index 12d491fd57..664d4a9dbc 100644
+--- a/Source/cmake/OptionsWin.cmake
++++ b/Source/cmake/OptionsWin.cmake
+@@ -97,4 +97,6 @@ WEBKIT_OPTION_DEFAULT_PORT_VALUE(USE_WOFF2 PRIVATE ON)
  
-+#if USE(SUMMIT) && ENABLE(MHTML)
-+    // Windows can associate both extensions with message/rfc822. WebKit
-+    // recognizes this archive type and limits MHTML to local URLs.
-+    if (equalLettersIgnoringASCIICase(string, "mhtml"_s) || equalLettersIgnoringASCIICase(string, "mht"_s))
-+        return "application/x-mimearchive"_s;
-+#endif
-     auto ext = string.toString();
-     static HashMap<String, String> mimetypeMap;
-     if (mimetypeMap.isEmpty()) {
-diff --git a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h
---- a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h
-+++ b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.h
-@@ -55,6 +55,12 @@
- 
-     bool hasPlatformContext() const final;
-     SkCanvas* platformContext() const final;
-+#if USE(SUMMIT) && PLATFORM(WIN)
-+    bool supportsInternalLinks() const final { return true; }
-+    void setURLForRect(const URL&, const FloatRect&) final;
-+    void setDestinationForRect(const String&, const FloatRect&) final;
-+    void addDestinationAtPoint(const String&, const FloatPoint&) final;
-+#endif
- 
-     const ColorSpace& colorSpace() const final;
- 
-diff --git a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
---- a/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
-+++ b/Source/WebCore/platform/graphics/skia/GraphicsContextSkia.cpp
-@@ -56,8 +56,15 @@
- #include <wtf/MonotonicTime.h>
- #include <wtf/NeverDestroyed.h>
- #include <wtf/Vector.h>
-+#if PLATFORM(WIN)
-+#include <wtf/URL.h>
-+#endif
- #endif
- WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
-+#if USE(SUMMIT) && PLATFORM(WIN)
-+#include <skia/core/SkAnnotation.h>
-+#include <skia/core/SkData.h>
-+#endif
- #include <skia/core/SkColorFilter.h>
- #include <skia/core/SkImage.h>
- #include <skia/core/SkBlurTypes.h>
-@@ -1710,6 +1717,37 @@
-     return m_renderingMode;
- }
- 
-+#if USE(SUMMIT) && PLATFORM(WIN)
-+// PrintContext paints with the page transform already installed. SkPDF
-+// transforms the annotation too, but the link must stay inside this page.
-+static SkRect clippedLink(SkCanvas& canvas, const FloatRect& rect)
-+{
-+    auto bounds = SkRect::MakeXYWH(rect.x(), rect.y(), rect.width(), rect.height());
-+    return bounds.intersect(canvas.getLocalClipBounds()) ? bounds : SkRect::MakeEmpty();
-+}
-+
-+void GraphicsContextSkia::setURLForRect(const URL& url, const FloatRect& rect)
-+{
-+    if (!url.isValid() || !(url.protocolIsInHTTPFamily() || url.protocolIs("mailto"_s) || url.protocolIs("tel"_s)))
-+        return;
-+    auto bounds = clippedLink(m_canvas, rect);
-+    if (!bounds.isEmpty())
-+        SkAnnotateRectWithURL(&m_canvas, bounds, SkData::MakeWithCString(makeUTF8CString(url.string()).legacyCStringPointer()).get());
-+}
-+
-+void GraphicsContextSkia::setDestinationForRect(const String& name, const FloatRect& rect)
-+{
-+    auto bounds = clippedLink(m_canvas, rect);
-+    if (!bounds.isEmpty())
-+        SkAnnotateLinkToDestination(&m_canvas, bounds, SkData::MakeWithCString(makeUTF8CString(name).legacyCStringPointer()).get());
-+}
-+
-+void GraphicsContextSkia::addDestinationAtPoint(const String& name, const FloatPoint& point)
-+{
-+    SkAnnotateNamedDestination(&m_canvas, { point.x(), point.y() }, SkData::MakeWithCString(makeUTF8CString(name).legacyCStringPointer()).get());
-+}
-+#endif
-+
- } // namespace WebCore
- 
- #endif // USE(SKIA)
+ # Enabled features
++# Save page as a web archive (#944).
++WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_MHTML PRIVATE ON)
+ WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_DARK_MODE_CSS PRIVATE ON)
+ WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_LEGACY_ENCRYPTED_MEDIA PUBLIC OFF)

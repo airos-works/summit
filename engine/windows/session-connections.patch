@@ -1,8 +1,8 @@
 diff --git a/Source/WebCore/platform/network/curl/CurlContext.cpp b/Source/WebCore/platform/network/curl/CurlContext.cpp
+index 911a3a84a9..02d0e71492 100644
 --- a/Source/WebCore/platform/network/curl/CurlContext.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlContext.cpp
-@@ -583,6 +583,107 @@
-     return curl_easy_pause(m_handle, bitmask);
+@@ -585,4 +585,105 @@ CURLcode CurlHandle::pause(int bitmask)
  }
  
 +#if PLATFORM(WIN) && USE(SUMMIT)
@@ -108,9 +108,7 @@ diff --git a/Source/WebCore/platform/network/curl/CurlContext.cpp b/Source/WebCo
 +
  void CurlHandle::enableShareHandle()
  {
-     curl_easy_setopt(m_handle, CURLOPT_SHARE, CurlContext::singleton().shareHandle().handle());
-@@ -772,6 +873,9 @@
- #if USE(SUMMIT)
+@@ -778,4 +879,7 @@ void CurlContext::noteAlternativeServiceHaiku(const URL& url, StringView value,
  void CurlContext::forgetHttp3OriginsHaiku(uint64_t sessionKey)
  {
 +#if PLATFORM(WIN) && USE(SUMMIT)
@@ -118,20 +116,17 @@ diff --git a/Source/WebCore/platform/network/curl/CurlContext.cpp b/Source/WebCo
 +#endif
      auto prefix = makeString(sessionKey, ' ');
      Locker locker { m_http3OriginsLock };
-     m_http3OriginsHaiku.removeIf([&](auto& entry) { return entry.key.startsWith(prefix); });
 diff --git a/Source/WebCore/platform/network/curl/CurlContext.h b/Source/WebCore/platform/network/curl/CurlContext.h
+index c02ef5f0e9..839f1efb9b 100644
 --- a/Source/WebCore/platform/network/curl/CurlContext.h
 +++ b/Source/WebCore/platform/network/curl/CurlContext.h
-@@ -38,6 +38,7 @@
- #include <wtf/Noncopyable.h>
+@@ -39,4 +39,5 @@
  #include <wtf/Seconds.h>
  #include <wtf/TZoneMalloc.h>
 +#include <wtf/ThreadSafeRefCounted.h>
  #include <wtf/URL.h>
  #include <wtf/text/UTF8CStringView.h>
- 
-@@ -260,6 +261,29 @@
- class HTTPHeaderMap;
+@@ -264,4 +265,27 @@ class HTTPHeaderMap;
  class NetworkLoadMetrics;
  
 +#if PLATFORM(WIN) && USE(SUMMIT)
@@ -159,17 +154,13 @@ diff --git a/Source/WebCore/platform/network/curl/CurlContext.h b/Source/WebCore
 +
  class CurlHandle {
      WTF_MAKE_TZONE_ALLOCATED(CurlHandle);
-     WTF_MAKE_NONCOPYABLE(CurlHandle);
-@@ -340,6 +364,7 @@
- #if PLATFORM(WIN) && USE(SUMMIT)
+@@ -344,4 +368,5 @@ public:
      // The session and top-level site whose HTTP/3 memory the handle uses.
      void setHttp3ScopeHaiku(const String& scope) { m_http3ScopeHaiku = scope; }
 +    void setSessionShareWin(Ref<CurlSessionShareWin>&&);
  #endif
  
- #if PLATFORM(HAIKU) && USE(SUMMIT)
-@@ -430,6 +455,9 @@
-     mutable std::unique_ptr<CertificateInfo> m_certificateInfo;
+@@ -434,4 +459,7 @@ private:
  #if PLATFORM(WIN) && USE(SUMMIT)
      String m_http3ScopeHaiku;
 +    // Released after curl_easy_cleanup() in the destructor's body: a share
@@ -177,32 +168,28 @@ diff --git a/Source/WebCore/platform/network/curl/CurlContext.h b/Source/WebCore
 +    RefPtr<CurlSessionShareWin> m_sessionShareWin;
  #endif
  #if PLATFORM(HAIKU) && USE(SUMMIT)
-     // Released after curl_easy_cleanup (the destructor's body): a share
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCore/platform/network/curl/CurlRequest.cpp
+index 151787d639..0f85335c3a 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
-@@ -844,6 +844,8 @@
-     m_curlHandle->setURL(m_request.url(), m_localhostAlias);
+@@ -1098,4 +1098,6 @@ CURL* CurlRequest::setupTransfer()
  #if PLATFORM(WIN) && USE(SUMMIT)
      m_curlHandle->setHttp3ScopeHaiku(m_http3ScopeHaiku);
 +    if (!m_http3ScopeHaiku.isEmpty())
 +        m_curlHandle->setSessionShareWin(CurlSessionShareWin::get(m_http3ScopeHaiku, CurlContext::singleton().scheduler().workerIndexForHost(m_request.url().host().toString())));
      // Summit's Tor windows on Windows (#609): the Tor session has a network
      // process of its own, whose proxy is tor's SOCKS port with the user name
-     // "summit-tor" and the session's secret. Each top-level site gets SOCKS
 diff --git a/Source/WebCore/platform/network/curl/CurlStream.cpp b/Source/WebCore/platform/network/curl/CurlStream.cpp
+index e419e681a4..605e9b4af7 100644
 --- a/Source/WebCore/platform/network/curl/CurlStream.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlStream.cpp
-@@ -26,6 +26,7 @@
- #include "config.h"
+@@ -27,4 +27,5 @@
  #include "CurlStream.h"
  
 +#include "CurlContext.h"
  #include "CurlStreamScheduler.h"
  #if PLATFORM(HAIKU) && USE(SUMMIT)
- #include "CurlHSTSHaiku.h"
-@@ -61,6 +62,10 @@
- #endif
+@@ -78,4 +79,8 @@ CurlStream::CurlStream(CurlStreamScheduler& scheduler, CurlStreamID streamID, UR
      url.setProtocol(url.protocolIs("wss"_s) ? "https"_s : "http"_s);
      m_curlHandle->setURL(WTF::move(url), localhostAlias);
 +#if PLATFORM(WIN) && USE(SUMMIT)
@@ -211,54 +198,34 @@ diff --git a/Source/WebCore/platform/network/curl/CurlStream.cpp b/Source/WebCor
 +#endif
  #if PLATFORM(HAIKU) && USE(SUMMIT)
      // .onion only in a Tor session (#331).
-     if (network.refused || !CurlNetworkSettingsHaiku::allowsHost(network.settings.get(), originalURL)
 diff --git a/Source/WebCore/platform/network/curl/CurlStream.h b/Source/WebCore/platform/network/curl/CurlStream.h
-index 2fd3fc21280d2bc686c70f8a6c2eb310d732bc9c..b52181c962a65c33deaca2e78703a1cc3381f0d3 100644
+index 2fd3fc2128..b52181c962 100644
 --- a/Source/WebCore/platform/network/curl/CurlStream.h
 +++ b/Source/WebCore/platform/network/curl/CurlStream.h
-@@ -90,6 +90,7 @@ public:
-     };
+@@ -91,4 +91,5 @@ public:
  #elif PLATFORM(WIN) && USE(SUMMIT)
      struct NetworkHaiku {
 +        String sessionShare; // CurlSessionShareWin's scope.
          std::optional<IPAddressSpace> allowedSpace;
      };
- #else
-diff --git a/Source/WebCore/platform/network/curl/CurlStreamScheduler.cpp b/Source/WebCore/platform/network/curl/CurlStreamScheduler.cpp
---- a/Source/WebCore/platform/network/curl/CurlStreamScheduler.cpp
-+++ b/Source/WebCore/platform/network/curl/CurlStreamScheduler.cpp
-@@ -60,6 +60,8 @@
- 
- #if PLATFORM(HAIKU) && USE(SUMMIT)
-     network.partition = network.partition.isolatedCopy();
-+#elif PLATFORM(WIN) && USE(SUMMIT)
-+    network.sessionShare = network.sessionShare.isolatedCopy();
- #endif
-     callOnWorkerThread([this, streamID, url = URL { url }, serverTrustEvaluation, localhostAlias, network = WTF::move(network)] mutable {
-         m_streamList.add(streamID, CurlStream::create(*this, streamID, WTF::move(url), serverTrustEvaluation, localhostAlias, WTF::move(network)));
 diff --git a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
-index a4271ae7c1de9870d915c8a95fbb3ec90494db4a..9753274db37da7e2f738acbe71b39609743240ca 100644
+index d9dae8d0da..fb6a491261 100644
 --- a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
-@@ -35,6 +35,7 @@
- #include <WebCore/CurlSSLVerifier.h>
+@@ -36,4 +36,5 @@
  #endif
  #include <WebCore/ClientOrigin.h>
 +#include <WebCore/RegistrableDomain.h>
  #include <WebCore/CookieUtil.h>
  #include <WebCore/HTTPParsers.h>
- #include <WebCore/CurlStreamScheduler.h>
-@@ -122,6 +123,8 @@ void WebSocketTask::createStreamHaiku(WebCore::CurlStream::ServerTrustEvaluation
-     else
+@@ -123,4 +124,6 @@ void WebSocketTask::createStreamHaiku(WebCore::CurlStream::ServerTrustEvaluation
          network.refused = networkSession() && networkSession()->sessionID().isEphemeral();
      network.pinnedCertificate = WTF::move(pinnedCertificate);
 +#elif PLATFORM(WIN)
 +    network.sessionShare = m_sessionShareWin;
  #endif
      network.allowedSpace = m_allowedSpaceHaiku;
-     m_streamID = m_scheduler.createStream(m_request.url(), *this, serverTrustEvaluation, localhostAlias, WTF::move(network));
-@@ -145,6 +148,14 @@ WebCore::CurlStream::NetworkHaiku WebSocketTask::streamNetworkHaiku([[maybe_unus
-         topSite = WebCore::CurlNetworkSettingsHaiku::isolationSiteFor(m_request.url(), clientOrigin.topOrigin.isNull() ? URL() : clientOrigin.topOrigin.toURL());
+@@ -146,4 +149,12 @@ WebCore::CurlStream::NetworkHaiku WebSocketTask::streamNetworkHaiku([[maybe_unus
      m_topSiteHaiku = topSite;
      return { WTF::move(settings), m_partitionHaiku, WTF::move(topSite) };
 +#elif PLATFORM(WIN) && USE(SUMMIT)
@@ -271,12 +238,11 @@ index a4271ae7c1de9870d915c8a95fbb3ec90494db4a..9753274db37da7e2f738acbe71b39609
 +    return { m_sessionShareWin };
  #else
      return { };
- #endif
 diff --git a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.h b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.h
+index 71d6badfc0..e3c3026e90 100644
 --- a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.h
 +++ b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.h
-@@ -74,6 +74,9 @@
- 
+@@ -75,4 +75,7 @@ public:
  private:
      WebCore::CurlStream::NetworkHaiku streamNetworkHaiku(const WebCore::ClientOrigin&);
 +#if PLATFORM(WIN) && USE(SUMMIT)
@@ -284,4 +250,3 @@ diff --git a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.h b/Source/WebK
 +#endif
  #if PLATFORM(HAIKU) && USE(SUMMIT)
      RefPtr<WebCore::CurlNetworkSettingsHaiku> networkSettingsHaiku();
-     String m_partitionHaiku;

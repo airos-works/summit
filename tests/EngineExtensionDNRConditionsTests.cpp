@@ -72,7 +72,7 @@ struct Program {
             return { };
         DFABytecodeInterpreter interpreter(bytecode.span());
         auto result = interpreter.interpret(url, flags);
-        for (auto action : interpreter.actionsMatchingEverything())
+        for (auto action : interpreter.rootActions().withoutFlags)
             result.add(action);
         return result;
     }
@@ -268,7 +268,7 @@ int main()
     trigger.urlFilterAlternatives = { "second"_s, "third"_s };
     trigger.urlConditionGroups = *groups;
     trigger.flags = static_cast<ResourceFlags>(ActionCondition::Conjunction) | urlConditionRequirements(*groups);
-    auto copy = trigger.isolatedCopy();
+    auto copy = trigger;
     trigger.urlFilterAlternatives[0] = "changed"_s;
     trigger.urlConditionGroups[0].urls[0] = "changed"_s;
     check(copy.urlFilterAlternatives[0] == "second"_s && copy.urlConditionGroups[0].urls[0] == "^https://allowed\\.test/"_s,

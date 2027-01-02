@@ -1,5 +1,5 @@
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabsHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabsHaiku.cpp
-index 2ba31a9ff24bc264a1d500996c11caca1ec9a3c8..b184409040ddaf4a97df2539bfd1760ce7d79f25 100644
+index 4d39dceb8681c4260ca0837816d677113dbe7e6a..730c0c47f89161dbf5dd662e6ac5e00a9245f8f4 100644
 --- a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabsHaiku.cpp
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPITabsHaiku.cpp
 @@ -62,12 +62,19 @@
@@ -54,6 +54,6 @@ index 2ba31a9ff24bc264a1d500996c11caca1ec9a3c8..b184409040ddaf4a97df2539bfd1760c
 +            dataURL = makeString("data:"_s, imageFormat == WebExtensionTab::ImageFormat::JPEG ? "image/jpeg"_s : "image/png"_s, ";base64,"_s, base64);
 +        }
 +#endif
-         RunLoop::mainSingleton().dispatch([dataURL = WTF::move(dataURL).isolatedCopy(), completionHandler = WTF::move(completionHandler)]() mutable {
+         RunLoop::mainSingleton().dispatch([dataURL = WTF::move(dataURL), completionHandler = WTF::move(completionHandler)]() mutable {
              if (dataURL.isEmpty()) {
                  completionHandler(toWebExtensionError(apiName, nullString(), "the picture could not be encoded"_s));

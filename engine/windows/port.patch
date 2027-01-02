@@ -1,5 +1,5 @@
 diff --git a/Source/JavaScriptCore/runtime/Options.cpp b/Source/JavaScriptCore/runtime/Options.cpp
-index 1b8e7c4b1b..2145b97c40 100644
+index 1f71bc8dc7..825dd872f6 100644
 --- a/Source/JavaScriptCore/runtime/Options.cpp
 +++ b/Source/JavaScriptCore/runtime/Options.cpp
 @@ -590,4 +590,15 @@ static void overrideDefaults()
@@ -341,7 +341,7 @@ index b51e97f817..693b53a17b 100644
  }
 diff --git a/Source/WTF/wtf/win/SummitPGOWriter.h b/Source/WTF/wtf/win/SummitPGOWriter.h
 new file mode 100644
-index 0000000000..70c1053217
+index 0000000000..1066cdb7ac
 --- /dev/null
 +++ b/Source/WTF/wtf/win/SummitPGOWriter.h
 @@ -0,0 +1,84 @@
@@ -520,7 +520,7 @@ index 50f93b2e5b..9cc1e6bfab 100644
      return *s_threadHolder.thread;
  }
 diff --git a/Source/WebCore/Modules/mediasource/MediaSource.cpp b/Source/WebCore/Modules/mediasource/MediaSource.cpp
-index 25b63df3a0..0460151d82 100644
+index b6cfb5df33..7e0c0cdd64 100644
 --- a/Source/WebCore/Modules/mediasource/MediaSource.cpp
 +++ b/Source/WebCore/Modules/mediasource/MediaSource.cpp
 @@ -38,4 +38,7 @@
@@ -531,7 +531,7 @@ index 25b63df3a0..0460151d82 100644
 +#endif
  #include "MediaSourceTypeSupportedCache.h"
  #include "ContextDestructionObserverInlines.h"
-@@ -861,4 +864,7 @@ ExceptionOr<void> MediaSource::removeSourceBuffer(SourceBuffer& buffer)
+@@ -862,4 +865,7 @@ ExceptionOr<void> MediaSource::removeSourceBuffer(SourceBuffer& buffer)
  void MediaSource::removeSourceBufferWithOptionalDestruction(SourceBuffer& buffer, bool withDestruction)
  {
 +#if USE(SUMMIT) && OS(WINDOWS)
@@ -539,7 +539,7 @@ index 25b63df3a0..0460151d82 100644
 +#endif
      ASSERT(scriptExecutionContext());
      if (!scriptExecutionContext()->activeDOMObjectsAreStopped()) {
-@@ -1033,4 +1039,14 @@ void MediaSource::removeSourceBufferWithOptionalDestruction(SourceBuffer& buffer
+@@ -1034,4 +1040,14 @@ void MediaSource::removeSourceBufferWithOptionalDestruction(SourceBuffer& buffer
  bool MediaSource::isTypeSupported(ScriptExecutionContext& context, const String& type)
  {
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -555,7 +555,7 @@ index 25b63df3a0..0460151d82 100644
      Vector<MIMEType> mediaContentTypesRequiringHardwareSupport;
      if (RefPtr document = dynamicDowncast<Document>(context))
 diff --git a/Source/WebCore/PlatformWin.cmake b/Source/WebCore/PlatformWin.cmake
-index bf361cb30d..2f2cd04967 100644
+index bdcb5da7c0..ec616ac06c 100644
 --- a/Source/WebCore/PlatformWin.cmake
 +++ b/Source/WebCore/PlatformWin.cmake
 @@ -3,4 +3,12 @@ add_definitions(/bigobj -D__STDC_CONSTANT_MACROS)
@@ -571,7 +571,7 @@ index bf361cb30d..2f2cd04967 100644
 +endif ()
  include(platform/ImageDecoders.cmake)
  include(platform/OpenSSL.cmake)
-@@ -245,2 +253,6 @@ if (USE_SKIA)
+@@ -251,2 +259,6 @@ if (USE_SKIA)
      list(APPEND WebCore_PRIVATE_LIBRARIES ${SHARPYUV_LIBS})
  endif ()
 +
@@ -579,7 +579,7 @@ index bf361cb30d..2f2cd04967 100644
 +    include("${SUMMIT_WINDOWS_PORT}/WebCore.cmake")
 +endif ()
 diff --git a/Source/WebCore/bindings/js/CachedScriptSourceProvider.h b/Source/WebCore/bindings/js/CachedScriptSourceProvider.h
-index e46a793536..7352d49d5d 100644
+index b654a78198..66a1df6715 100644
 --- a/Source/WebCore/bindings/js/CachedScriptSourceProvider.h
 +++ b/Source/WebCore/bindings/js/CachedScriptSourceProvider.h
 @@ -31,5 +31,5 @@
@@ -611,39 +611,21 @@ index e46a793536..7352d49d5d 100644
      struct PendingFunctionsHaiku;
      struct BytecodeCacheKeyHaiku {
 diff --git a/Source/WebCore/dom/ScriptExecutionContext.cpp b/Source/WebCore/dom/ScriptExecutionContext.cpp
-index 7ef2920095..e3465026e0 100644
+index e0e01f9e63..c9c0efca00 100644
 --- a/Source/WebCore/dom/ScriptExecutionContext.cpp
 +++ b/Source/WebCore/dom/ScriptExecutionContext.cpp
-@@ -1146,4 +1146,5 @@ void noteFingerprintingReadSummit(ScriptExecutionContext& context, ASCIILiteral
+@@ -1148,4 +1148,5 @@ void noteFingerprintingReadSummit(ScriptExecutionContext& context, ASCIILiteral
      if (!ledger.told.add(makeString(surface, ' ', scriptURL.host())).isNewEntry)
          return;
 +#if ENABLE(CONTENT_EXTENSIONS)
      ContentRuleListResults results;
      results.summary.hasNotifications = true;
-@@ -1152,4 +1153,5 @@ void noteFingerprintingReadSummit(ScriptExecutionContext& context, ASCIILiteral
+@@ -1154,4 +1155,5 @@ void noteFingerprintingReadSummit(ScriptExecutionContext& context, ASCIILiteral
      results.results.append({ "summit-fingerprinting"_s, WTF::move(result) });
      page->chrome().client().contentRuleListNotification(scriptURL, results);
 +#endif
  }
  #endif
-diff --git a/Source/WebCore/layout/formattingContexts/inline/text/TextUtil.cpp b/Source/WebCore/layout/formattingContexts/inline/text/TextUtil.cpp
-index 1755cd7258..9d3568ad08 100644
---- a/Source/WebCore/layout/formattingContexts/inline/text/TextUtil.cpp
-+++ b/Source/WebCore/layout/formattingContexts/inline/text/TextUtil.cpp
-@@ -53,5 +53,5 @@
- #include <wtf/text/TextBreakIterator.h>
- 
--#if PLATFORM(HAIKU) && USE(SKIA)
-+#if USE(SUMMIT) && USE(SKIA) && !PLATFORM(GTK) && !PLATFORM(WPE)
- namespace WebCore {
- // In FontCascade.cpp.
-@@ -899,5 +899,5 @@ bool TextUtil::canUseSimplifiedTextMeasuring(StringView textContent, const FontC
-     auto run = TextRun { textContent };
-     run.setCharacterScanForCodePath(false);
--#if PLATFORM(HAIKU) && USE(SKIA)
-+#if USE(SUMMIT) && USE(SKIA) && !PLATFORM(GTK) && !PLATFORM(WPE)
-     // Kerning alone does not rule simplified measuring out; see FontCascade.cpp.
-     if (summitCodePathForSimplifiedMeasuring(fontCascade, run) != FontCascade::CodePath::Simple)
 diff --git a/Source/WebCore/loader/CookieJar.cpp b/Source/WebCore/loader/CookieJar.cpp
 index 83314822bb..209e50c2fc 100644
 --- a/Source/WebCore/loader/CookieJar.cpp
@@ -702,10 +684,10 @@ index f565929fd5..0bf74d23bd 100644
      , m_action(WTF::move(action))
      , m_originalInterval(interval)
 diff --git a/Source/WebCore/page/EventHandler.cpp b/Source/WebCore/page/EventHandler.cpp
-index 75c036ae51..cf414f63ae 100644
+index e0a4662512..4320326fd1 100644
 --- a/Source/WebCore/page/EventHandler.cpp
 +++ b/Source/WebCore/page/EventHandler.cpp
-@@ -252,4 +252,10 @@ NODELETE static UserGestureType userGestureTypeForPlatformEvent(const PlatformKe
+@@ -255,4 +255,10 @@ NODELETE static UserGestureType userGestureTypeForPlatformEvent(const PlatformKe
      if (keyEvent.windowsVirtualKeyCode() == VK_ESCAPE)
          return UserGestureType::EscapeKey;
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -798,17 +780,6 @@ index f90752ae05..af036dd334 100644
  
 -#endif // ENABLE(WEB_AUDIO) && PLATFORM(HAIKU)
 +#endif // ENABLE(WEB_AUDIO) && (PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WIN)))
-diff --git a/Source/WebCore/platform/graphics/FontCascade.cpp b/Source/WebCore/platform/graphics/FontCascade.cpp
-index cbeb8dc399..769fae6794 100644
---- a/Source/WebCore/platform/graphics/FontCascade.cpp
-+++ b/Source/WebCore/platform/graphics/FontCascade.cpp
-@@ -401,5 +401,5 @@ float FontCascade::width(CodePath codePathToUse, const TextRun& run, GlyphOverfl
- }
- 
--#if PLATFORM(HAIKU) && USE(SKIA)
-+#if USE(SUMMIT) && USE(SKIA) && !PLATFORM(GTK) && !PLATFORM(WPE)
- // Haiku's Skia build shapes text with HarfBuzz, as GTK and WPE do, but it does not
- // define USE(FONT_VARIANT_VIA_FEATURES). So codePath() calls every run longer than
 diff --git a/Source/WebCore/platform/graphics/IntSize.h b/Source/WebCore/platform/graphics/IntSize.h
 index 75908125e8..bb3c232c48 100644
 --- a/Source/WebCore/platform/graphics/IntSize.h
@@ -828,7 +799,7 @@ index 75908125e8..bb3c232c48 100644
      explicit IntSize(const BSize&);
      operator BSize() const;
 diff --git a/Source/WebCore/platform/graphics/MediaPlayer.cpp b/Source/WebCore/platform/graphics/MediaPlayer.cpp
-index 87a5a37c28..0b0cac2139 100644
+index 56e2ab8b3d..f2a812cc64 100644
 --- a/Source/WebCore/platform/graphics/MediaPlayer.cpp
 +++ b/Source/WebCore/platform/graphics/MediaPlayer.cpp
 @@ -118,4 +118,7 @@
@@ -847,7 +818,7 @@ index 87a5a37c28..0b0cac2139 100644
 -#endif
  #if ENABLE(MEDIA_STREAM)
  #include "MediaPlayerPrivateMediaStreamHaiku.h"
-@@ -384,9 +384,9 @@ static void buildMediaEnginesVector() WTF_REQUIRES_LOCK(mediaEngineVectorLock)
+@@ -392,9 +392,9 @@ static void buildMediaEnginesVector() WTF_REQUIRES_LOCK(mediaEngineVectorLock)
  #endif
  
 -#if PLATFORM(HAIKU)
@@ -886,10 +857,10 @@ index 46d216769a..5b3b6039f2 100644
  
      NODELETE MediaPlayer::ReadyState mediaPlayerReadyState() const;
 diff --git a/Source/WebCore/platform/graphics/PlatformDisplay.cpp b/Source/WebCore/platform/graphics/PlatformDisplay.cpp
-index cd38242cb7..caf5d0c4e8 100644
+index c0ef26f3c0..0396044855 100644
 --- a/Source/WebCore/platform/graphics/PlatformDisplay.cpp
 +++ b/Source/WebCore/platform/graphics/PlatformDisplay.cpp
-@@ -48,8 +48,22 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(PlatformDisplay);
+@@ -57,8 +57,22 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(PlatformDisplay);
  
  #if PLATFORM(WIN)
 +#if USE(SUMMIT)
@@ -914,10 +885,10 @@ index cd38242cb7..caf5d0c4e8 100644
      return *display;
  }
 diff --git a/Source/WebCore/platform/graphics/PlatformDisplay.h b/Source/WebCore/platform/graphics/PlatformDisplay.h
-index 65e0c1c970..0d49ab8b51 100644
+index 37af9abc80..4dbf7381c9 100644
 --- a/Source/WebCore/platform/graphics/PlatformDisplay.h
 +++ b/Source/WebCore/platform/graphics/PlatformDisplay.h
-@@ -68,4 +68,6 @@ public:
+@@ -71,4 +71,6 @@ public:
      WEBCORE_EXPORT static PlatformDisplay* sharedDisplayIfExists();
      WEBCORE_EXPORT static void destroySharedDisplay();
 +#elif USE(SUMMIT)
@@ -963,10 +934,10 @@ index 0e9634e73c..a22409ba6a 100644
  #endif
  #if !PLATFORM(PLAYSTATION)
 diff --git a/Source/WebCore/platform/graphics/egl/GLContext.cpp b/Source/WebCore/platform/graphics/egl/GLContext.cpp
-index 35182579f4..391bb15895 100644
+index 9b86162118..ff2dde3756 100644
 --- a/Source/WebCore/platform/graphics/egl/GLContext.cpp
 +++ b/Source/WebCore/platform/graphics/egl/GLContext.cpp
-@@ -46,5 +46,5 @@ const char* GLContext::errorString(int statusCode)
+@@ -47,5 +47,5 @@ const char* GLContext::errorString(int statusCode)
  {
      static_assert(sizeof(int) >= sizeof(EGLint), "EGLint must not be wider than int");
 -#if USE(SUMMIT)
@@ -974,7 +945,7 @@ index 35182579f4..391bb15895 100644
      static_assert(std::is_same_v<GLNativeWindowType, unsigned long>, "GLContext.h declares GLNativeWindowType as unsigned long for ANGLE's translation units");
  #endif
 diff --git a/Source/WebCore/platform/graphics/egl/GLContext.h b/Source/WebCore/platform/graphics/egl/GLContext.h
-index 9eb49be962..968a230e58 100644
+index 7424525e0b..9f8de0c291 100644
 --- a/Source/WebCore/platform/graphics/egl/GLContext.h
 +++ b/Source/WebCore/platform/graphics/egl/GLContext.h
 @@ -27,5 +27,5 @@
@@ -985,7 +956,7 @@ index 9eb49be962..968a230e58 100644
  // ANGLE's EGL headers came first (WebGL's translation units, as on GTK and
  // WPE), and epoxy's cannot follow them. Mesa's Haiku EGL platform declares
 diff --git a/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp b/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
-index 0374c93615..86c1818bc9 100644
+index 434ae1db01..7085cdd2b7 100644
 --- a/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
 +++ b/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
 @@ -479,5 +479,4 @@ bool GraphicsContextGLEGL::platformInitializeContext()
@@ -1018,11 +989,11 @@ index 0374c93615..86c1818bc9 100644
      if (!isMainThread() && !isWebGLThreadSummit() && !m_nativeSharingContextHaiku) {
          // Worker OffscreenCanvas publishes CPU snapshots/ImageBitmaps. It has
 diff --git a/Source/WebCore/platform/graphics/haiku/DashResourceLoaderHaiku.cpp b/Source/WebCore/platform/graphics/haiku/DashResourceLoaderHaiku.cpp
-index ca5f86db29..c0803fae67 100644
+index ef649a66de..47469f8b74 100644
 --- a/Source/WebCore/platform/graphics/haiku/DashResourceLoaderHaiku.cpp
 +++ b/Source/WebCore/platform/graphics/haiku/DashResourceLoaderHaiku.cpp
 @@ -19,6 +19,16 @@ static bool dashNetworkURL(const URL& url)
-     return url.isValid() && url.protocolIsInHTTPFamily() && WTF::isEmpty(url.user()) && WTF::isEmpty(url.password());
+     return url.isValid() && url.protocolIsInHTTPFamily() && !url.hasCredentials();
  }
 +#if USE(SUMMIT) && PLATFORM(WIN)
 +static bool fileMediaURL(const URL& url)
@@ -1088,7 +1059,7 @@ index ca5f86db29..c0803fae67 100644
 +    auto client = DashResourceClientHaiku::create(input.range, limit,
          [weakThis = WeakPtr { *this }](const URL& url, bool passedCORS, bool opaque) {
              if (RefPtr loader = weakThis.get()) {
-@@ -123,5 +161,15 @@ void DashResourceLoaderHaiku::request(uint64_t identifier, const SummitDASH::Res
+@@ -127,5 +165,15 @@ void DashResourceLoaderHaiku::request(uint64_t identifier, const SummitDASH::Res
          }, [weakThis = WeakPtr { *this }, identifier](bool success, auto&& data, auto&& url, double elapsed) {
          if (RefPtr protectedThis = weakThis.get()) protectedThis->completed(identifier, success, WTF::move(data), WTF::move(url), elapsed);
 -    }));
@@ -1106,7 +1077,7 @@ index ca5f86db29..c0803fae67 100644
  }
  bool DashResourceLoaderHaiku::isCrossOrigin(const SecurityOrigin& origin) const
 diff --git a/Source/WebCore/platform/graphics/haiku/DashResourceLoaderHaiku.h b/Source/WebCore/platform/graphics/haiku/DashResourceLoaderHaiku.h
-index e298c0cca4..e602f37f90 100644
+index e08d8096f7..d759da22f2 100644
 --- a/Source/WebCore/platform/graphics/haiku/DashResourceLoaderHaiku.h
 +++ b/Source/WebCore/platform/graphics/haiku/DashResourceLoaderHaiku.h
 @@ -23,4 +23,12 @@ public:
@@ -1122,7 +1093,7 @@ index e298c0cca4..e602f37f90 100644
 +
      bool isCrossOrigin(const SecurityOrigin&) const;
      bool hasInsecureResource() const { return m_hasInsecureResource; }
-@@ -32,4 +40,9 @@ private:
+@@ -34,4 +42,9 @@ private:
      HashMap<uint64_t, RefPtr<PlatformMediaResource>> m_resources;
      HashSet<SecurityOriginData> m_nonCORSOrigins;
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1133,7 +1104,7 @@ index e298c0cca4..e602f37f90 100644
      bool m_hasOpaqueResponse { false };
      bool m_hasInsecureResource { false };
 diff --git a/Source/WebCore/platform/graphics/haiku/FragmentedMP4ParserHaiku.cpp b/Source/WebCore/platform/graphics/haiku/FragmentedMP4ParserHaiku.cpp
-index a926c13a5f..42ab41217a 100644
+index e2142697ee..723c45061d 100644
 --- a/Source/WebCore/platform/graphics/haiku/FragmentedMP4ParserHaiku.cpp
 +++ b/Source/WebCore/platform/graphics/haiku/FragmentedMP4ParserHaiku.cpp
 @@ -16,5 +16,11 @@
@@ -1226,7 +1197,7 @@ index 412d1358ca..138cb5314b 100644
      }
  };
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
-index 40767df549..1127be5eeb 100644
+index 29157aec15..36dd66267d 100644
 --- a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
 @@ -23,5 +23,13 @@
@@ -1331,7 +1302,7 @@ index 40767df549..1127be5eeb 100644
 +#if PLATFORM(HAIKU)
  class HaikuMSEVideoRenderer {
      WTF_MAKE_NONCOPYABLE(HaikuMSEVideoRenderer);
-@@ -2324,4 +2365,8 @@ private:
+@@ -2334,4 +2375,8 @@ private:
  };
  
 +#elif USE(SUMMIT) && PLATFORM(WIN)
@@ -1340,14 +1311,14 @@ index 40767df549..1127be5eeb 100644
 +
  // #pragma mark - Engine registration
  
-@@ -2345,5 +2390,5 @@ static const HashSet<String>& mseTypes()
+@@ -2355,5 +2400,5 @@ static const HashSet<String>& mseTypes()
      static NeverDestroyed types = [] {
          HashSet<String> result { "video/mp4"_s, "audio/mp4"_s, "audio/aac"_s, "audio/mpeg"_s
 -#if USE(LIBWEBRTC)
 +#if USE(LIBWEBRTC) || (USE(SUMMIT) && PLATFORM(WIN))
              , "video/webm"_s, "audio/webm"_s
  #endif
-@@ -2376,7 +2421,24 @@ static bool isHLSType(const String& container)
+@@ -2386,7 +2431,24 @@ static bool isHLSType(const String& container)
  }
  
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1372,7 +1343,7 @@ index 40767df549..1127be5eeb 100644
 +
      types.add("application/dash+xml"_s);
      if (nativeHLSInMSEPlayerHaiku()) {
-@@ -2415,6 +2477,10 @@ static bool declinesVideoCodecHaiku(StringView codec)
+@@ -2425,6 +2487,10 @@ static bool declinesVideoCodecHaiku(StringView codec)
      if (!declinesSoftwareOnlyVideoCodecsHaiku())
          return false;
 +#if PLATFORM(HAIKU)
@@ -1383,7 +1354,7 @@ index 40767df549..1127be5eeb 100644
 +#endif
      return true;
  }
-@@ -2437,4 +2503,8 @@ static bool isSupportedCodec(StringView codec, bool audioOnly)
+@@ -2447,4 +2513,8 @@ static bool isSupportedCodec(StringView codec, bool audioOnly)
  static bool isSupportedMP4Codec(StringView codec, bool audioOnly)
  {
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1392,7 +1363,7 @@ index 40767df549..1127be5eeb 100644
 +#endif
      if (isSupportedCodec(codec, audioOnly) || codec == "ac-3"_s || codec == "ec-3"_s)
          return true;
-@@ -2465,5 +2535,9 @@ static double maxVideoFrameRateHaiku()
+@@ -2475,5 +2545,9 @@ static double maxVideoFrameRateHaiku()
          if (const char* value = getenv("SUMMIT_MEDIA_MAX_FRAMERATE"))
              return std::atof(value);
 +#if PLATFORM(HAIKU)
@@ -1402,7 +1373,7 @@ index 40767df549..1127be5eeb 100644
 +#endif
      }();
      return rate;
-@@ -2485,4 +2559,21 @@ MediaPlayer::SupportsType MediaPlayerPrivateHaikuMSE::supportsType(const MediaEn
+@@ -2495,4 +2569,21 @@ MediaPlayer::SupportsType MediaPlayerPrivateHaikuMSE::supportsType(const MediaEn
          return parameters.type->codecs().isEmpty() ? MediaPlayer::SupportsType::MayBeSupported : MediaPlayer::SupportsType::IsSupported;
      }
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1424,7 +1395,7 @@ index 40767df549..1127be5eeb 100644
 +#endif
      if (parameters.platformType != PlatformMediaDecodingType::MediaSource)
          return MediaPlayer::SupportsType::IsNotSupported;
-@@ -2492,5 +2583,20 @@ MediaPlayer::SupportsType MediaPlayerPrivateHaikuMSE::supportsType(const MediaEn
+@@ -2502,5 +2593,20 @@ MediaPlayer::SupportsType MediaPlayerPrivateHaikuMSE::supportsType(const MediaEn
      if (!mseTypes().contains(container))
          return MediaPlayer::SupportsType::IsNotSupported;
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1445,14 +1416,14 @@ index 40767df549..1127be5eeb 100644
 +#endif
      // These byte-stream registrations identify the codec in their MIME
      // type and explicitly prohibit a codecs parameter.
-@@ -2516,5 +2622,5 @@ MediaPlayer::SupportsType MediaPlayerPrivateHaikuMSE::supportsType(const MediaEn
+@@ -2526,5 +2632,5 @@ MediaPlayer::SupportsType MediaPlayerPrivateHaikuMSE::supportsType(const MediaEn
          return MediaPlayer::SupportsType::IsSupported;
      }
 -#if USE(LIBWEBRTC)
 +#if USE(LIBWEBRTC) || (USE(SUMMIT) && PLATFORM(WIN))
      if (container == "video/webm"_s || container == "audio/webm"_s) {
          for (auto& codec : codecs) {
-@@ -2535,4 +2641,8 @@ MediaPlayer::SupportsType MediaPlayerPrivateHaikuMSE::supportsType(const MediaEn
+@@ -2545,4 +2651,8 @@ MediaPlayer::SupportsType MediaPlayerPrivateHaikuMSE::supportsType(const MediaEn
  #endif
      for (auto& codec : codecs) {
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1461,7 +1432,7 @@ index 40767df549..1127be5eeb 100644
 +#endif
          if (!isSupportedMP4Codec(codec, audioOnly))
              return MediaPlayer::SupportsType::IsNotSupported;
-@@ -2654,4 +2764,7 @@ HaikuMSEAudioRenderer& MediaPlayerPrivateHaikuMSE::audioRenderer()
+@@ -2667,4 +2777,7 @@ HaikuMSEAudioRenderer& MediaPlayerPrivateHaikuMSE::audioRenderer()
          m_audioRenderer->setVolume(m_volume);
          m_audioRenderer->setMuted(m_muted);
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1469,14 +1440,14 @@ index 40767df549..1127be5eeb 100644
 +#endif
          m_audioRenderer->setPlaying(m_clock.isRunning());
      }
-@@ -2684,5 +2797,5 @@ private:
+@@ -2697,5 +2810,5 @@ private:
      SummitMPEGTS::Parser m_parser;
  };
 -#if USE(LIBWEBRTC)
 +#if USE(LIBWEBRTC) || (USE(SUMMIT) && PLATFORM(WIN))
  class WebMSegmentParserHaiku final : public SummitDASH::SegmentParser {
  public:
-@@ -2718,9 +2831,24 @@ void MediaPlayerPrivateHaikuMSE::load(const String& source)
+@@ -2731,9 +2844,24 @@ void MediaPlayerPrivateHaikuMSE::load(const String& source)
          RefPtr self = weakThis.get();
          if (!self || !self->m_dash) return;
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1502,14 +1473,14 @@ index 40767df549..1127be5eeb 100644
 +    };
      hooks.cancel = [this](uint64_t id) { if (m_dashLoader) m_dashLoader->cancel(id); };
      hooks.supports = [](const SummitDASH::Representation& representation) {
-@@ -2744,5 +2872,5 @@ void MediaPlayerPrivateHaikuMSE::load(const String& source)
+@@ -2757,5 +2885,5 @@ void MediaPlayerPrivateHaikuMSE::load(const String& source)
          if (container == SummitDASH::Container::MPEG2TS && SummitMPEGTS::Parser::available())
              return std::make_unique<TSSegmentParserHaiku>();
 -#if USE(LIBWEBRTC)
 +#if USE(LIBWEBRTC) || (USE(SUMMIT) && PLATFORM(WIN))
          if (container == SummitDASH::Container::WebM)
              return std::make_unique<WebMSegmentParserHaiku>();
-@@ -2751,4 +2879,8 @@ void MediaPlayerPrivateHaikuMSE::load(const String& source)
+@@ -2764,4 +2892,8 @@ void MediaPlayerPrivateHaikuMSE::load(const String& source)
      };
      hooks.canEnqueue = [this](unsigned track) {
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1518,7 +1489,7 @@ index 40767df549..1127be5eeb 100644
 +#endif
          bool notifyWhenReady = m_paused || !rate();
          return track ? audioRenderer().isReadyForMore(notifyWhenReady) : videoRenderer().isReadyForMore(notifyWhenReady);
-@@ -2769,5 +2901,17 @@ void MediaPlayerPrivateHaikuMSE::load(const String& source)
+@@ -2785,5 +2917,17 @@ void MediaPlayerPrivateHaikuMSE::load(const String& source)
          dashChanged();
      };
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1536,7 +1507,7 @@ index 40767df549..1127be5eeb 100644
 +#endif
      setNetworkState(MediaPlayer::NetworkState::Loading);
      m_dash->start(makeUTF8CString(source).legacyCStringPointer(), WallTime::now().secondsSinceEpoch().value(), MonotonicTime::now().secondsSinceEpoch().value());
-@@ -2826,5 +2970,14 @@ void MediaPlayerPrivateHaikuMSE::dashChanged()
+@@ -2842,5 +2986,14 @@ void MediaPlayerPrivateHaikuMSE::dashChanged()
      if (m_dash->hasMetadata() && !m_dash->isStopped()) {
          ready = MediaPlayer::ReadyState::HaveMetadata;
 -        if (m_dash->hasCurrentData() && (!hasVideo() || (m_videoRenderer && m_videoRenderer->hasFrameSinceFlush()))) {
@@ -1552,7 +1523,7 @@ index 40767df549..1127be5eeb 100644
 +        if (m_dash->hasCurrentData() && (!hasVideo() || haveFrame)) {
              auto available = m_dash->bufferedEnd() - currentTime().toDouble();
              ready = m_dash->hasEnded() || available >= 3 ? MediaPlayer::ReadyState::HaveEnoughData
-@@ -2844,10 +2997,39 @@ void MediaPlayerPrivateHaikuMSE::dashChanged()
+@@ -2860,10 +3013,39 @@ void MediaPlayerPrivateHaikuMSE::dashChanged()
      }
      if (m_dash->hasEnded()) setNetworkState(MediaPlayer::NetworkState::Loaded);
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1593,7 +1564,7 @@ index 40767df549..1127be5eeb 100644
 +#endif
      if (m_dash) { cancelLoad(); m_dash = nullptr; m_dashLoader = nullptr; }
      if (RefPtr mediaSourcePrivate = dynamicDowncast<MediaSourcePrivateHaiku>(client.mediaSourcePrivate())) {
-@@ -2883,4 +3065,8 @@ void MediaPlayerPrivateHaikuMSE::play()
+@@ -2899,4 +3081,8 @@ void MediaPlayerPrivateHaikuMSE::play()
      MSE_TRACE("play at %.3f\n", currentTime().toDouble());
      m_paused = false;
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1602,7 +1573,7 @@ index 40767df549..1127be5eeb 100644
 +#endif
      updatePlaybackState();
  #if USE(SUMMIT)
-@@ -2978,4 +3164,12 @@ Ref<MediaTimePromise> MediaPlayerPrivateHaikuMSE::seekToTarget(const SeekTarget&
+@@ -2994,4 +3180,12 @@ Ref<MediaTimePromise> MediaPlayerPrivateHaikuMSE::seekToTarget(const SeekTarget&
          previous->reject(PlatformMediaError::Cancelled);
      m_pendingSeek = target;
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1615,7 +1586,7 @@ index 40767df549..1127be5eeb 100644
 +#endif
      ++m_seekGeneration;
      m_seekPromise.emplace(PlatformMediaError::Cancelled);
-@@ -3065,4 +3259,32 @@ void MediaPlayerPrivateHaikuMSE::setPageIsVisible(bool visible)
+@@ -3081,4 +3275,32 @@ void MediaPlayerPrivateHaikuMSE::setPageIsVisible(bool visible)
  }
  
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1648,7 +1619,7 @@ index 40767df549..1127be5eeb 100644
 +
  void MediaPlayerPrivateHaikuMSE::hiddenVideoTimerFiredHaiku()
  {
-@@ -3079,4 +3301,11 @@ void MediaPlayerPrivateHaikuMSE::hiddenVideoTimerFiredHaiku()
+@@ -3095,4 +3317,11 @@ void MediaPlayerPrivateHaikuMSE::hiddenVideoTimerFiredHaiku()
  #endif
      auto now = MonotonicTime::now();
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1660,7 +1631,7 @@ index 40767df549..1127be5eeb 100644
 +#endif
      if (m_dash || !m_mediaSourcePrivate || m_paused || !hasVideo() || !hasAudio()
          || now - m_hiddenSinceHaiku < 5_s || now - m_lastFrameRequestHaiku < 3_s)
-@@ -3090,8 +3319,18 @@ void MediaPlayerPrivateHaikuMSE::resumeHiddenVideoHaiku()
+@@ -3106,8 +3335,18 @@ void MediaPlayerPrivateHaikuMSE::resumeHiddenVideoHaiku()
      if (!m_videoRenderer || !m_videoRenderer->isSuspendedHaiku())
          return;
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1679,7 +1650,7 @@ index 40767df549..1127be5eeb 100644
 +#endif
      if (RefPtr mediaSource = m_mediaSourcePrivate) {
          for (auto& buffer : mediaSource->sourceBuffers()) {
-@@ -3119,4 +3358,13 @@ void MediaPlayerPrivateHaikuMSE::resolveSeekWhenShown(MediaTime seekTime, unsign
+@@ -3135,4 +3374,13 @@ void MediaPlayerPrivateHaikuMSE::resolveSeekWhenShown(MediaTime seekTime, unsign
  }
  
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1693,7 +1664,7 @@ index 40767df549..1127be5eeb 100644
 +
  void MediaPlayerPrivateHaikuMSE::setVolume(float volume)
  {
-@@ -3135,5 +3383,13 @@ void MediaPlayerPrivateHaikuMSE::setMuted(bool muted)
+@@ -3151,5 +3399,13 @@ void MediaPlayerPrivateHaikuMSE::setMuted(bool muted)
  MediaPlayer::ReadyState MediaPlayerPrivateHaikuMSE::readyState() const
  {
 -    return m_dash ? m_dashReadyState : m_mediaSourcePrivate ? m_mediaSourcePrivate->mediaPlayerReadyState() : MediaPlayer::ReadyState::HaveNothing;
@@ -1708,7 +1679,7 @@ index 40767df549..1127be5eeb 100644
 +    return state;
  }
  
-@@ -3217,4 +3473,12 @@ void MediaPlayerPrivateHaikuMSE::setNetworkState(MediaPlayer::NetworkState state
+@@ -3233,4 +3489,12 @@ void MediaPlayerPrivateHaikuMSE::setNetworkState(MediaPlayer::NetworkState state
  }
  
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1721,7 +1692,7 @@ index 40767df549..1127be5eeb 100644
 +
  void MediaPlayerPrivateHaikuMSE::updatePlaybackState()
  {
-@@ -3233,4 +3497,7 @@ void MediaPlayerPrivateHaikuMSE::updatePlaybackState()
+@@ -3249,4 +3513,7 @@ void MediaPlayerPrivateHaikuMSE::updatePlaybackState()
      // the DOM ended event. An open MSE at its buffered edge is only stalled.
      bool reachedEnd = atDurationEnd && (m_dash ? m_dash->hasEnded() : mediaSource && mediaSource->isEnded());
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1729,7 +1700,7 @@ index 40767df549..1127be5eeb 100644
 +#endif
      bool announceEnd = reachedEnd && !m_reachedEnd;
      m_reachedEnd = reachedEnd;
-@@ -3246,8 +3513,20 @@ void MediaPlayerPrivateHaikuMSE::updatePlaybackState()
+@@ -3262,8 +3529,20 @@ void MediaPlayerPrivateHaikuMSE::updatePlaybackState()
              // is dropped. Give up waiting after a second in case no decoder
              // can be made for the video.
 -            if (run && hasVideo() && (!m_videoRenderer || (!m_videoRenderer->hasFrameSinceFlush() && !m_videoRenderer->isSuspendedHaiku()))) {
@@ -1752,7 +1723,7 @@ index 40767df549..1127be5eeb 100644
 +                if (MonotonicTime::now() - m_prerollStartedAt < maximumWait)
                      run = false;
              }
-@@ -3281,6 +3560,15 @@ void MediaPlayerPrivateHaikuMSE::updatePlaybackState()
+@@ -3297,6 +3576,15 @@ void MediaPlayerPrivateHaikuMSE::updatePlaybackState()
          }
      }
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1768,7 +1739,7 @@ index 40767df549..1127be5eeb 100644
 +#endif
      if (announceEnd) {
          if (RefPtr player = m_player.get())
-@@ -3316,4 +3604,11 @@ void MediaPlayerPrivateHaikuMSE::playbackTimerFired()
+@@ -3332,4 +3620,11 @@ void MediaPlayerPrivateHaikuMSE::playbackTimerFired()
  void MediaPlayerPrivateHaikuMSE::dashRendererReady()
  {
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1780,7 +1751,7 @@ index 40767df549..1127be5eeb 100644
 +
      if (m_dash)
          updatePlaybackState();
-@@ -3352,4 +3647,8 @@ void MediaPlayerPrivateHaikuMSE::videoFrameAvailable()
+@@ -3368,4 +3663,8 @@ void MediaPlayerPrivateHaikuMSE::videoFrameAvailable()
          MSE_TRACE("first video frame %dx%d at %.3f\n", size.width(), size.height(), currentTime().toDouble());
          player->firstVideoFrameAvailable();
 +#if USE(SUMMIT)
@@ -1789,7 +1760,7 @@ index 40767df549..1127be5eeb 100644
 +#endif
      }
  #if defined(HAIKU_MSE_COMPOSITED_VIDEO)
-@@ -3378,5 +3677,9 @@ void MediaPlayerPrivateHaikuMSE::paint(GraphicsContext& context, const FloatRect
+@@ -3394,5 +3693,9 @@ void MediaPlayerPrivateHaikuMSE::paint(GraphicsContext& context, const FloatRect
          return;
  #if USE(SKIA)
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1799,7 +1770,7 @@ index 40767df549..1127be5eeb 100644
 +#endif
      if (!image)
          return;
-@@ -3403,4 +3706,9 @@ RefPtr<NativeImage> MediaPlayerPrivateHaikuMSE::nativeImageForCurrentTime()
+@@ -3419,4 +3722,9 @@ RefPtr<NativeImage> MediaPlayerPrivateHaikuMSE::nativeImageForCurrentTime()
      if (image->uniqueID() == m_readerSourceID && m_readerImage)
          return m_readerImage;
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1809,13 +1780,13 @@ index 40767df549..1127be5eeb 100644
 +#else
      // With its alpha bytes set: decoders leave them undefined in B_RGB32,
      // and texImage2D copies them into the texture.
-@@ -3416,4 +3724,5 @@ RefPtr<NativeImage> MediaPlayerPrivateHaikuMSE::nativeImageForCurrentTime()
+@@ -3432,4 +3740,5 @@ RefPtr<NativeImage> MediaPlayerPrivateHaikuMSE::nativeImageForCurrentTime()
      m_readerSourceID = image->uniqueID();
      m_readerImage = NativeImage::create(SkImages::RasterFromData(info, WTF::move(pixels), source.rowBytes()));
 +#endif
      return m_readerImage;
  }
-@@ -3447,5 +3756,9 @@ String MediaPlayerPrivateHaikuMSE::engineDescription() const
+@@ -3463,5 +3772,9 @@ String MediaPlayerPrivateHaikuMSE::engineDescription() const
      // JSON for the browser's debugging tools (WebProcessDiagnosticsHaiku.cpp).
      auto object = JSON::Object::create();
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1825,28 +1796,28 @@ index 40767df549..1127be5eeb 100644
 +#endif
      auto size = naturalSize();
      object->setInteger("naturalWidth"_s, static_cast<int>(size.width()));
-@@ -3597,5 +3910,5 @@ void SourceBufferPrivateHaiku::configureParser(const MIMEType& type)
+@@ -3613,5 +3926,5 @@ void SourceBufferPrivateHaiku::configureParser(const MIMEType& type)
      } else
          m_mpegAudioParser = nullptr;
 -#if USE(LIBWEBRTC)
 +#if USE(LIBWEBRTC) || (USE(SUMMIT) && PLATFORM(WIN))
      if (container == "video/webm"_s || container == "audio/webm"_s) {
          m_webmParser = std::make_unique<SummitWebM::Parser>();
-@@ -3632,5 +3945,5 @@ Ref<MediaPromise> SourceBufferPrivateHaiku::appendInternal(Ref<SharedBuffer>&& d
+@@ -3648,5 +3961,5 @@ Ref<MediaPromise> SourceBufferPrivateHaiku::appendInternal(Ref<SharedBuffer>&& d
              } else if (m_mpegAudioParser)
                  ok = m_mpegAudioParser->append(segment.data(), segment.size());
 -#if USE(LIBWEBRTC)
 +#if USE(LIBWEBRTC) || (USE(SUMMIT) && PLATFORM(WIN))
              else if (m_webmParser)
                  ok = m_webmParser->append(segment.data(), segment.size());
-@@ -3644,5 +3957,5 @@ Ref<MediaPromise> SourceBufferPrivateHaiku::appendInternal(Ref<SharedBuffer>&& d
+@@ -3660,5 +3973,5 @@ Ref<MediaPromise> SourceBufferPrivateHaiku::appendInternal(Ref<SharedBuffer>&& d
          }
      });
 -#if USE(LIBWEBRTC)
 +#if USE(LIBWEBRTC) || (USE(SUMMIT) && PLATFORM(WIN))
      if (ok && m_webmParser)
          m_webmParser->flushPendingSamples();
-@@ -3653,4 +3966,8 @@ Ref<MediaPromise> SourceBufferPrivateHaiku::appendInternal(Ref<SharedBuffer>&& d
+@@ -3669,4 +3982,8 @@ Ref<MediaPromise> SourceBufferPrivateHaiku::appendInternal(Ref<SharedBuffer>&& d
          return MediaPromise::createAndReject(PlatformMediaError::ParsingError);
      }
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1855,7 +1826,7 @@ index 40767df549..1127be5eeb 100644
 +#endif
      return MediaPromise::createAndResolve();
  }
-@@ -3688,5 +4005,5 @@ void SourceBufferPrivateHaiku::resetParserStateInternal()
+@@ -3704,5 +4021,5 @@ void SourceBufferPrivateHaiku::resetParserStateInternal()
          if (m_mpegAudioParser)
              m_mpegAudioParser->reset();
 -#if USE(LIBWEBRTC)
@@ -1863,17 +1834,17 @@ index 40767df549..1127be5eeb 100644
          if (m_webmParser)
              m_webmParser->reset();
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h
-index 4e9503d96c..446724fb88 100644
+index 1da12bb9c5..fafe1b0bf3 100644
 --- a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h
-@@ -40,5 +40,5 @@
+@@ -43,5 +43,5 @@
  #include "MediaSourcePrivate.h"
  #include "SourceBufferPrivate.h"
 -#if USE(LIBWEBRTC)
 +#if USE(LIBWEBRTC) || (USE(SUMMIT) && PLATFORM(WIN))
  #include "WebMParserHaiku.h"
  #endif
-@@ -59,4 +59,7 @@ class BBitmap;
+@@ -62,4 +62,7 @@ class BBitmap;
  namespace WebCore {
  
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1881,7 +1852,7 @@ index 4e9503d96c..446724fb88 100644
 +#endif
  class MediaSourcePrivateHaiku;
  class HaikuMSEVideoRenderer;
-@@ -226,4 +229,7 @@ public:
+@@ -229,4 +232,7 @@ public:
      // Called on the main thread by the renderers.
      void videoFrameAvailable();
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1889,7 +1860,7 @@ index 4e9503d96c..446724fb88 100644
 +#endif
      void dashRendererReady();
      void decodingFailed();
-@@ -270,4 +276,8 @@ private:
+@@ -276,4 +282,8 @@ private:
      bool hasAudio() const final;
      void setPageIsVisible(bool) final;
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1898,7 +1869,7 @@ index 4e9503d96c..446724fb88 100644
 +#endif
      // A hidden page's video (#209).
      void hiddenVideoTimerFiredHaiku();
-@@ -286,4 +296,7 @@ private:
+@@ -292,4 +302,7 @@ private:
      void setVolume(float) final;
      void setMuted(bool) final;
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1906,7 +1877,7 @@ index 4e9503d96c..446724fb88 100644
 +#endif
      MediaPlayer::NetworkState networkState() const final { return m_networkState; }
      MediaPlayer::ReadyState readyState() const final;
-@@ -293,5 +306,11 @@ private:
+@@ -299,5 +312,11 @@ private:
      void mediaSourceHasRetrievedAllData() final;
      const PlatformTimeRanges& buffered() const final;
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1918,7 +1889,7 @@ index 4e9503d96c..446724fb88 100644
 +#endif
      void paint(GraphicsContext&, const FloatRect&) final;
  #if USE(SKIA)
-@@ -327,5 +346,9 @@ private:
+@@ -336,5 +355,9 @@ private:
      std::unique_ptr<HaikuMSEVideoRenderer> m_videoRenderer;
      std::unique_ptr<HaikuMSEAudioRenderer> m_audioRenderer;
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1928,7 +1899,7 @@ index 4e9503d96c..446724fb88 100644
 +#endif
      RefPtr<DashResourceLoaderHaiku> m_dashLoader;
      std::array<RefPtr<HaikuTrackConfiguration>, 2> m_dashConfigurations;
-@@ -357,4 +380,7 @@ private:
+@@ -366,4 +389,7 @@ private:
      float m_volume { 1 };
      bool m_muted { false };
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1936,7 +1907,7 @@ index 4e9503d96c..446724fb88 100644
 +#endif
      FloatSize m_naturalSize;
  };
-@@ -369,4 +395,8 @@ public:
+@@ -378,4 +404,8 @@ public:
      void setPlayer(MediaPlayerPrivateInterface*) final;
      RefPtr<MediaPlayerPrivateHaikuMSE> haikuPlayer() const { return m_player.get(); }
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1945,7 +1916,7 @@ index 4e9503d96c..446724fb88 100644
 +#endif
  
  private:
-@@ -378,4 +408,7 @@ private:
+@@ -387,4 +417,7 @@ private:
  
      WeakPtr<MediaPlayerPrivateHaikuMSE> m_player;
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -1953,7 +1924,7 @@ index 4e9503d96c..446724fb88 100644
 +#endif
  };
  
-@@ -434,5 +467,5 @@ private:
+@@ -443,5 +476,5 @@ private:
      std::atomic<bool> m_parserNeedsEndFlush { false };
      std::optional<MIMEType> m_pendingType;
 -#if USE(LIBWEBRTC)
@@ -2002,7 +1973,7 @@ index 3eaa4afde8..632817b792 100644
      }
      static const VorbisAPI& singleton()
 diff --git a/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp b/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
-index d4285a89b6..9618401140 100644
+index 724a4779ca..2ca5118133 100644
 --- a/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
 +++ b/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
 @@ -33,5 +33,7 @@
@@ -2014,10 +1985,10 @@ index d4285a89b6..9618401140 100644
  #include <cstdio>
  #include <cstring>
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
-index 89b66e1a51..0c755eb23f 100644
+index cb69ccea06..9eb5ee9321 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
-@@ -928,4 +928,7 @@ void ImageBufferSkiaAcceleratedBackend::prepareForDisplayOnRasterThreadHaiku()
+@@ -941,4 +941,7 @@ void ImageBufferSkiaAcceleratedBackend::prepareForDisplayOnRasterThreadHaiku()
      ensureRasterSurfaceAfterContextLossHaiku();
      COUNT_CANVAS_EVENT_HAIKU(Prepare);
 +#if !USE(COORDINATED_GRAPHICS)
@@ -2025,14 +1996,12 @@ index 89b66e1a51..0c755eb23f 100644
 +#else
      if (!m_layerContentsDisplayDelegate) {
          COUNT_CANVAS_EVENT_HAIKU(PrepareNoDelegate);
-@@ -974,6 +977,7 @@ void ImageBufferSkiaAcceleratedBackend::prepareForDisplayOnRasterThreadHaiku()
-         m_layerContentsDisplayDelegate->setDisplayBuffer(makeUnique<CoordinatedPlatformLayerBufferSkiaImage>(WTF::move(image), alphaMode, WTF::move(frame)));
+@@ -988,4 +991,5 @@ void ImageBufferSkiaAcceleratedBackend::prepareForDisplayOnRasterThreadHaiku()
      }
  #endif
 +#endif // USE(COORDINATED_GRAPHICS)
  }
  
- RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenceOnRasterThreadHaiku()
 diff --git a/Source/WebCore/platform/graphics/texmap/TextureMapperLayer.cpp b/Source/WebCore/platform/graphics/texmap/TextureMapperLayer.cpp
 index 6087643573..70627ec0ee 100644
 --- a/Source/WebCore/platform/graphics/texmap/TextureMapperLayer.cpp
@@ -2167,7 +2136,7 @@ index 04c1072b7e..2908d0fb26 100644
  #endif
      return factories;
 diff --git a/Source/WebCore/platform/network/curl/CurlCertificateTransparencyHaiku.cpp b/Source/WebCore/platform/network/curl/CurlCertificateTransparencyHaiku.cpp
-index bdd385630e..c2160766b7 100644
+index 4fc275880c..83ebef239c 100644
 --- a/Source/WebCore/platform/network/curl/CurlCertificateTransparencyHaiku.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlCertificateTransparencyHaiku.cpp
 @@ -6,4 +6,7 @@
@@ -2337,6 +2306,174 @@ index 04d438390b..d0dbdad79e 100644
  }
 +
 +#endif
+diff --git a/Source/WebCore/platform/win/PasteboardWin.cpp b/Source/WebCore/platform/win/PasteboardWin.cpp
+index 359b9eea45..e0f3240662 100644
+--- a/Source/WebCore/platform/win/PasteboardWin.cpp
++++ b/Source/WebCore/platform/win/PasteboardWin.cpp
+@@ -28,5 +28,7 @@
+ #include "Pasteboard.h"
+ 
++#include "BitmapImage.h"
+ #include "BitmapInfo.h"
++#include "Blob.h"
+ #include "CachedImage.h"
+ #include "ClipboardUtilitiesWin.h"
+@@ -34,4 +36,5 @@
+ #include "CommonAtomStrings.h"
+ #include "ContainerNodeInlines.h"
++#include "DOMURL.h"
+ #include "Document.h"
+ #include "DocumentFragment.h"
+@@ -42,5 +45,7 @@
+ #include "HWndDC.h"
+ #include "HitTestResult.h"
++#include "ImageUtilities.h"
+ #include "LocalFrameInlines.h"
++#include "NativeImage.h"
+ #include "NotImplemented.h"
+ #include "PasteboardStrategy.h"
+@@ -280,4 +285,81 @@ int64_t Pasteboard::changeCount() const
+ }
+ 
++// A picture on the clipboard (Summit #775). Programs put it there as a DIB, or
++// Windows makes one of their bitmap; many add a PNG, which keeps transparency.
++static FORMATETC* pngFormat()
++{
++    static FORMATETC format { static_cast<CLIPFORMAT>(::RegisterClipboardFormatW(L"PNG")), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
++    return &format;
++}
++
++static FORMATETC* dibFormat()
++{
++    static FORMATETC format { CF_DIB, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
++    return &format;
++}
++
++static bool containsPicture(IDataObject* dataObject)
++{
++    return dataObject && (dataObject->QueryGetData(pngFormat()) == S_OK || dataObject->QueryGetData(dibFormat()) == S_OK);
++}
++
++static Vector<uint8_t> bytesFromDataObject(IDataObject* dataObject, FORMATETC* format)
++{
++    STGMEDIUM medium { };
++    if (dataObject->QueryGetData(format) != S_OK || FAILED(dataObject->GetData(format, &medium)))
++        return { };
++    Vector<uint8_t> bytes;
++    if (medium.tymed == TYMED_HGLOBAL && medium.hGlobal) {
++        if (auto* data = static_cast<const uint8_t*>(::GlobalLock(medium.hGlobal))) {
++            if (auto size = ::GlobalSize(medium.hGlobal); size <= 1024 * MB)
++                bytes.append(unsafeMakeSpan(data, size));
++            ::GlobalUnlock(medium.hGlobal);
++        }
++    }
++    ::ReleaseStgMedium(&medium);
++    return bytes;
++}
++
++// The picture as a PNG; empty without one.
++static Vector<uint8_t> pictureFromDataObject(IDataObject* dataObject)
++{
++    if (!dataObject)
++        return { };
++
++    static constexpr std::array<uint8_t, 8> signature { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
++    auto png = bytesFromDataObject(dataObject, pngFormat());
++    if (png.size() > signature.size() && spanHasPrefix(png.span(), std::span<const uint8_t> { signature }))
++        return png;
++
++    // A DIB is a BMP file without the file header, which says where the pixels
++    // begin: after the header, its colour masks and the palette.
++    auto dib = bytesFromDataObject(dataObject, dibFormat());
++    BITMAPINFOHEADER header;
++    if (dib.size() <= sizeof(header))
++        return { };
++    memcpySpan(asMutableByteSpan(header), dib.span().first(sizeof(header)));
++    if (header.biSize < sizeof(header) || header.biClrUsed > 65536)
++        return { };
++    uint64_t pixels = header.biSize;
++    if (header.biSize == sizeof(header) && header.biCompression == BI_BITFIELDS)
++        pixels += 3 * sizeof(DWORD);
++    pixels += uint64_t { header.biClrUsed ? header.biClrUsed : header.biBitCount <= 8 ? 1u << header.biBitCount : 0u } * sizeof(RGBQUAD);
++    if (pixels >= dib.size())
++        return { };
++    BITMAPFILEHEADER file { };
++    file.bfType = 0x4d42; // "BM"
++    file.bfSize = static_cast<DWORD>(sizeof(file) + dib.size());
++    file.bfOffBits = static_cast<DWORD>(sizeof(file) + pixels);
++
++    Vector<uint8_t> bmp;
++    bmp.reserveInitialCapacity(sizeof(file) + dib.size());
++    bmp.append(asByteSpan(file));
++    bmp.appendVector(dib);
++    Ref image = BitmapImage::create();
++    if (image->setData(SharedBuffer::create(WTF::move(bmp)), true) < EncodedDataStatus::SizeAvailable)
++        return { };
++    return encodeData(image->currentNativeImage(), "image/png"_s);
++}
++
+ Vector<String> Pasteboard::typesSafeForBindings(const String& origin)
+ {
+@@ -291,7 +373,16 @@ Vector<String> Pasteboard::typesSafeForBindings(const String& origin)
+     }
+ 
+-    domPasteboardTypes.add(textPlainContentTypeAtom());
+-    domPasteboardTypes.add("text/uri-list"_s);
+-    domPasteboardTypes.add(textHTMLContentTypeAtom());
++    // What is there, so that a page finds the picture instead of empty text.
++    auto contains = [&](std::initializer_list<FORMATETC*> formats) {
++        return !m_dataObject || std::ranges::any_of(formats, [&](auto* format) {
++            return m_dataObject->QueryGetData(format) == S_OK;
++        });
++    };
++    if (contains({ plainTextWFormat(), plainTextFormat() }))
++        domPasteboardTypes.add(textPlainContentTypeAtom());
++    if (contains({ urlWFormat(), urlFormat() }))
++        domPasteboardTypes.add("text/uri-list"_s);
++    if (!m_dataObject || containsHTML(m_dataObject.get()))
++        domPasteboardTypes.add(textHTMLContentTypeAtom());
+ 
+     return copyToVector(domPasteboardTypes);
+@@ -373,4 +464,5 @@ struct PasteboardFileCounter final : PasteboardFileReader {
+     void readFilename(const String&) final { ++count; }
+     void readBuffer(const String&, const String&, Ref<SharedBuffer>&&) final { ++count; }
++    bool shouldReadBuffer(const String&) const final { return false; }
+ 
+     unsigned count { 0 };
+@@ -382,5 +474,7 @@ Pasteboard::FileContentState Pasteboard::fileContentState()
+     PasteboardFileCounter reader;
+     read(reader);
+-    return reader.count ? FileContentState::MayContainFilePaths : FileContentState::NoFileOrImageData;
++    if (reader.count)
++        return FileContentState::MayContainFilePaths;
++    return containsPicture(m_dataObject.get()) ? FileContentState::InMemoryImage : FileContentState::NoFileOrImageData;
+ }
+ 
+@@ -389,6 +483,12 @@ void Pasteboard::read(PasteboardFileReader& reader, std::optional<size_t>)
+     if (m_dataObject) {
+         STGMEDIUM medium;
+-        if (FAILED(m_dataObject->GetData(cfHDropFormat(), &medium)))
++        if (FAILED(m_dataObject->GetData(cfHDropFormat(), &medium))) {
++            constexpr auto type = "image/png"_s;
++            if (!reader.shouldReadBuffer(type))
++                return;
++            if (auto picture = pictureFromDataObject(m_dataObject.get()); !picture.isEmpty())
++                reader.readBuffer("image.png"_s, type, SharedBuffer::create(WTF::move(picture)));
+             return;
++        }
+ 
+         HDROP hdrop = reinterpret_cast<HDROP>(GlobalLock(medium.hGlobal));
+@@ -885,4 +985,10 @@ RefPtr<DocumentFragment> Pasteboard::documentFragment(LocalFrame& frame, const S
+     }
+     
++    // Neither HTML nor text: a picture, as an image element.
++    if (RefPtr document = frame.document()) {
++        if (auto picture = pictureFromDataObject(m_dataObject.get()); !picture.isEmpty())
++            return createFragmentForImageAndURL(*document, DOMURL::createObjectURL(*document, Blob::create(document.get(), WTF::move(picture), "image/png"_s)), { });
++    }
++
+     return nullptr;
+ }
 diff --git a/Source/WebCore/platform/win/UserAgentWin.cpp b/Source/WebCore/platform/win/UserAgentWin.cpp
 index 7daf80a856..97ee90b578 100644
 --- a/Source/WebCore/platform/win/UserAgentWin.cpp
@@ -2350,7 +2487,7 @@ index 7daf80a856..97ee90b578 100644
          applicationName.isEmpty() ? ""_s : " "_s, applicationName, version.isEmpty() ? ""_s : "/"_s, version);
  }
 diff --git a/Source/WebCore/rendering/RenderLayerBacking.cpp b/Source/WebCore/rendering/RenderLayerBacking.cpp
-index 7b252b0678..18d3e79b8a 100644
+index 63438289c4..2f51678980 100644
 --- a/Source/WebCore/rendering/RenderLayerBacking.cpp
 +++ b/Source/WebCore/rendering/RenderLayerBacking.cpp
 @@ -144,5 +144,7 @@
@@ -2362,7 +2499,7 @@ index 7b252b0678..18d3e79b8a 100644
  #include "KeyframeEffectStack.h"
  #include <cstdio>
 diff --git a/Source/WebCore/rendering/RenderLayerCompositor.cpp b/Source/WebCore/rendering/RenderLayerCompositor.cpp
-index 0d947e7758..a349a3d31b 100644
+index afd28778f9..4bc0024ef1 100644
 --- a/Source/WebCore/rendering/RenderLayerCompositor.cpp
 +++ b/Source/WebCore/rendering/RenderLayerCompositor.cpp
 @@ -641,4 +641,11 @@ void RenderLayerCompositor::cacheAcceleratedCompositingFlags()
@@ -2394,10 +2531,10 @@ index 0d947e7758..a349a3d31b 100644
      if (!usesCompositing())
          return false;
 diff --git a/Source/WebCore/rendering/RenderVideo.cpp b/Source/WebCore/rendering/RenderVideo.cpp
-index 143ec97749..ce5f2bef93 100644
+index 71164d859b..35d220d6af 100644
 --- a/Source/WebCore/rendering/RenderVideo.cpp
 +++ b/Source/WebCore/rendering/RenderVideo.cpp
-@@ -397,10 +397,20 @@ void RenderVideo::paintReplaced(PaintInfo& paintInfo, const LayoutPoint& paintOf
+@@ -390,10 +390,20 @@ void RenderVideo::paintReplaced(PaintInfo& paintInfo, const LayoutPoint& paintOf
      contentRect.moveBy(paintOffset);
  
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -2406,10 +2543,10 @@ index 143ec97749..ce5f2bef93 100644
 +    // the Windows software painter resample a full frame on the UI thread.
 +    auto scale = document().pixelSnappingScaleFactor();
 +    auto clipRect = snapRectToDevicePixels(contentRect, scale);
-+    auto paintRect = snapRectToDevicePixels(computePaintRectForObjectViewBox(rect, posterAwareIntrinsicSize()), scale);
++    auto paintRect = snapRectToDevicePixels(computePaintRectForObjectViewBox(rect, posterAwareNaturalSize()), scale);
 +#else
 +    const auto& clipRect = contentRect;
-     LayoutRect paintRect = computePaintRectForObjectViewBox(rect, posterAwareIntrinsicSize());
+     LayoutRect paintRect = computePaintRectForObjectViewBox(rect, posterAwareNaturalSize());
 +#endif
  
 -    bool clip = !contentRect.contains(paintRect);
@@ -2463,7 +2600,7 @@ index 9fbf350fc0..cdbe91e89f 100644
      WebKit::NetworkProcessMain(argc, argv);
  }
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
-index 3ee53f4359..51aa5c74c2 100644
+index 77e57885f9..4f52aacb27 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
 @@ -27,5 +27,5 @@
@@ -2473,7 +2610,7 @@ index 3ee53f4359..51aa5c74c2 100644
 +#if USE(SUMMIT) && OS(UNIX)
  #include "SummitBytecodeCache.h"
  #endif
-@@ -743,5 +743,5 @@ void NetworkConnectionToWebProcess::streamFilterAcknowledgeHaiku(uint64_t filter
+@@ -760,5 +760,5 @@ void NetworkConnectionToWebProcess::streamFilterAcknowledgeHaiku(uint64_t filter
  #endif
  
 -#if USE(SUMMIT)
@@ -2481,23 +2618,21 @@ index 3ee53f4359..51aa5c74c2 100644
  // The compiled-script cache (SummitBytecodeCache.cpp, summit#461): only the
  // folders of sites this web process has loaded pages of, as for cookies.
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
-index d2e4fcb9628dcdd11310d80d8bdf5f405c1ff4ba..47efc6deb5ded01228a884b9142a46d17ed0f747 100644
+index a277bfc3bd..3be10585dd 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
-@@ -495,7 +495,7 @@ private:
-     void mayReachCallServerSummit(const URL&, WebPageProxyIdentifier, WebCore::FrameIdentifier, IPC::Untrusted<WebCore::ClientOrigin>&&, WebCore::IPAddressSpace, bool localNetworkAllowed, bool loopbackNetworkAllowed, CompletionHandler<void(bool)>&&);
+@@ -515,5 +515,5 @@ private:
  #endif
      void createSocketChannel(const WebCore::ResourceRequest&, const String& protocol, WebCore::WebSocketIdentifier, WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, IPC::Untrusted<WebCore::ClientOrigin>&&, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker, const WebCore::FetchingWorkerIdentifier&, WebCore::IPAddressSpace clientAddressSpace, bool localNetworkAllowedByPermissionsPolicy, bool loopbackNetworkAllowedByPermissionsPolicy);
 -#if USE(SUMMIT)
 +#if USE(SUMMIT) && OS(UNIX)
      void openBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain>&&, const String& name, CompletionHandler<void(UnixFileDescriptor&&)>&&);
      void writeBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain>&&, const String& name, uint64_t replacing, WebCore::SharedMemory::Handle&&);
-     bool bytecodeCacheSiteAllowedSummit(const WebCore::RegistrableDomain&) const;
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
-index 84917bbfc4..7e18c4a8eb 100644
+index cfcb5f0f08..f1ea1378d8 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
-@@ -205,5 +205,5 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
+@@ -216,5 +216,5 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
  #endif
  
 -#if USE(SUMMIT)
@@ -2505,20 +2640,17 @@ index 84917bbfc4..7e18c4a8eb 100644
      // Compiled scripts kept between visits (SummitBytecodeCache.cpp, summit#461).
      OpenBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain> site, String name) -> (UnixFileDescriptor file) Synchronous
 diff --git a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
-index 1d50d0a02f570aaff251dc332e5d5d648ed4ec33..6ccbff694dc9ae523db1a81c773666a6d6bd2811 100644
+index 1fa5635564..7dacfec907 100644
 --- a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
 +++ b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
-@@ -3,7 +3,7 @@
- #include "config.h"
+@@ -4,5 +4,5 @@
  #include "SummitContentBlockerWPE.h"
  
 -#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
 +#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
  
  #include "APIContentRuleList.h"
- #include "APIContentRuleListStore.h"
-@@ -13,7 +13,9 @@
- #include "APIWebsitePolicies.h"
+@@ -14,5 +14,7 @@
  #include "NetworkProcessProxy.h"
  #include "RemoteWorkerSessionsSummit.h"
 +#if USE(SOUP)
@@ -2526,9 +2658,7 @@ index 1d50d0a02f570aaff251dc332e5d5d648ed4ec33..6ccbff694dc9ae523db1a81c773666a6
 +#endif
  #include "WebCompiledContentRuleList.h"
  #include "WebFrameProxy.h"
- #include "WebPageProxy.h"
-@@ -24,7 +26,15 @@
- #include <WebCore/ContentRuleListResults.h>
+@@ -25,5 +27,13 @@
  #include <WebCore/RegistrableDomain.h>
  #include <algorithm>
 +#if PLATFORM(WIN)
@@ -2542,9 +2672,7 @@ index 1d50d0a02f570aaff251dc332e5d5d648ed4ec33..6ccbff694dc9ae523db1a81c773666a6
 +#endif
  #include <wtf/FastMalloc.h>
  #include <wtf/FileSystem.h>
- #include <wtf/MonotonicTime.h>
-@@ -355,7 +365,9 @@ RefPtr<API::WebsitePolicies> SummitContentBlockerWPE::navigationPolicies(WebPage
-     bool contentBlockerOff = !blockingLevel;
+@@ -357,5 +367,7 @@ RefPtr<API::WebsitePolicies> SummitContentBlockerWPE::navigationPolicies(WebPage
      // The network process checks the page's requests for cloaked trackers
      // only while its blocker is on (#484).
 +#if USE(SOUP)
@@ -2552,9 +2680,7 @@ index 1d50d0a02f570aaff251dc332e5d5d648ed4ec33..6ccbff694dc9ae523db1a81c773666a6
 +#endif
      HashSet<String> off;
      for (auto& identifier : m_active) {
-         if (contentBlockerOff || (blockingLevel < 2 && identifier.endsWith("-aggressive"_s))
-@@ -427,7 +439,11 @@ void SummitContentBlockerWPE::networkEvent(WebPageProxy& page, const String& kin
- void SummitContentBlockerWPE::setCloakedTrackerHosts(Vector<uint64_t>&& sortedHostHashes)
+@@ -429,5 +441,9 @@ void SummitContentBlockerWPE::setCloakedTrackerHosts(Vector<uint64_t>&& sortedHo
  {
      ASSERT(RunLoop::isMain());
 +#if USE(SOUP)
@@ -2564,9 +2690,7 @@ index 1d50d0a02f570aaff251dc332e5d5d648ed4ec33..6ccbff694dc9ae523db1a81c773666a6
 +#endif
  }
  
- void SummitContentBlockerWPE::navigationCommitted(WebPageProxy& page, API::Navigation* navigation)
-@@ -451,7 +467,11 @@ typedef void (*WebKitSummitContentRuleListReadyFunc)(guint64 request, const char
- typedef void (*WebKitSummitProtectionEventFunc)(guint64 page, const char* kind, const char* url, const char* list, const char* type,
+@@ -453,5 +469,9 @@ typedef void (*WebKitSummitProtectionEventFunc)(guint64 page, const char* kind,
      const char* cname, const char* pageURL, gpointer userData);
  // Exported by webkitglib-symbols.map (webkit_*).
 +#if PLATFORM(WIN)
@@ -2576,9 +2700,7 @@ index 1d50d0a02f570aaff251dc332e5d5d648ed4ec33..6ccbff694dc9ae523db1a81c773666a6
 +#endif
  extern "C" {
  SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_compile(const char* storePath, const char* identifier, const char* sourcePath, guint64 request,
-     WebKitSummitContentRuleListReadyFunc, gpointer userData);
-@@ -468,10 +488,12 @@ SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_session_site_policy
- SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_event_handler(WebKitSummitProtectionEventFunc, gpointer userData);
+@@ -470,8 +490,10 @@ SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_event_handler(WebKi
  // CNAME uncloaking (#484): the hosts of the blocker's tracker rules (count
  // names; none turns it off).
 +#if USE(SOUP)
@@ -2589,45 +2711,36 @@ index 1d50d0a02f570aaff251dc332e5d5d648ed4ec33..6ccbff694dc9ae523db1a81c773666a6
 +#endif
  }
  
- static void onMainThreadWPE(Function<void()>&& operation)
-@@ -533,6 +555,7 @@ void webkit_summit_content_blocker_set_lists(const char* const* identifiers, gsi
-     });
+@@ -535,4 +557,5 @@ void webkit_summit_content_blocker_set_lists(const char* const* identifiers, gsi
  }
  
 +#if USE(SOUP)
  void webkit_summit_content_blocker_set_cloaked_tracker_hosts(const char* const* hosts, gsize count)
  {
-     // Only their hashes are kept (SummitSecureDNSSoup.h).
-@@ -557,6 +580,8 @@ void webkit_summit_content_blocker_cloaked_tracker_hosts_follow(void)
-     });
+@@ -559,4 +582,6 @@ void webkit_summit_content_blocker_cloaked_tracker_hosts_follow(void)
  }
  
 +#endif
 +
  void webkit_summit_content_blocker_set_site_policy(const char* policy, const char* site, gint32 value)
  {
-     onMainThreadWPE([policy = fromC(policy), site = fromC(site), value] {
-@@ -604,4 +629,4 @@ void webkit_summit_content_blocker_set_event_handler(WebKitSummitProtectionEvent
-     });
+@@ -606,3 +631,3 @@ void webkit_summit_content_blocker_set_event_handler(WebKitSummitProtectionEvent
  }
  
 -#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
 +#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
 diff --git a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.h b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.h
-index e4a2ed8a61b8e48d2344b473a3574a384a7b8343..2e78816f5a03c5966b4daa5c75d30e85b066d621 100644
+index e4a2ed8a61..2e78816f5a 100644
 --- a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.h
 +++ b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.h
-@@ -2,7 +2,7 @@
- 
+@@ -3,5 +3,5 @@
  #pragma once
  
 -#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
 +#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
  
  #include <WebCore/RegistrableDomain.h>
- #include <pal/SessionID.h>
-@@ -122,4 +122,4 @@ private:
- 
+@@ -123,3 +123,3 @@ private:
  } // namespace WebKit
  
 -#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
@@ -2721,10 +2834,10 @@ index b321d93d23..79e4ad9647 100644
  namespace WebKit {
  
 diff --git a/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp b/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
-index 551091ae6e..294667f89c 100644
+index 37544a0700..8a4f7ca3a0 100644
 --- a/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
 +++ b/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
-@@ -94,4 +94,11 @@ static WTF::String resolvedStorePath(const WTF::String& storePath)
+@@ -115,4 +115,11 @@ static WTF::String resolvedStorePath(const WTF::String& storePath)
  }
  
 +#if USE(SUMMIT) && PLATFORM(WIN)
@@ -2736,8 +2849,36 @@ index 551091ae6e..294667f89c 100644
 +
  ContentRuleListStore& ContentRuleListStore::defaultStoreSingleton()
  {
+diff --git a/Source/WebKit/UIProcess/API/C/WKDownloadRef.cpp b/Source/WebKit/UIProcess/API/C/WKDownloadRef.cpp
+index a3a23dbb45..3692ebb654 100644
+--- a/Source/WebKit/UIProcess/API/C/WKDownloadRef.cpp
++++ b/Source/WebKit/UIProcess/API/C/WKDownloadRef.cpp
+@@ -36,4 +36,8 @@
+ #include "WKDownloadClient.h"
+ #include "WebPageProxy.h"
++#if USE(SUMMIT) && PLATFORM(WIN)
++#include "WebProcessPool.h"
++#include "WebsiteDataStore.h"
++#endif
+ 
+ namespace API {
+@@ -45,4 +49,14 @@ template<> struct ClientTraits<WKDownloadClientBase> {
+ using namespace WebKit;
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++// Downloads a URL that no page asks for now, to try a failed download again.
++// The caller owns the result.
++extern "C" WK_EXPORT WKDownloadRef WKSummitStartDownload(WKContextRef context, WKWebsiteDataStoreRef dataStore, WKURLRef url)
++{
++    WebCore::ResourceRequest request { URL { toWTFString(url).impl() } };
++    return toAPILeakingRef(protect(toImpl(context))->download(*protect(toImpl(dataStore)), nullptr, request, std::nullopt));
++}
++#endif
++
+ WKTypeID WKDownloadGetTypeID()
+ {
 diff --git a/Source/WebKit/UIProcess/API/C/WKFramePolicyListener.cpp b/Source/WebKit/UIProcess/API/C/WKFramePolicyListener.cpp
-index b7d59f2aeb..d72f7f8d4b 100644
+index b7d59f2aeb..dcf9f095aa 100644
 --- a/Source/WebKit/UIProcess/API/C/WKFramePolicyListener.cpp
 +++ b/Source/WebKit/UIProcess/API/C/WKFramePolicyListener.cpp
 @@ -28,4 +28,9 @@
@@ -2771,7 +2912,7 @@ index b7d59f2aeb..d72f7f8d4b 100644
  void WKFramePolicyListenerUseInNewProcess(WKFramePolicyListenerRef policyListenerRef)
  {
 diff --git a/Source/WebKit/UIProcess/API/C/WKPreferences.cpp b/Source/WebKit/UIProcess/API/C/WKPreferences.cpp
-index 87a1a06c87..da8b420a17 100644
+index 11da8f1b75..8da38d2658 100644
 --- a/Source/WebKit/UIProcess/API/C/WKPreferences.cpp
 +++ b/Source/WebKit/UIProcess/API/C/WKPreferences.cpp
 @@ -31,4 +31,7 @@
@@ -3071,10 +3212,10 @@ index 0ec4f66b00..b30517f6cd 100644
      completionHandler();
  }
 diff --git a/Source/WebKit/UIProcess/win/WebView.cpp b/Source/WebKit/UIProcess/win/WebView.cpp
-index 2957c75dea..3cddd4a30d 100644
+index 74d19d955a..c42a7d3fec 100644
 --- a/Source/WebKit/UIProcess/win/WebView.cpp
 +++ b/Source/WebKit/UIProcess/win/WebView.cpp
-@@ -510,4 +510,19 @@ void WebView::paint(HDC hdc, const IntRect& dirtyRect)
+@@ -513,4 +513,19 @@ void WebView::paint(HDC hdc, const IntRect& dirtyRect)
              WebCore::IntRect scaledRect = dirtyRect;
              scaledRect.scale(intrinsicDeviceScaleFactor);
 +#if USE(SUMMIT) && USE(GRAPHICS_LAYER_WC)
@@ -3094,8 +3235,7 @@ index 2957c75dea..3cddd4a30d 100644
 +#endif
              auto info = SkImageInfo::MakeN32Premul(scaledRect.width(), scaledRect.height(), SkColorSpace::MakeSRGB());
              auto surface = SkSurfaces::Raster(info);
-@@ -695,6 +710,12 @@ void WebView::updateActiveStateSoon()
-     // active state after a 0-delay timer fires, at which point GetActiveWindow() will return
+@@ -699,4 +714,10 @@ void WebView::updateActiveStateSoon()
      // the newly-activated window.
  
 +    // CreateWindowEx shows the view, which leads here, before m_window is set. A timer without
@@ -3106,7 +3246,6 @@ index 2957c75dea..3cddd4a30d 100644
 +
      ::SetTimer(m_window, UpdateActiveStateTimer, 0, 0);
  }
- 
 diff --git a/Source/WebKit/UIProcess/win/WebView.h b/Source/WebKit/UIProcess/win/WebView.h
 index c1f10ebb43..842055c9a2 100644
 --- a/Source/WebKit/UIProcess/win/WebView.h
@@ -3165,10 +3304,10 @@ index 501f6a06f5..9e9bdd8c0d 100644
      WebKit::WebProcessMain(argc, argv);
  }
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
-index 83068c92d8..0f9dbc3863 100644
+index 66eff4a161..94a176bad8 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
-@@ -294,4 +294,24 @@ FloatRect WebChromeClient::windowRect() const
+@@ -296,4 +296,24 @@ FloatRect WebChromeClient::windowRect() const
      // screenY, outerWidth or outerHeight read (summit#308).
      return FloatRect({ }, page->size());
 +#elif PLATFORM(WIN) && USE(SUMMIT)
@@ -3307,10 +3446,10 @@ index b9c9b4a055..6d953a183a 100644
  };
  
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 30f1d8bb50..9a2d675a45 100644
+index 2b9cfd67e7..0c25b330a6 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-@@ -558,5 +558,5 @@
+@@ -563,5 +563,5 @@
  #endif
  
 -#if USE(SUMMIT)
@@ -3442,7 +3581,7 @@ index c8a852c440..9824f17336 100644
      bool m_isRenderingSuspended { false };
      bool m_hasDeferredRenderingUpdate { false };
 diff --git a/Source/WebKit/WebProcess/WebProcess.cpp b/Source/WebKit/WebProcess/WebProcess.cpp
-index ee93aa90bb..2710ad9158 100644
+index ef17bf9d41..2ddde67377 100644
 --- a/Source/WebKit/WebProcess/WebProcess.cpp
 +++ b/Source/WebKit/WebProcess/WebProcess.cpp
 @@ -27,5 +27,5 @@
@@ -3452,7 +3591,7 @@ index ee93aa90bb..2710ad9158 100644
 +#if USE(SUMMIT) && OS(UNIX)
  #include "SummitBytecodeCache.h"
  #endif
-@@ -815,5 +815,5 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
+@@ -905,5 +905,5 @@ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters,
      m_isPrintProcess = parameters.isPrintProcess;
  
 -#if USE(SUMMIT)
@@ -3474,7 +3613,7 @@ index cf1abcc67d..622a39ae4a 100644
  if (USE_MIMALLOC)
      add_subdirectory(mimalloc)
 diff --git a/Source/bmalloc/libpas/src/libpas/pas_compact_heap_reservation.c b/Source/bmalloc/libpas/src/libpas/pas_compact_heap_reservation.c
-index ff8ba29028..99f7cd7e34 100644
+index 9292ca6be1..518eb58791 100644
 --- a/Source/bmalloc/libpas/src/libpas/pas_compact_heap_reservation.c
 +++ b/Source/bmalloc/libpas/src/libpas/pas_compact_heap_reservation.c
 @@ -33,4 +33,11 @@
@@ -3489,33 +3628,34 @@ index ff8ba29028..99f7cd7e34 100644
 +
  #if PAS_PLATFORM(PLAYSTATION)
  #include <memory-extra.h>
-@@ -51,4 +58,10 @@ size_t pas_compact_heap_reservation_top_bump = 0;
- uintptr_t pas_compact_heap_reservation_committed = 0;
- uintptr_t pas_compact_heap_reservation_top_committed = 0;
-+#elif PAS_SUMMIT_LAZY_COMMIT
-+// The heap lock protects both allocation fronts. Commit in 64 KiB
-+// increments, including the padding returned to the bootstrap allocator.
+@@ -41,4 +48,11 @@ _Static_assert(PAS_COMPACT_HEAP_RESERVATION_SIZE
+                "PAS_DEFINE_OVERALIGNED_COMPACT_PTR must be able to reach the whole compact heap reservation");
+ 
++#if PAS_SUMMIT_LAZY_COMMIT
++// Both allocation fronts are protected by the heap lock.
 +static uintptr_t lower_committed_end;
 +static uintptr_t upper_committed_start;
 +#define SUMMIT_COMMIT_GRANULE ((size_t)65536)
- #endif
- 
-@@ -65,4 +78,13 @@ static void initialize_if_necessary(void)
-     page_result.result = memory_extra_vss_reserve(pas_compact_heap_reservation_size, pas_page_malloc_alignment());
++#endif
++
+ pas_compact_heap_reservation pas_compact_heap_reservation_instance = {
+     .size = PAS_COMPACT_HEAP_RESERVATION_SIZE,
+@@ -66,4 +80,13 @@ static void initialize_if_necessary(void)
+     page_result.result = memory_extra_vss_reserve(pas_compact_heap_reservation_instance.size, pas_page_malloc_alignment());
      PAS_ASSERT(page_result.result);
 +#elif PAS_SUMMIT_LAZY_COMMIT
 +    // Committing the whole reservation up front charges every Windows
 +    // process 128 MiB, even if it never touches most of the compact heap.
-+    page_result.result = VirtualAlloc(NULL, pas_compact_heap_reservation_size, MEM_RESERVE, PAGE_READWRITE);
++    page_result.result = VirtualAlloc(NULL, pas_compact_heap_reservation_instance.size, MEM_RESERVE, PAGE_READWRITE);
 +    PAS_ASSERT(page_result.result);
 +    lower_committed_end = (uintptr_t)page_result.result;
-+    upper_committed_start = lower_committed_end + pas_compact_heap_reservation_size;
++    upper_committed_start = lower_committed_end + pas_compact_heap_reservation_instance.size;
 +    PAS_ASSERT(pas_is_aligned(lower_committed_end, SUMMIT_COMMIT_GRANULE));
 +    PAS_ASSERT(pas_is_aligned(upper_committed_start, SUMMIT_COMMIT_GRANULE));
  #else
      page_result = pas_page_malloc_try_allocate_without_deallocating_padding(
-@@ -145,4 +167,10 @@ static pas_aligned_allocation_result try_allocate_bottom(size_t size, size_t ali
-         pas_compact_heap_reservation_committed = pas_round_up_to_power_of_2(allocation_end, page_size);
+@@ -146,4 +169,10 @@ static pas_aligned_allocation_result try_allocate_bottom(size_t size, size_t ali
+         pas_compact_heap_reservation_instance.committed = pas_round_up_to_power_of_2(allocation_end, page_size);
      }
 +#elif PAS_SUMMIT_LAZY_COMMIT
 +    if (allocation_end > lower_committed_end && lower_committed_end < upper_committed_start) {
@@ -3525,8 +3665,8 @@ index ff8ba29028..99f7cd7e34 100644
 +    }
  #endif
  
-@@ -209,4 +237,10 @@ static pas_aligned_allocation_result try_allocate_top(size_t size, size_t alignm
-         pas_compact_heap_reservation_top_committed = pas_round_down_to_power_of_2(allocation_start, page_size);
+@@ -210,4 +239,10 @@ static pas_aligned_allocation_result try_allocate_top(size_t size, size_t alignm
+         pas_compact_heap_reservation_instance.top_committed = pas_round_down_to_power_of_2(allocation_start, page_size);
      }
 +#elif PAS_SUMMIT_LAZY_COMMIT
 +    if (allocation_start < upper_committed_start && lower_committed_end < upper_committed_start) {
@@ -3537,7 +3677,7 @@ index ff8ba29028..99f7cd7e34 100644
  #endif
  
 diff --git a/Source/cmake/OptionsWin.cmake b/Source/cmake/OptionsWin.cmake
-index 87c02caf12..0529a9dada 100644
+index 87c02caf12..e737c25dd5 100644
 --- a/Source/cmake/OptionsWin.cmake
 +++ b/Source/cmake/OptionsWin.cmake
 @@ -121,4 +121,7 @@ SET_AND_EXPOSE_TO_BUILD(ENABLE_WEBDRIVER_MOUSE_INTERACTIONS ON)
@@ -3728,199 +3868,3 @@ index 9a2fcb8424..f92d8d42b5 100644
 -  ]
 +  }
  }
-diff --git a/Source/WebCore/platform/win/PasteboardWin.cpp b/Source/WebCore/platform/win/PasteboardWin.cpp
-index 359b9eea4568127d445d4dea8ab2faa397b77240..e0f3240662f246cc77d21fee5abccc6190ef2059 100644
---- a/Source/WebCore/platform/win/PasteboardWin.cpp
-+++ b/Source/WebCore/platform/win/PasteboardWin.cpp
-@@ -28,5 +28,7 @@
- #include "Pasteboard.h"
- 
-+#include "BitmapImage.h"
- #include "BitmapInfo.h"
-+#include "Blob.h"
- #include "CachedImage.h"
- #include "ClipboardUtilitiesWin.h"
-@@ -34,4 +36,5 @@
- #include "CommonAtomStrings.h"
- #include "ContainerNodeInlines.h"
-+#include "DOMURL.h"
- #include "Document.h"
- #include "DocumentFragment.h"
-@@ -42,5 +45,7 @@
- #include "HWndDC.h"
- #include "HitTestResult.h"
-+#include "ImageUtilities.h"
- #include "LocalFrameInlines.h"
-+#include "NativeImage.h"
- #include "NotImplemented.h"
- #include "PasteboardStrategy.h"
-@@ -280,4 +285,81 @@ int64_t Pasteboard::changeCount() const
- }
- 
-+// A picture on the clipboard (Summit #775). Programs put it there as a DIB, or
-+// Windows makes one of their bitmap; many add a PNG, which keeps transparency.
-+static FORMATETC* pngFormat()
-+{
-+    static FORMATETC format { static_cast<CLIPFORMAT>(::RegisterClipboardFormatW(L"PNG")), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
-+    return &format;
-+}
-+
-+static FORMATETC* dibFormat()
-+{
-+    static FORMATETC format { CF_DIB, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
-+    return &format;
-+}
-+
-+static bool containsPicture(IDataObject* dataObject)
-+{
-+    return dataObject && (dataObject->QueryGetData(pngFormat()) == S_OK || dataObject->QueryGetData(dibFormat()) == S_OK);
-+}
-+
-+static Vector<uint8_t> bytesFromDataObject(IDataObject* dataObject, FORMATETC* format)
-+{
-+    STGMEDIUM medium { };
-+    if (dataObject->QueryGetData(format) != S_OK || FAILED(dataObject->GetData(format, &medium)))
-+        return { };
-+    Vector<uint8_t> bytes;
-+    if (medium.tymed == TYMED_HGLOBAL && medium.hGlobal) {
-+        if (auto* data = static_cast<const uint8_t*>(::GlobalLock(medium.hGlobal))) {
-+            if (auto size = ::GlobalSize(medium.hGlobal); size <= 1024 * MB)
-+                bytes.append(unsafeMakeSpan(data, size));
-+            ::GlobalUnlock(medium.hGlobal);
-+        }
-+    }
-+    ::ReleaseStgMedium(&medium);
-+    return bytes;
-+}
-+
-+// The picture as a PNG; empty without one.
-+static Vector<uint8_t> pictureFromDataObject(IDataObject* dataObject)
-+{
-+    if (!dataObject)
-+        return { };
-+
-+    static constexpr std::array<uint8_t, 8> signature { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
-+    auto png = bytesFromDataObject(dataObject, pngFormat());
-+    if (png.size() > signature.size() && spanHasPrefix(png.span(), std::span<const uint8_t> { signature }))
-+        return png;
-+
-+    // A DIB is a BMP file without the file header, which says where the pixels
-+    // begin: after the header, its colour masks and the palette.
-+    auto dib = bytesFromDataObject(dataObject, dibFormat());
-+    BITMAPINFOHEADER header;
-+    if (dib.size() <= sizeof(header))
-+        return { };
-+    memcpySpan(asMutableByteSpan(header), dib.span().first(sizeof(header)));
-+    if (header.biSize < sizeof(header) || header.biClrUsed > 65536)
-+        return { };
-+    uint64_t pixels = header.biSize;
-+    if (header.biSize == sizeof(header) && header.biCompression == BI_BITFIELDS)
-+        pixels += 3 * sizeof(DWORD);
-+    pixels += uint64_t { header.biClrUsed ? header.biClrUsed : header.biBitCount <= 8 ? 1u << header.biBitCount : 0u } * sizeof(RGBQUAD);
-+    if (pixels >= dib.size())
-+        return { };
-+    BITMAPFILEHEADER file { };
-+    file.bfType = 0x4d42; // "BM"
-+    file.bfSize = static_cast<DWORD>(sizeof(file) + dib.size());
-+    file.bfOffBits = static_cast<DWORD>(sizeof(file) + pixels);
-+
-+    Vector<uint8_t> bmp;
-+    bmp.reserveInitialCapacity(sizeof(file) + dib.size());
-+    bmp.append(asByteSpan(file));
-+    bmp.appendVector(dib);
-+    Ref image = BitmapImage::create();
-+    if (image->setData(SharedBuffer::create(WTF::move(bmp)), true) < EncodedDataStatus::SizeAvailable)
-+        return { };
-+    return encodeData(image->currentNativeImage(), "image/png"_s);
-+}
-+
- Vector<String> Pasteboard::typesSafeForBindings(const String& origin)
- {
-@@ -291,7 +373,16 @@ Vector<String> Pasteboard::typesSafeForBindings(const String& origin)
-     }
- 
--    domPasteboardTypes.add(textPlainContentTypeAtom());
--    domPasteboardTypes.add("text/uri-list"_s);
--    domPasteboardTypes.add(textHTMLContentTypeAtom());
-+    // What is there, so that a page finds the picture instead of empty text.
-+    auto contains = [&](std::initializer_list<FORMATETC*> formats) {
-+        return !m_dataObject || std::ranges::any_of(formats, [&](auto* format) {
-+            return m_dataObject->QueryGetData(format) == S_OK;
-+        });
-+    };
-+    if (contains({ plainTextWFormat(), plainTextFormat() }))
-+        domPasteboardTypes.add(textPlainContentTypeAtom());
-+    if (contains({ urlWFormat(), urlFormat() }))
-+        domPasteboardTypes.add("text/uri-list"_s);
-+    if (!m_dataObject || containsHTML(m_dataObject.get()))
-+        domPasteboardTypes.add(textHTMLContentTypeAtom());
- 
-     return copyToVector(domPasteboardTypes);
-@@ -373,4 +464,5 @@ struct PasteboardFileCounter final : PasteboardFileReader {
-     void readFilename(const String&) final { ++count; }
-     void readBuffer(const String&, const String&, Ref<SharedBuffer>&&) final { ++count; }
-+    bool shouldReadBuffer(const String&) const final { return false; }
- 
-     unsigned count { 0 };
-@@ -382,5 +474,7 @@ Pasteboard::FileContentState Pasteboard::fileContentState()
-     PasteboardFileCounter reader;
-     read(reader);
--    return reader.count ? FileContentState::MayContainFilePaths : FileContentState::NoFileOrImageData;
-+    if (reader.count)
-+        return FileContentState::MayContainFilePaths;
-+    return containsPicture(m_dataObject.get()) ? FileContentState::InMemoryImage : FileContentState::NoFileOrImageData;
- }
- 
-@@ -389,6 +483,12 @@ void Pasteboard::read(PasteboardFileReader& reader, std::optional<size_t>)
-     if (m_dataObject) {
-         STGMEDIUM medium;
--        if (FAILED(m_dataObject->GetData(cfHDropFormat(), &medium)))
-+        if (FAILED(m_dataObject->GetData(cfHDropFormat(), &medium))) {
-+            constexpr auto type = "image/png"_s;
-+            if (!reader.shouldReadBuffer(type))
-+                return;
-+            if (auto picture = pictureFromDataObject(m_dataObject.get()); !picture.isEmpty())
-+                reader.readBuffer("image.png"_s, type, SharedBuffer::create(WTF::move(picture)));
-             return;
-+        }
- 
-         HDROP hdrop = reinterpret_cast<HDROP>(GlobalLock(medium.hGlobal));
-@@ -885,4 +985,10 @@ RefPtr<DocumentFragment> Pasteboard::documentFragment(LocalFrame& frame, const S
-     }
-     
-+    // Neither HTML nor text: a picture, as an image element.
-+    if (RefPtr document = frame.document()) {
-+        if (auto picture = pictureFromDataObject(m_dataObject.get()); !picture.isEmpty())
-+            return createFragmentForImageAndURL(*document, DOMURL::createObjectURL(*document, Blob::create(document.get(), WTF::move(picture), "image/png"_s)), { });
-+    }
-+
-     return nullptr;
- }
-diff --git a/Source/WebKit/UIProcess/API/C/WKDownloadRef.cpp b/Source/WebKit/UIProcess/API/C/WKDownloadRef.cpp
-index a3a23dbb45..e763a1ad3a 100644
---- a/Source/WebKit/UIProcess/API/C/WKDownloadRef.cpp
-+++ b/Source/WebKit/UIProcess/API/C/WKDownloadRef.cpp
-@@ -36,4 +36,8 @@
- #include "WKDownloadClient.h"
- #include "WebPageProxy.h"
-+#if USE(SUMMIT) && PLATFORM(WIN)
-+#include "WebProcessPool.h"
-+#include "WebsiteDataStore.h"
-+#endif
- 
- namespace API {
-@@ -45,4 +49,14 @@ template<> struct ClientTraits<WKDownloadClientBase> {
- using namespace WebKit;
- 
-+#if USE(SUMMIT) && PLATFORM(WIN)
-+// Downloads a URL that no page asks for now, to try a failed download again.
-+// The caller owns the result.
-+extern "C" WK_EXPORT WKDownloadRef WKSummitStartDownload(WKContextRef context, WKWebsiteDataStoreRef dataStore, WKURLRef url)
-+{
-+    WebCore::ResourceRequest request { URL { toWTFString(url).impl() } };
-+    return toAPILeakingRef(protect(toImpl(context))->download(*protect(toImpl(dataStore)), nullptr, request, std::nullopt));
-+}
-+#endif
-+
- WKTypeID WKDownloadGetTypeID()
- {

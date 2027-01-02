@@ -105,7 +105,7 @@ diff --git a/Source/WebCore/platform/network/curl/CurlContext.cpp b/Source/WebCo
 +    String script;
 +    {
 +        Locker locker { secureDNSLock };
-+        script = CurlContext::singleton().proxySettings().proxyScript().isolatedCopy();
++        script = CurlContext::singleton().proxySettings().proxyScript();
 +    }
 +    if (!script.isEmpty() && curlUrl.protocolIsInHTTPFamily()) {
 +        auto destination = curlUrl;
