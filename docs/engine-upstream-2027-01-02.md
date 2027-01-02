@@ -29,6 +29,14 @@ The three-way merge used `0a0eae46` as its base and Summit's port at
   counting interface required by Web Audio.
 - The fingerprinting ledger handles a null script URL and still attributes
   inline code to the document.
+- Summit uses main-frame load notifications to report changes to the tab
+  even if the extension only subscribes to `tabs.onUpdated`. The new
+  upstream check for `webNavigation` listeners still skips subframe events
+  when there are no listeners. Without the main-frame exception both Linux
+  interfaces timed out waiting for the test extension to see `complete`.
+- The WebTransport session closes the QUIC connection from the new
+  cancellation hook. Linux keeps the mapped network cache data alive
+  using its GLib buffer.
 
 ## Validation
 
@@ -39,20 +47,75 @@ overlays passed `tools/check-engine-patches.py`. The host core suite passed
 
 The Linux workflow only accepts a published SDK on a topic branch. Its
 initial run stopped before compilation because no matching SDK existed.
+Private builds from the merged source built and installed WPE and linked
+both GNOME and KDE on x86_64 and ARM64. On x86_64 all 126 tests in
+`tools/linux/test-web.sh` passed. Each interface passed
+`tools/linux/start-test.sh`, including 44 website checks, pixel and repaint
+checks, extension scripts and styles in permitted frames, session restore
+and cleanup of closed tabs. The restored tab loaded in three seconds in
+each interface. Both returned to four web processes after closing the
+twelve extra tabs.
 
-All 39 standalone engine tests passed in [the sanitizer workflow](https://github.com/airos-works/summit/actions/runs/53238064598).
+All 39 standalone engine tests passed in [the sanitizer workflow](https://github.com/airos-works/summit/actions/runs/53250797687).
 Two issues showed up there. The Yarr test helpers still expected the old
 string types. Also, ASan can put a local variable on its fake stack, so
 the stack check in WTF's `Borrow` now checks for a live ASan frame as well.
 
-GCC crashed in `branch_prob` when compiling `ScalableImageDecoderFrame.cpp`
-and `UnifiedSource-platform-10.cpp` with the air/OS x86_64 profile from
-20 December. The decoder compiled successfully without its counter file.
-The Haiku build skips profile use for each of these files only if its
-counter matches the SHA-256 from that run. Checks with the original
-profile, an empty profile and changed counters verified that selection.
+The [Windows workflow](https://github.com/airos-works/summit/actions/runs/53250630941)
+built the installer and passed installation, launch, rendering, restart,
+uninstall, sync and update checks. The branch build skipped publishing.
 
-For the upgrade check, the 1 January air/OS release ran on a clean x86_64
-VM first. It compiled its built-in content filters, loaded webkit.org,
-Wikipedia, GitHub and the single-page HTML standard, and played a local
-MP4. This left a populated profile for the candidate to open.
+## Haiku and air/OS
+
+GCC crashed in `branch_prob` when compiling `ScalableImageDecoderFrame.cpp`
+with December's air/OS x86_64 and ARM64 profiles and the Haiku R1/beta6
+profile. The air/OS x86_64 profile also crashed the compiler on
+`UnifiedSource-platform-10.cpp`. The Haiku build disables profile use for
+each affected file only when the SHA-256 of its counter matches a known
+bad counter. CMake checks covered all three profiles, changed counters
+and an empty profile. The R1/beta6 check used individual translation units
+and the air/OS x86_64 cross compiler.
+
+### Browser checks
+
+The 1 January air/OS release ran first in an x86_64 VM. The candidate
+used a copy of the profile populated by that run. Both copies of the
+release application used a relative library path in the VM so the UI,
+network and web processes all loaded the engine under test.
+
+The candidate reused the ten compiled content filters (45,104,958 bytes)
+with blocking active. Both engines loaded example.org, webkit.org,
+Wikipedia, GitHub and the single-page HTML standard. Both passed local
+checks for delegated yield, grid layout, canvas, WebAssembly, workers,
+storage, image decoding and audio. Local MP4 playback advanced by 121
+frames over four seconds with zero drops on each engine. A separate
+Media Source Extensions check appended an initialization segment and
+ten H.264 fragments at 720p and 30 fps. Both engines played to the end.
+Of 600 frames, the release dropped three and the candidate dropped one.
+
+### Interop 2026
+
+The candidate passed all eight December regression tests. Both engines
+ran the same 1,705 URLs from the [December Interop set](interop-2023-2026-2026-12-28.md)
+at WPT revision `4ad746aa5690`. Their per-URL scores matched on the first
+pass (99.85 overall) and after one retry of each of the same four
+incomplete tests (99.92 overall). The hidden-page transition and popover
+tests passed on retry. Each engine still failed one subtest in
+`anchor-name-in-shadow.html` and one in
+`color-valid-contrast-color-function.html`.
+
+### Speedometer 3.1
+
+Each run used a fresh profile and a 1,121 × 536 viewport after the
+content blocker was active. The second set reversed the order of the
+first. The VM used four virtual CPUs and software rendering.
+
+| Engine | First set (ABBA) | Second set (BAAB) | Mean |
+|---|---|---|---|
+| A · 1 January release | 5.80, 5.95 | 5.91, 5.91 | 5.89 |
+| B · January merge | 5.89, 5.70 | 5.66, 5.65 | 5.73 |
+
+The candidate averaged 2.8% lower. Both builds used December's profile.
+The X399 workstation was unreachable, so the GPU check, retraining the
+air/OS x86_64 profile and repeating this comparison on hardware remain
+open. The VM runs do not isolate the cause of the difference.
