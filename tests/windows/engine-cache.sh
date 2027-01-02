@@ -63,7 +63,7 @@ mkdir -p "$SUMMIT_WINDOWS_ROOT/engine"
 cat >"$SUMMIT_WINDOWS_ROOT/engine/build.ninja" <<'NINJA'
 rule compile
     command = compile-fixture $out
-build WebKit WebProcess NetworkProcess GPUProcess: compile
+build WebKit WebProcess NetworkProcess GPUProcess WebCore_CopyQuirkTable: compile
 NINJA
 EOF
 chmod +x bin/*

@@ -42,7 +42,7 @@ param(
     # An installed Summit whose third-party DLLs (FFmpeg, ICU, curl...) the
     # staged build runs with. Defaults to the newest per-user installation.
     [string]$Runtime = '',
-    [string[]]$Targets = @('WebKit', 'WebProcess', 'NetworkProcess', 'GPUProcess'),
+    [string[]]$Targets = @('WebKit', 'WebProcess', 'NetworkProcess', 'GPUProcess', 'WebCore_CopyQuirkTable'),
     # Another engine build directory (default <Root>\engine) and staging
     # directory (default <Root>\run), to keep builds side by side for A/B runs.
     [string]$EngineDir = '',
