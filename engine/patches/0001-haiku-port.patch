@@ -174596,7 +174596,7 @@ index 04ffe617a90c75a66a53770fb0cc884823366d98..6255a5b3fcb4a0ce43b118222a3c9ad6
      unsigned m_renderersWithCounterNodesCount { 0 };
      bool m_needsRepaintHackAfterCompositingLayerUpdateForDebugOverlaysOnly { false };
 diff --git a/Source/WebCore/rendering/RenderViewTransitionCapture.cpp b/Source/WebCore/rendering/RenderViewTransitionCapture.cpp
-index c9251e8001c25e7a69dd099836905f2d389b46f2..0f24046f52b98995c562746f293e09f57ebc2f85 100644
+index c9251e8001c25e7a69dd099836905f2d389b46f2..d8be9bfea2b6791b2e06d5296363354404cd64da 100644
 --- a/Source/WebCore/rendering/RenderViewTransitionCapture.cpp
 +++ b/Source/WebCore/rendering/RenderViewTransitionCapture.cpp
 @@ -37,6 +37,10 @@
@@ -174643,7 +174643,34 @@ index c9251e8001c25e7a69dd099836905f2d389b46f2..0f24046f52b98995c562746f293e09f5
      return !hasNonVisibleOverflow() && style().objectViewBox().isNone();
  }
  
-@@ -120,7 +148,13 @@ void RenderViewTransitionCapture::paintReplaced(PaintInfo& paintInfo, const Layo
+@@ -103,6 +131,26 @@ bool RenderViewTransitionCapture::setCapturedSize(const LayoutSize& size, const
+     return true;
+ }
+ 
++#if USE(SUMMIT)
++FloatRect RenderViewTransitionCapture::snapshotImageRectHaiku() const
++{
++    FloatRect rect = m_localOverflowRect;
++    RefPtr image = m_oldImage;
++    if (!image)
++        return rect;
++    // The snapshot painted enclosingIntRect(overflow rect): its origin is the
++    // overflow rect's, floored, and its size whole CSS pixels.
++    FloatRect overflow = m_overflowRect;
++    FloatSize inset { overflow.x() - std::floor(overflow.x()), overflow.y() - std::floor(overflow.y()) };
++    inset.scale(m_scale.width(), m_scale.height());
++    FloatSize size = image->logicalSize();
++    size.scale(m_scale.width(), m_scale.height());
++    rect.move(-inset);
++    rect.setSize(size);
++    return rect;
++}
++#endif
++
+ void RenderViewTransitionCapture::paintReplaced(PaintInfo& paintInfo, const LayoutPoint& paintOffset) const
+ {
+     auto& context = paintInfo.context();
+@@ -120,7 +168,13 @@ void RenderViewTransitionCapture::paintReplaced(PaintInfo& paintInfo, const Layo
  
      // dstRect: where to draw on screen.
      // srcRect: which portion of the snapshot to draw (defaults to the full image).
@@ -174657,7 +174684,7 @@ index c9251e8001c25e7a69dd099836905f2d389b46f2..0f24046f52b98995c562746f293e09f5
      FloatRect srcRect = FloatRect { { }, FloatSize(oldImage->logicalSize()) };
  
      if (viewBox) {
-@@ -172,10 +206,14 @@ void RenderViewTransitionCapture::updateFromStyle()
+@@ -172,10 +226,14 @@ void RenderViewTransitionCapture::updateFromStyle()
      // effectiveOverflowX/Y checks paintContainmentApplies(), which requires element() != null and
      // therefore always returns false for pseudo-elements. Check usedContain() directly so that
      // contain: paint on ::view-transition-old/new correctly triggers overflow clipping.
