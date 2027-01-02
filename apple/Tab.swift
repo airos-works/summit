@@ -678,7 +678,7 @@ extension Tab: WKNavigationDelegate {
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
         let http = response.response as? HTTPURLResponse
         let disposition = http?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
-        if allowsFeeds, !pendingPost, response.isForMainFrame, browser?.active === self, browser?.feedSheet == nil,
+        if allowsFeeds, browser?.core.refreshFeeds == true, !pendingPost, response.isForMainFrame, browser?.active === self, browser?.feedSheet == nil,
            !SummitCore.isAttachment(disposition), let url = response.response.url,
            ["application/rss+xml", "application/atom+xml", "application/feed+json", "application/rdf+xml"]
                 .contains(response.response.mimeType?.lowercased() ?? ""),

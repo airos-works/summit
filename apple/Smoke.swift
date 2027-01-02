@@ -1681,6 +1681,104 @@ extension Browser {
     }
     #endif
 
+    private func checkLiveFolders(port: UInt16) async throws {
+        let start = active!
+        let original = tabs
+        let service = profile.liveFolders
+        let previous = (verticalTabs, core.verticalTabsCollapsed, core.switchToOpen, core.refreshLiveFolders)
+        let tab = newTab(container: 0)
+        let folder = SummitLiveFolder(original: nil, name: "", gitLab: false, host: "", issues: false,
+                                      filter: .reviews, query: "", space: "")
+        let project = SummitLiveFolder(original: nil, name: "Web issues", gitLab: true, host: "forge.test",
+                                       issues: true, filter: .query, query: "team/web", space: "")
+        func fail(_ step: String) -> CocoaError {
+            print("Live folders failed at", step, service.list(folder, in: 0).message)
+            return CocoaError(.fileReadUnknown)
+        }
+        guard isolatedProfile, core.liveFolders.isEmpty else { throw fail("profile") }
+        defer {
+            liveDraft = nil
+            service.testPort = nil
+            for entry in core.liveFolders { _ = core.removeLiveFolder(entry) }
+            core.refreshLiveFolders = previous.3
+            service.changed()
+            verticalTabs = previous.0
+            changeSidebar(collapsed: previous.1)
+            core.switchToOpen = previous.2
+            select(start)
+            for item in tabs where !original.contains(item) { close(item) }
+        }
+        func wait(_ step: String, until ready: () -> Bool) async throws {
+            for _ in 0..<320 {
+                if ready() { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            throw fail(step)
+        }
+        _ = tab.view
+        tab.open("http://127.0.0.1:\(port)/live/start")
+        try await wait("local site") { tab.view.title == "Folder account" && tab.hasReadableDocument }
+        guard addressCommands("New Live Folder", for: tab, compact: true).contains(where: { $0.identifier == "new-live-folder" }),
+              await service.checkLimits(port: port) else { throw fail("command or limits") }
+        core.refreshLiveFolders = false
+        service.testPort = port
+        guard saveLiveFolder(folder, replacing: nil).isEmpty, saveLiveFolder(project, replacing: nil).isEmpty,
+              !service.refresh(folder, in: self, manual: true) else { throw fail("connection switch") }
+        #if os(macOS)
+        guard showSide, !core.verticalTabsCollapsed else { throw fail("sidebar") }
+        #else
+        panel = .tabs
+        #endif
+        core.refreshLiveFolders = true
+        service.changed()
+        try await wait("automatic refresh") {
+            service.list(folder, in: 0).items.count == 2 && service.list(project, in: 0).items.count == 1
+        }
+        let result = service.list(folder, in: 0)
+        let item = result.items[0]
+        guard result.more == 3, item.state == "Draft", item.comments == 3,
+              item.address == "https://github.com/trail/browser/pull/41",
+              service.list(project, in: 0).items[0].address == "https://forge.test/team/web/-/issues/12",
+              !service.refresh(folder, in: self, manual: true) else { throw fail("rows or cooldown") }
+        panel = nil
+        // Two local documents stand in for an open result and its opener.
+        // A hit must select the original view without a network navigation.
+        let document = tab.document
+        let address = tab.address
+        tab.address = item.address
+        let source = newTab(container: 0)
+        let count = tabs.count
+        core.switchToOpen = "window"
+        openLiveItem(item.address, from: folder, container: 0)
+        tab.address = address
+        guard active === tab, document == tab.document, tabs.count == count else { throw fail("reuse") }
+        select(source)
+        let separate = profile.freshContainer(temporary: false)
+        _ = newTab(container: separate)
+        guard service.list(folder, in: separate).items.isEmpty else { throw fail("container separation") }
+        #if os(iOS)
+        panel = .tabs
+        #endif
+        _ = service.refresh(folder, in: self, manual: true)
+        try await wait("separate store") { service.list(folder, in: separate).message.contains("Sign in") }
+        panel = nil
+        let hidden = newTab(hidden: true)
+        guard !canShowLiveFolders, !service.refresh(folder, in: self, manual: true),
+              !addressCommands("New Live Folder", for: hidden, compact: false).contains(where: { $0.identifier == "new-live-folder" })
+        else { throw fail("private") }
+        _ = newTab(container: profile.freshContainer(temporary: true))
+        guard !canShowLiveFolders, !service.refresh(folder, in: self, manual: true) else { throw fail("temporary") }
+        select(tab)
+        guard core.collapseLiveFolder(folder, collapsed: true) else { throw fail("collapse") }
+        service.changed()
+        guard !service.refresh(folder, in: self), core.liveFolders[0].collapsed else { throw fail("collapsed refresh") }
+        guard core.removeLiveFolder(project) else { throw fail("remove") }
+        service.changed()
+        guard service.list(project, in: 0).items.isEmpty, service.list(folder, in: 0).items.count == 2
+        else { throw fail("cache removal") }
+        print("Live folders verified: GitHub and GitLab fixtures, refresh, limits, shared tab selection, sign-out, privacy and container isolation")
+    }
+
     private func checkFeeds(port: UInt16) async throws {
         let original = active!
         let tab = newTab()
@@ -1710,6 +1808,12 @@ extension Browser {
         guard tab.feedOffers.first?.id == address, let store = core.feeds, !store.follows(address),
               addressCommands("Show Feeds", for: tab, compact: true).contains(where: { $0.identifier == "feeds" }),
               let request = SummitFeedRequest.preview(address) else { throw fail("offer") }
+        core.refreshFeeds = false
+        showFeeds(preview: request)
+        let refused = feedSheet == nil && notice != nil
+        core.refreshFeeds = true
+        notice = nil
+        guard refused else { throw fail("connection switch") }
         showFeeds(preview: request)
         guard let sheet = feedSheet else { throw fail("sheet") }
         let web = sheet.web
@@ -3749,6 +3853,7 @@ extension Browser {
             print("Checking mobile page capture")
             try await checkMobileCapture(port: port)
             #endif
+            try await checkLiveFolders(port: port)
             try await checkFeeds(port: port)
             try await checkPageTweaks(port: port)
             try await checkSearchEngine(port: port)

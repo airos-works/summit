@@ -128,6 +128,7 @@ struct BrowserView: View {
                 Button(request.question.confirm, role: .destructive) { request.answer(true) }
             } message: { request in Text(request.question.message) }
             .modifier(SpaceDialogs(browser: browser))
+            .modifier(LiveFolderSheet(browser: browser))
             .sheet(item: $browser.feedSheet) { FeedReader(sheet: $0) }
             .sheet(item: $browser.tweakPanel) { PageTweaks(panel: $0) }
             .sheet(item: $browser.engineDraft) { EngineEditor(browser: browser, draft: $0) }
@@ -200,6 +201,7 @@ extension Browser {
         guard !text.isEmpty, active === tab else { return [] }
         var available = ["new-tab", "new-private-window", "clear-history", "preferences", "close-tab",
                          "show-bookmarks", "show-history", "downloads", "show-reading-list", "media-controls"]
+        if canShowLiveFolders { available.append("new-live-folder") }
         if tab.allowsFeeds { available.append("feeds") }
         #if os(macOS)
         available += ["new-small-window", "new-window", "task-manager", "focus-address", "scroll-top", "scroll-bottom"]
@@ -746,6 +748,7 @@ private struct Chrome: View {
         case "next-pane", "previous-pane": browser.selectPane(previous: command.identifier == "previous-pane")
         case "next-tab", "previous-tab": browser.cycle(command.identifier == "next-tab" ? 1 : -1)
         case "undo-tabs", "redo-tabs": browser.restoreLayout(redo: command.identifier == "redo-tabs")
+        case "new-live-folder": browser.editLiveFolder()
         case "new-tab": browser.newBlankTab(hidden: tab.hidden)
         case "duplicate-tab": browser.duplicate(tab)
         case "reopen-closed-tab": browser.reopen()
@@ -938,6 +941,9 @@ private struct Chrome: View {
             }
             if #available(macOS 15.4, iOS 18.4, *), !tab.hidden {
                 ExtensionActions(extensions: browser.extensions, tab: tab)
+            }
+            if browser.canShowLiveFolders {
+                Button("New Live Folder…", systemImage: "folder.badge.plus") { browser.editLiveFolder() }
             }
             if tab.allowsFeeds {
                 Button("Show Feeds", systemImage: "dot.radiowaves.left.and.right") { browser.showFeeds() }
@@ -1422,6 +1428,7 @@ private struct LibraryPanel: View {
                 case .bookmarks: BookmarkLibrary(browser: browser)
                 case .spaces: SpacePanel(browser: browser)
                 case .tabs: tabs.modifier(UnloadConfirmation(browser: browser, inTabs: true))
+                    .modifier(LiveFolderSheet(browser: browser, inTabs: true))
                     .modifier(TabBatchConfirmation(browser: browser, inTabs: true))
                 case .sync: SyncSettings(browser: browser)
                 case .savedDetails: SavedDetailsPanel(browser: browser)
@@ -1454,6 +1461,12 @@ private struct LibraryPanel: View {
                 Button("By Title") { browser.sortTabs(byTitle: true) }
             }
             verticalToggle
+            if browser.canShowLiveFolders {
+                Section("Live Folders") {
+                    LiveFolderRows(browser: browser, service: browser.profile.liveFolders)
+                    Button("New Live Folder…", systemImage: "folder.badge.plus") { browser.editLiveFolder() }
+                }
+            }
             if !tab.hidden { PinList(browser: browser) }
             ForEach(browser.visibleTabs) { item in
                 HStack {
@@ -1710,6 +1723,14 @@ private struct LibraryPanel: View {
                 }
             }
             Section("Privacy") {
+                Toggle("Refresh live folders", isOn: Binding(get: { core.refreshLiveFolders }, set: { enabled in
+                    core.refreshLiveFolders = enabled
+                    browser.profile.liveFolders.changed()
+                })).disabled(!core.connectionsEnabled || !core.canEditLiveFolders)
+                Toggle("Allow feed previews and updates", isOn: Binding(get: { core.refreshFeeds }, set: { enabled in
+                    core.refreshFeeds = enabled
+                    browser.profile.reader.connectionsChanged()
+                })).disabled(!core.connectionsEnabled || core.feeds == nil)
                 Toggle("Block trackers in regular tabs", isOn: preference(\.blockTrackers))
                 Text("Private tabs always use the blocking lists.").font(.caption).foregroundStyle(.secondary)
                 if browser.canUpdateFilters {
@@ -1768,6 +1789,7 @@ struct BrowserCommands: Commands {
             }
             #endif
             Button("New Tab") { browser?.newBlankTab() }.keyboardShortcut("t")
+            Button("New Live Folder…") { browser?.editLiveFolder() }.disabled(browser?.canShowLiveFolders != true)
             if let browser { ContainerActions(browser: browser) }
             #if os(macOS)
             Button("New Private Tab") { browser?.newBlankTab(hidden: true) }.keyboardShortcut("t", modifiers: [.command, .option])

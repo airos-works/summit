@@ -664,6 +664,7 @@ struct VerticalTabs<Header: View>: View {
     var maximum: CGFloat = 380
     @ViewBuilder let header: () -> Header
     @State private var dragging: CGFloat?
+    @State private var liveHeight: CGFloat = 240
     @Environment(\.layoutDirection) private var direction
     #if os(macOS)
     private let minimum: CGFloat = 160
@@ -724,6 +725,17 @@ struct VerticalTabs<Header: View>: View {
                         }
                     }
                     #endif
+                }
+                if !collapsed, browser.canShowLiveFolders,
+                   browser.core.liveFolders.contains(where: { $0.matchesSpace(browser.active.space) }) {
+                    Divider()
+                    ScrollView {
+                        LiveFolderRows(browser: browser, service: browser.profile.liveFolders, narrow: actual < 200)
+                            .padding(.horizontal, 5)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { liveHeight = $0 }
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxHeight: min(240, max(30, liveHeight)))
                 }
                 Divider()
                 Button { browser.panel = .tabs } label: {

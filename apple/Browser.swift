@@ -32,6 +32,7 @@ final class BrowserProfile {
     #if os(macOS)
     let power = BusyTabs()
     #endif
+    lazy var liveFolders = LiveFolders(profile: self)
     lazy var reader = FeedService(profile: self)
     private lazy var saver = MemorySaver(profile: self)
     let core = openProfile()
@@ -442,6 +443,7 @@ final class Browser: NSObject, ObservableObject {
     @Published var tabs: [Tab] = [] {
         didSet { syncStrip() }
     }
+    @Published var liveDraft: LiveFolderDraft?
     @Published var feedSheet: FeedSheet?
     @Published var tweakPanel: TweakPanel?
     @Published var engineDraft: EngineDraft?
@@ -716,6 +718,7 @@ final class Browser: NSObject, ObservableObject {
     }
 
     func spacesChanged() {
+        profile.liveFolders.changed()
         for window in profile.browsers { window.resolveSpaces() }
         save()
     }
@@ -1443,6 +1446,8 @@ final class Browser: NSObject, ObservableObject {
     }
 
     func clearSiteData() async {
+        profile.liveFolders.clearSiteData(true)
+        defer { profile.liveFolders.clearSiteData(false) }
         for window in profile.browsers {
             window.recentClose = nil
             for tab in window.tabs { tab.forgetSuspendedHistory() }

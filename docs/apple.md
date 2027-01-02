@@ -326,6 +326,34 @@ to the bundled rules. While updates are enabled, open **Filter Subscriptions
 and Personal Rules** to select optional lists, subscribe to a trusted HTTPS
 address or enter your own filters. Reload existing tabs after compilation.
 
+### Live folders
+
+Choose **File → New Live Folder** on Mac or **Tabs → New Live Folder**
+on mobile. The address field and More menu also offer the command. Select
+GitHub or GitLab, a list of pull requests, merge requests or issues and an
+optional search or project. Limit the folder to this space or share it
+across spaces. Saving opens the vertical sidebar on Mac and in wide iPad
+windows. The Tabs panel also lists folders on smaller screens.
+
+Choose a row to open the item. The browser follows your switch-to-open-tab
+preference. Use the folder menu to refresh, edit, open the full list on
+the site or remove the folder. The sidebar hides these lists when collapsed.
+Private tabs, temporary containers and small windows have no live folders.
+
+[Shared live folder code](live-folders.md) builds the request, reads the
+response and chooses the refresh interval. Folder definitions are local.
+Results stay in memory and are separate for each regular container. The
+browser uses the active container’s sign-in for the site over HTTPS. The
+request rejects redirects, does not prompt for credentials, uses system
+certificate trust and allows 30 seconds and 2 MiB per response. A temporary
+failure keeps the previous rows. A sign-out clears them. Clearing website
+data also discards in-flight lists. Turn off **Settings → Privacy → Refresh
+live folders** to keep the current lists without new requests.
+
+The smoke check uses loopback fixtures in an isolated profile. Repeat with
+a real account for each service and a trusted self-hosted GitLab server.
+GitHub can change the format of its search response independently of Summit.
+
 ### Feeds
 
 In a regular tab, use the feed symbol in the address field to preview a
@@ -337,7 +365,9 @@ include search, stars, Reading List, OPML and the J/K, S, M and O keys.
 
 Each writable profile owns one store beside profile.json and one queue
 for refreshes. The reader checks for due subscriptions while Summit runs
-with a regular tab active. It makes up to four requests at once using
+with a regular tab active. Turn off **Allow feed previews and updates** in
+Privacy settings to read saved posts without requesting new feeds. The
+reader makes up to four requests at once using
 ephemeral URL sessions without tab cookies or shared credentials. The
 system’s App Transport Security policy applies. No background entitlement
 is needed. Automatic checks and system notifications stay off in isolated

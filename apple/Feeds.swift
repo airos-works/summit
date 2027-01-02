@@ -36,6 +36,7 @@ extension Tab {
             // Probe a displayed XML tree once. Leave ordinary XML and the
             // raw source alone, even after navigating back to this address.
             if data["xml"] as? Bool == true, !self.postPage, self.browser?.active === self,
+               self.browser?.core.refreshFeeds == true,
                self.probedFeeds.insert(url.absoluteString).inserted,
                let request = SummitFeedRequest.preview(url.absoluteString) {
                 self.browser?.profile.reader.fetch(request) { [weak self, weak web] in
@@ -52,6 +53,10 @@ extension Tab {
 extension Browser {
     func showFeeds(preview: SummitFeedRequest? = nil) {
         guard active.allowsFeeds, let feeds = core.feeds else { return }
+        if preview != nil && !core.refreshFeeds {
+            notice = "Feed connections are off in Settings → Privacy."
+            return
+        }
         feedSheet = FeedSheet(browser: self, store: feeds, preview: preview)
     }
 }
@@ -108,7 +113,7 @@ final class FeedService: NSObject, UNUserNotificationCenterDelegate {
         timer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(15))
             while let self, !Task.isCancelled {
-                if self.profile.browsers.contains(where: { $0.active?.allowsFeeds == true }) {
+                if self.profile.core.refreshFeeds, self.profile.browsers.contains(where: { $0.active?.allowsFeeds == true }) {
                     self.refresh(dueOnly: true)
                 }
                 try? await Task.sleep(for: .seconds(60))
@@ -116,7 +121,18 @@ final class FeedService: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    func connectionsChanged() {
+        if profile.core.refreshFeeds {
+            if !profile.isolated { refresh(dueOnly: true) }
+        } else {
+            downloads.cancelAllOperations()
+            for browser in profile.browsers where browser.feedSheet?.previewing == true { browser.feedSheet = nil }
+        }
+        for browser in profile.browsers { browser.objectWillChange.send() }
+    }
+
     func fetch(_ request: SummitFeedRequest, then: @escaping @MainActor () -> Void) {
+        guard profile.core.refreshFeeds else { return }
         downloads.addOperation {
             request.fetch()
             DispatchQueue.main.async { then() }
@@ -125,6 +141,10 @@ final class FeedService: NSObject, UNUserNotificationCenterDelegate {
 
     func refresh(_ identifier: String = "", dueOnly: Bool = false, sender: FeedSheet? = nil) {
         guard let store = profile.core.feeds else { return }
+        guard profile.core.refreshFeeds else {
+            sender?.status = "Feed refreshes are off in Settings → Privacy."
+            return
+        }
         let work = queue
         work.async {
             let requests = store.requests(identifier, dueOnly: dueOnly)

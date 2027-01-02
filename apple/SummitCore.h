@@ -327,9 +327,48 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 @property(nonatomic) uint64_t bytes;
 @end
 
+// Immutable snapshots. Only definitions belong to the profile. A response
+// and its refresh clock belong to one running browser profile.
+typedef NS_ENUM(NSInteger, SummitLiveFilter) {
+    SummitLiveFilterMine, SummitLiveFilterReviews, SummitLiveFilterAssigned, SummitLiveFilterQuery
+};
+
+@interface SummitLiveFolder : NSObject
+@property(nonatomic, readonly) NSString *identifier, *name, *title, *host, *query, *space, *problem;
+@property(nonatomic, readonly) NSString *requestAddress, *pageAddress;
+@property(nonatomic, readonly) BOOL gitLab, issues, collapsed;
+@property(nonatomic, readonly) SummitLiveFilter filter;
+- (instancetype)initWithOriginal:(nullable SummitLiveFolder *)original name:(NSString *)name
+    gitLab:(BOOL)gitLab host:(NSString *)host issues:(BOOL)issues filter:(SummitLiveFilter)filter
+    query:(NSString *)query space:(NSString *)space;
+- (BOOL)matchesSpace:(NSString *)space;
+- (BOOL)sameListing:(SummitLiveFolder *)other;
+@end
+
+@interface SummitLiveItem : NSObject
+@property(nonatomic, readonly) NSString *address, *title, *place, *author, *state;
+@property(nonatomic, readonly) NSInteger comments;
+@end
+
+@interface SummitLiveList : NSObject
+@property(nonatomic, readonly) SummitLiveFolder *folder;
+@property(nonatomic, readonly) NSString *message;
+@property(nonatomic, readonly) NSArray<SummitLiveItem *> *items;
+@property(nonatomic, readonly) NSUInteger more;
+- (instancetype)initWithFolder:(SummitLiveFolder *)folder;
+- (BOOL)due:(int64_t)now visible:(BOOL)visible manual:(BOOL)manual;
+- (SummitLiveList *)reading:(NSInteger)status data:(NSData *)data at:(int64_t)now;
+@end
+
 // One owner on the main actor. Only the core writer touches its snapshots.
 @interface SummitCore : NSObject
 @property(nonatomic, readonly, nullable) SummitFeeds *feeds;
+@property(nonatomic, readonly) BOOL canEditLiveFolders, connectionsEnabled;
+@property(nonatomic) BOOL refreshLiveFolders, refreshFeeds;
+@property(nonatomic, readonly) NSArray<SummitLiveFolder *> *liveFolders;
+- (NSString *)saveLiveFolder:(SummitLiveFolder *)folder replacing:(nullable SummitLiveFolder *)original;
+- (BOOL)collapseLiveFolder:(SummitLiveFolder *)original collapsed:(BOOL)collapsed;
+- (BOOL)removeLiveFolder:(SummitLiveFolder *)original;
 #if TARGET_OS_IOS
 + (NSString *)paperScript;
 + (CGSize)paperSize:(NSString *)hint fallback:(CGSize)fallback;

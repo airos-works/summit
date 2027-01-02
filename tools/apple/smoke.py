@@ -112,6 +112,36 @@ class Fixture(BaseHTTPRequestHandler):
             body = ('<!doctype html><meta name="viewport" content="width=device-width">'
                     f'<title>History {self.path[-1]}</title><textarea></textarea><div style="height:5000px"></div>').encode()
         mime, body = self.server.media.get(self.path, ('text/html', body))
+        if self.path == '/live/start':
+            body = b'<!doctype html><title>Folder account</title>'
+        if self.path == '/live/redirect':
+            self.send_response(302)
+            self.send_header('Location', '/live/start')
+            self.end_headers()
+            return
+        if self.path == '/live/large':
+            self.send_response(200)
+            self.send_header('Content-Length', str(2 * 1024 * 1024 + 1))
+            self.end_headers()
+            return
+        if self.path in ('/live/github', '/live/gitlab'):
+            if self.headers.get('Accept') != 'application/json' or self.headers.get('Referer'):
+                self.send_error(400)
+                return
+            if 'live_fixture=regular' not in self.headers.get('Cookie', ''):
+                self.send_response(401)
+                self.end_headers()
+                return
+            mime = 'application/json'
+            if self.path == '/live/github':
+                body = (b'{"payload":{"results":[{"number":41,"hl_title":"Restore the sidebar after reopening a window",'
+                        b'"repo":{"repository":{"owner_login":"trail","name":"browser"}},"state":"draft","num_comments":3},'
+                        b'{"number":39,"hl_title":"Improve contrast in Reader",'
+                        b'"repo":{"repository":{"owner_login":"trail","name":"browser"}},"state":"open"}],'
+                        b'"logged_in":true,"result_count":5}}')
+            else:
+                body = (b'[{"web_url":"https://forge.test/team/web/-/issues/12","title":"Remember zoom",'
+                        b'"state":"opened","references":{"full":"team/web#12"}}]')
         if self.path == '/feed-offer':
             body = (b'<!doctype html><title>Trail News</title>'
                     b'<link rel="alternate" type="application/rss+xml" href="/trail.rss" title="Trail news">'
@@ -145,6 +175,8 @@ class Fixture(BaseHTTPRequestHandler):
         if self.path in ('/control.js', '/ads/custom_ads.js'):
             mime, body = 'application/javascript', b'/* local script */'
         self.send_response(200)
+        if self.path == '/live/start':
+            self.send_header('Set-Cookie', 'live_fixture=regular; Path=/live/; HttpOnly; SameSite=Lax')
         if self.path == '/feed-offer':
             self.send_header('Set-Cookie', 'feed_session=active; Path=/; HttpOnly; SameSite=Lax')
         if self.path == '/trail.rss':

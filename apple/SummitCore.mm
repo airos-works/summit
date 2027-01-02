@@ -44,6 +44,8 @@
 #include "../linux/common/Responsive.h"
 #endif
 #include "core/ProfileLock.h"
+#include "core/LiveFolders.h"
+#include "core/OwnConnections.h"
 #include "core/Protocol.h"
 #include "core/ProfileWriter.h"
 #include "core/ContainerHistory.h"
@@ -1038,6 +1040,100 @@ static memory::Budget DeviceBudget(const Profile& profile)
 #endif
 }
 
+@implementation SummitLiveFolder {
+    live::Folder _folder;
+}
+- (instancetype)initWithValue:(const live::Folder&)folder
+{
+    if ((self = [super init])) _folder = folder;
+    return self;
+}
+- (instancetype)initWithOriginal:(SummitLiveFolder *)original name:(NSString *)name
+    gitLab:(BOOL)gitLab host:(NSString *)host issues:(BOOL)issues filter:(SummitLiveFilter)filter
+    query:(NSString *)query space:(NSString *)space
+{
+    live::Folder folder;
+    folder.id = original ? original->_folder.id : Native([NSUUID.UUID.UUIDString stringByReplacingOccurrencesOfString:@"-" withString:@""]);
+    folder.name = Native(name);
+    folder.service = gitLab ? live::Service::GitLab : live::Service::GitHub;
+    folder.host = Native(host);
+    folder.kind = issues ? live::Kind::Issues : live::Kind::Pulls;
+    folder.list = static_cast<live::List>(filter);
+    folder.query = Native(query);
+    folder.space = Native(space);
+    folder.collapsed = original && original.collapsed;
+    return [self initWithValue:live::Cleaned(std::move(folder))];
+}
+- (const live::Folder&)value { return _folder; }
+- (NSString *)identifier { return String(_folder.id); }
+- (NSString *)name { return String(_folder.name); }
+- (NSString *)title { return _folder.name.empty() ? String(live::DefaultName(_folder)) : self.name; }
+- (NSString *)host { return String(_folder.host); }
+- (NSString *)query { return String(_folder.query); }
+- (NSString *)space { return String(_folder.space); }
+- (NSString *)problem { return String(live::Problem(_folder)); }
+- (NSString *)requestAddress { return self.problem.length ? @"" : String(live::RequestURL(_folder)); }
+- (NSString *)pageAddress { return self.problem.length ? @"" : String(live::PageURL(_folder)); }
+- (BOOL)gitLab { return _folder.service == live::Service::GitLab; }
+- (BOOL)issues { return _folder.kind == live::Kind::Issues; }
+- (BOOL)collapsed { return _folder.collapsed; }
+- (SummitLiveFilter)filter { return static_cast<SummitLiveFilter>(_folder.list); }
+- (BOOL)matchesSpace:(NSString *)space
+{
+    return _folder.space.empty() || _folder.space == (space.length ? Native(space) : kDefaultSpaceID);
+}
+- (BOOL)sameListing:(SummitLiveFolder *)other
+{
+    return other && _folder.id == other->_folder.id && _folder.space == other->_folder.space
+        && _folder.list == other->_folder.list && live::RequestURL(_folder) == live::RequestURL(other->_folder);
+}
+@end
+
+@implementation SummitLiveItem
+- (instancetype)initWithRow:(const live::Row&)row
+{
+    if ((self = [super init])) {
+        _address = String(row.url);
+        _title = String(row.title);
+        _place = String(row.place);
+        _author = String(row.author);
+        _state = String(live::StateName(row.state));
+        _comments = row.comments;
+    }
+    return self;
+}
+@end
+
+@implementation SummitLiveList {
+    live::State _state;
+}
+- (instancetype)initWithFolder:(SummitLiveFolder *)folder
+{
+    if ((self = [super init])) {
+        _folder = folder;
+        _items = @[];
+    }
+    return self;
+}
+- (NSString *)message { return String(live::Message([_folder value], _state)); }
+- (NSUInteger)more { return _state.more; }
+- (BOOL)due:(int64_t)now visible:(BOOL)visible manual:(BOOL)manual
+{
+    return live::Due(_state, visible, now, manual);
+}
+- (SummitLiveList *)reading:(NSInteger)status data:(NSData *)data at:(int64_t)now
+{
+    auto next = [[SummitLiveList alloc] initWithFolder:_folder];
+    next->_state = _state;
+    if (status == 0) live::Failed(next->_state, now);
+    else live::Read([_folder value], next->_state, int(status), {static_cast<const char *>(data.bytes), data.length}, now);
+    auto items = [NSMutableArray array];
+    for (const auto& row : next->_state.rows) [items addObject:[[SummitLiveItem alloc] initWithRow:row]];
+    next->_items = [items copy];
+    return next;
+}
+@end
+
 @implementation SummitCore {
     Profile _profile;
     memory::Pressure _pressure;
@@ -1627,6 +1723,65 @@ return true;
     return String(target);
 }
 
+- (BOOL)canEditLiveFolders { return _writable; }
+- (BOOL)connectionsEnabled { return _profile.services.enabled; }
+- (BOOL)refreshLiveFolders { return OwnConnectionAllowed(_profile.services, "live-folders"); }
+- (BOOL)refreshFeeds { return OwnConnectionAllowed(_profile.services, "feeds"); }
+- (void)setConnection:(const char *)service enabled:(BOOL)enabled
+{
+    if (!_writable) return;
+    if (enabled) _profile.services.off.erase(service);
+    else _profile.services.off.insert(service);
+    [self save];
+}
+- (void)setRefreshLiveFolders:(BOOL)value { [self setConnection:"live-folders" enabled:value]; }
+- (void)setRefreshFeeds:(BOOL)value { [self setConnection:"feeds" enabled:value]; }
+
+- (NSArray<SummitLiveFolder *> *)liveFolders
+{
+    auto result = [NSMutableArray array];
+    for (const auto& folder : _profile.liveFolders)
+        [result addObject:[[SummitLiveFolder alloc] initWithValue:folder]];
+    return result;
+}
+
+- (NSString *)saveLiveFolder:(SummitLiveFolder *)folder replacing:(SummitLiveFolder *)original
+{
+    if (!_writable) return @"This profile is read-only.";
+    if (folder.problem.length) return folder.problem;
+    const auto& value = [folder value];
+    if (!value.space.empty() && !_profile.spaces.contains(value.space)
+        && !(_profile.spaces.empty() && value.space == kDefaultSpaceID)) return @"This space no longer exists.";
+    auto& folders = _profile.liveFolders;
+    auto found = std::find_if(folders.begin(), folders.end(), [&](const auto& item) { return item.id == value.id; });
+    if (original) {
+        if (found == folders.end() || *found != [original value]) return @"This folder has changed. Reopen it and try again.";
+        *found = value;
+    } else {
+        if (found != folders.end()) return @"This folder already exists.";
+        if (folders.size() >= live::kMaxFolders) return @"You can have up to 20 live folders.";
+        folders.push_back(value);
+    }
+    [self save];
+    return @"";
+}
+- (BOOL)collapseLiveFolder:(SummitLiveFolder *)original collapsed:(BOOL)collapsed
+{
+    if (!_writable || !original) return NO;
+    auto& folders = _profile.liveFolders;
+    auto found = std::find(folders.begin(), folders.end(), [original value]);
+    if (found == folders.end()) return NO;
+    found->collapsed = collapsed;
+    [self save];
+    return YES;
+}
+- (BOOL)removeLiveFolder:(SummitLiveFolder *)original
+{
+    if (!_writable || !original || !std::erase(_profile.liveFolders, [original value])) return NO;
+    [self save];
+    return YES;
+}
+
 - (NSArray<SummitSpace *> *)spaces
 {
     auto result = [NSMutableArray<SummitSpace *> array];
@@ -1785,6 +1940,12 @@ static std::string SpaceToEdit(SpaceMap& spaces, NSString *identifier)
     auto owner = _profile.spaceContainers.find(Native(identifier));
     if (owner != _profile.spaceContainers.end() && _histories->Has(owner->second)) return NO;
     if (!_writable || !RemoveSpace(_profile.spaces, _profile.spaceContainers, Native(identifier))) return NO;
+    // Keep a scoped folder scoped, even when the owning space goes away.
+    for (auto& folder : _profile.liveFolders)
+        if (folder.space == Native(identifier) && !folder.space.empty()) {
+            folder.space = Native([self resolvedSpace:@""]);
+            if (folder.space.empty()) folder.space = kDefaultSpaceID;
+        }
     _profile.spaceContainerSources = ValidSpaceContainerSources(_profile.spaces, _profile.spaceContainers,
         _profile.spaceContainerSources);
     if (!KnownContainer(_profile, _profile.newTabContainer)) _profile.newTabContainer = kNewTabsNoContainer;

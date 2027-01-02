@@ -250,7 +250,7 @@ between windows still need separate checks.
 ## Address field commands
 
 Of the 80 browser commands in `src/core/Commands.cpp` referenced by
-`src/ui/BrowserWindowCommands.cpp`, 72 have an address field entry and
+`src/ui/BrowserWindowCommands.cpp`, 73 have an address field entry and
 handler on Mac. This count includes Settings, whose title comes from a
 macro. It excludes settings subpages, calculations and quick-create
 addresses. It measures source coverage. Availability depends on the
@@ -263,14 +263,27 @@ selection on a loaded document without overwriting the system clipboard.
 
 Clear History in the address field asks before clearing the profile's
 shared and separate histories and recently closed tabs. Test cancellation first. The remaining
-8 command IDs fall into these groups.
+7 command IDs fall into these groups.
 
 | Area | Missing from the address field |
 | --- | --- |
-| Windows and tabs | New Live Folder |
 | Privacy and routing | New Private Window with Tor, New Tor Connection for This Site, Lock Private Windows, Privacy Report |
 | Page actions | Translate Page |
 | Data and sites | Import from Another Browser, Install as App |
+
+## Live folders
+
+Compare [air/OS live folders](live-folders.md) with **File → New Live
+Folder**. Check creation starting from horizontal tabs and from a narrow,
+collapsed sidebar. Try a global folder and one limited to the active space.
+Test review requests, assigned issues and GitLab projects. Check keyboard
+selection, the manual refresh limit, editing, cancellation and removal.
+
+Apple uses the active regular container for the list and its links. Compare
+two accounts in separate containers and verify that closing a private tab
+does not disrupt the regular list. Clear Website Data and confirm that
+previously fetched rows disappear. Check the [Apple transport and refresh
+notes](apple.md#live-folders). Use system-trusted certificates for GitLab.
 
 ## Feeds
 

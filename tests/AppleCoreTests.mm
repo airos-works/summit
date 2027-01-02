@@ -362,6 +362,62 @@ int main()
             CHECK(([[SummitTabLayout duplicateTabs:ids addresses:urls fixed:@[@NO, @YES, @NO, @NO]
                 recent:@[@1, @4, @3]] isEqual:@[@1, @3]]));
         }
+        auto liveFolder = [folder URLByAppendingPathComponent:@"LiveFolders"];
+        @autoreleasepool {
+            auto core = [[SummitCore alloc] initWithFolder:liveFolder];
+            CHECK(core.canEditLiveFolders && core.refreshLiveFolders && core.refreshFeeds && core.connectionsEnabled);
+            CHECK(!core.liveFolders.count);
+            auto other = [[SummitCore alloc] initWithFolder:liveFolder];
+            auto review = [[SummitLiveFolder alloc] initWithOriginal:nil name:@"" gitLab:NO host:@""
+                issues:NO filter:SummitLiveFilterReviews query:@"" space:@"home"];
+            CHECK(!other.canEditLiveFolders && [other saveLiveFolder:review replacing:nil].length);
+            CHECK([review.title isEqual:@"Reviews for Me"] && [review matchesSpace:@""] && ![review matchesSpace:@"another"]);
+            CHECK([review.requestAddress hasPrefix:@"https://github.com/search?"] && [review.requestAddress containsString:@"review-requested"]);
+            CHECK(![core saveLiveFolder:review replacing:nil].length && core.liveFolders.count == 1);
+            CHECK([core saveLiveFolder:review replacing:nil].length && ![core saveLiveFolder:review replacing:review].length);
+            auto bad = [[SummitLiveFolder alloc] initWithOriginal:review name:@"" gitLab:YES host:@"bad host"
+                issues:YES filter:SummitLiveFilterQuery query:@"group/project" space:@""];
+            CHECK(bad.problem.length && !bad.requestAddress.length && [core saveLiveFolder:bad replacing:review].length);
+            auto first = [[SummitLiveList alloc] initWithFolder:review];
+            CHECK(![first due:100 visible:NO manual:NO] && [first due:100 visible:YES manual:NO]);
+            auto answer = [@"{\"payload\":{\"logged_in\":true,\"result_count\":3,\"results\":[{\"number\":42,"
+                "\"repo\":{\"repository\":{\"owner_login\":\"example\",\"name\":\"browser\"}},\"state\":\"draft\","
+                "\"author_name\":\"Ari\",\"hl_title\":\"Sample <em>item</em>\",\"num_comments\":2}]}}" dataUsingEncoding:NSUTF8StringEncoding];
+            auto list = [first reading:200 data:answer at:100];
+            CHECK(list.items.count == 1 && list.more == 2 && !first.items.count && !list.message.length);
+            auto item = list.items.firstObject;
+            CHECK([item.address isEqual:@"https://github.com/example/browser/pull/42"] && [item.title isEqual:@"Sample item"]);
+            CHECK([item.state isEqual:@"Draft"] && [item.place isEqual:@"example/browser #42"] && item.comments == 2);
+            CHECK(![list due:109 visible:YES manual:YES] && [list due:110 visible:YES manual:YES]);
+            CHECK(![list due:399 visible:YES manual:NO] && [list due:400 visible:YES manual:NO]);
+            auto retry = [list reading:429 data:NSData.data at:400];
+            CHECK(retry.items.count && retry.message.length && ![retry due:700 visible:YES manual:NO]);
+            auto signedOut = [retry reading:401 data:NSData.data at:1000];
+            CHECK(!signedOut.items.count && !signedOut.more && [signedOut.message containsString:@"Sign in"]);
+            CHECK([core collapseLiveFolder:review collapsed:YES] && ![core removeLiveFolder:review]);
+            auto saved = core.liveFolders.firstObject;
+            CHECK(saved.collapsed && [saved sameListing:review]);
+            auto work = [core addSpace:@"Work" container:0];
+            auto project = [[SummitLiveFolder alloc] initWithOriginal:saved name:@"  My work  " gitLab:YES
+                host:@"https://Forge.Example.com/" issues:YES filter:SummitLiveFilterQuery query:@"team/library/" space:work];
+            CHECK(![project sameListing:saved] && [project.title isEqual:@"My work"] && project.collapsed);
+            CHECK([project.pageAddress isEqual:@"https://forge.example.com/team/library/-/issues"]);
+            CHECK([core saveLiveFolder:project replacing:review].length && ![core saveLiveFolder:project replacing:saved].length);
+            CHECK([core removeSpace:work] && [core.liveFolders.firstObject.space isEqual:@"home"]);
+            core.refreshLiveFolders = NO;
+            core.refreshFeeds = NO;
+        }
+        @autoreleasepool {
+            auto core = [[SummitCore alloc] initWithFolder:liveFolder];
+            CHECK(!core.refreshLiveFolders && !core.refreshFeeds);
+            auto saved = core.liveFolders.firstObject;
+            CHECK(saved.gitLab && saved.issues && saved.collapsed && [saved.query isEqual:@"team/library"]);
+            CHECK([saved matchesSpace:@"home"] && ![saved matchesSpace:@"other"]);
+            CHECK(![[SummitLiveList alloc] initWithFolder:saved].items.count);
+            CHECK([core removeLiveFolder:saved] && !core.liveFolders.count);
+            core.refreshLiveFolders = YES;
+            CHECK(core.refreshLiveFolders && !core.refreshFeeds);
+        }
         auto feedFolder = [folder URLByAppendingPathComponent:@"FeedReader"];
         auto feedURL = @"https://news.trail.test/rss";
         @autoreleasepool {
