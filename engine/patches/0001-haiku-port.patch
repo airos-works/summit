@@ -12656,7 +12656,7 @@ index c0860ef75b3d1618be2f863a8796369ddbc62c55..f4621bc41716ef94114ddb4e1d9aca45
      platform/mock/MediaPlaybackTargetPickerMock.h
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnAdapter.cpp b/Source/WebCore/Modules/WebGPU/Dawn/DawnAdapter.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..74ff8da739e12e139884421fd6c03b24e178c868
+index 0000000000000000000000000000000000000000..d7c0484b4ef50859d35215fb2323c3b5af9940c0
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnAdapter.cpp
 @@ -0,0 +1,244 @@
@@ -12817,7 +12817,7 @@ index 0000000000000000000000000000000000000000..74ff8da739e12e139884421fd6c03b24
 +    return m_instance.ptr();
 +}
 +
-+void Adapter::requestDevice(const DeviceDescriptor& descriptor, CompletionHandler<void(std::expected<Ref<WebGPU::Device>, String>&&)>&& callback)
++void Adapter::requestDevice(const DeviceDescriptor& descriptor, CompletionHandler<void(std::expected<Ref<WebGPU::Device>, RefPtr<StringImpl>>&&)>&& callback)
 +{
 +    // The DOM layer checked the features and limits against the adapter's, and added the features
 +    // that they imply. Dawn knows some features that the API does not, and the other way round.
@@ -12894,7 +12894,7 @@ index 0000000000000000000000000000000000000000..74ff8da739e12e139884421fd6c03b24
 +        if (status != WGPURequestDeviceStatus_Success || !adoptedDevice) {
 +            auto error = fromWGPUStringView(message);
 +            WTFLogAlways("WebGPU: requestDevice failed (%d): %s", static_cast<int>(status), makeUTF8CString(error).legacyCStringPointer());
-+            callback(std::unexpected(WTF::move(error)));
++            callback(std::unexpected(error.releaseImpl()));
 +            return;
 +        }
 +        callback(Ref<WebGPU::Device> { Device::create(WTF::move(adoptedDevice), protectedThis.get(), WTF::move(features), limits, WTF::move(state)) });
@@ -12906,7 +12906,7 @@ index 0000000000000000000000000000000000000000..74ff8da739e12e139884421fd6c03b24
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnAdapter.h b/Source/WebCore/Modules/WebGPU/Dawn/DawnAdapter.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..7949bf7a3e3f0cf227e1d28b982051a3667a4149
+index 0000000000000000000000000000000000000000..d2e476c85beb04a86958f7fbfcf19c0097026631
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnAdapter.h
 @@ -0,0 +1,79 @@
@@ -12966,8 +12966,8 @@ index 0000000000000000000000000000000000000000..7949bf7a3e3f0cf227e1d28b982051a3
 +    const WebGPU::Limits& limits() const final { return m_limits; }
 +    WebGPU::AdapterInfo info() final { return m_info; }
 +    bool isXRCompatible() const final { return false; }
-+    void requestDevice(const WebGPU::DeviceDescriptor&, CompletionHandler<void(std::expected<Ref<WebGPU::Device>, String>&&)>&&) final;
-+    void setLabel(String&&) final { }
++    void requestDevice(const WebGPU::DeviceDescriptor&, CompletionHandler<void(std::expected<Ref<WebGPU::Device>, RefPtr<StringImpl>>&&)>&&) final;
++    void setLabel(RefPtr<StringImpl>&&) final { }
 +    bool isValid() const final { return !!m_backing; }
 +
 +private:
@@ -12991,7 +12991,7 @@ index 0000000000000000000000000000000000000000..7949bf7a3e3f0cf227e1d28b982051a3
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnBuffer.cpp b/Source/WebCore/Modules/WebGPU/Dawn/DawnBuffer.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..290f123e844b756fb628280aeff198a1319cc86c
+index 0000000000000000000000000000000000000000..5f85395d8dbc28fe81fc15751c7dd476d4fa4b72
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnBuffer.cpp
 @@ -0,0 +1,133 @@
@@ -13120,7 +13120,7 @@ index 0000000000000000000000000000000000000000..290f123e844b756fb628280aeff198a1
 +    }
 +}
 +
-+void Buffer::setLabel(String&& label)
++void Buffer::setLabel(RefPtr<StringImpl>&& label)
 +{
 +    wgpuBufferSetLabel(m_backing.get(), toBackingStringView(label));
 +}
@@ -13130,7 +13130,7 @@ index 0000000000000000000000000000000000000000..290f123e844b756fb628280aeff198a1
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnBuffer.h b/Source/WebCore/Modules/WebGPU/Dawn/DawnBuffer.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..570ebcd6437c5c480718c85fa74022f07f888201
+index 0000000000000000000000000000000000000000..d51687658681e4c905272e2649f1abc7bf7dda5a
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnBuffer.h
 @@ -0,0 +1,82 @@
@@ -13195,7 +13195,7 @@ index 0000000000000000000000000000000000000000..570ebcd6437c5c480718c85fa74022f0
 +    uint64_t size() const final { return m_size; }
 +    OptionSet<WebGPU::BufferUsage> usage() const final { return m_usage; }
 +    WebGPU::BufferMapState mapState() const final;
-+    void setLabel(String&&) final;
++    void setLabel(RefPtr<StringImpl>&&) final;
 +    bool isValid() const final { return !!m_backing; }
 +
 +private:
@@ -13218,7 +13218,7 @@ index 0000000000000000000000000000000000000000..570ebcd6437c5c480718c85fa74022f0
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnCommandEncoder.cpp b/Source/WebCore/Modules/WebGPU/Dawn/DawnCommandEncoder.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c86cbd06fc91056ef6c3cfe63de6b167ea6ef7e7
+index 0000000000000000000000000000000000000000..62054be9a8187409ecbf1ae6f160c41d42fb1906
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnCommandEncoder.cpp
 @@ -0,0 +1,274 @@
@@ -13370,7 +13370,7 @@ index 0000000000000000000000000000000000000000..c86cbd06fc91056ef6c3cfe63de6b167
 +
 +RefPtr<WebGPU::ComputePassEncoder> CommandEncoder::beginComputePass(const std::optional<ComputePassDescriptor>& descriptor)
 +{
-+    auto label = toBackingStringView(descriptor ? descriptor->label : emptyString());
++    auto label = toBackingStringView(descriptor ? descriptor->label : nullptr);
 +
 +    std::optional<WGPUPassTimestampWrites> timestampWrites;
 +    if (descriptor && descriptor->timestampWrites)
@@ -13419,7 +13419,7 @@ index 0000000000000000000000000000000000000000..c86cbd06fc91056ef6c3cfe63de6b167
 +    wgpuCommandEncoderClearBuffer(m_backing.get(), downcast<Buffer>(buffer).backing(), offset, size.value_or(WGPU_WHOLE_SIZE));
 +}
 +
-+void CommandEncoder::pushDebugGroup(String&& groupLabel)
++void CommandEncoder::pushDebugGroup(RefPtr<StringImpl>&& groupLabel)
 +{
 +    wgpuCommandEncoderPushDebugGroup(m_backing.get(), toBackingStringView(groupLabel));
 +}
@@ -13429,7 +13429,7 @@ index 0000000000000000000000000000000000000000..c86cbd06fc91056ef6c3cfe63de6b167
 +    wgpuCommandEncoderPopDebugGroup(m_backing.get());
 +}
 +
-+void CommandEncoder::insertDebugMarker(String&& markerLabel)
++void CommandEncoder::insertDebugMarker(RefPtr<StringImpl>&& markerLabel)
 +{
 +    wgpuCommandEncoderInsertDebugMarker(m_backing.get(), toBackingStringView(markerLabel));
 +}
@@ -13456,25 +13456,25 @@ index 0000000000000000000000000000000000000000..c86cbd06fc91056ef6c3cfe63de6b167
 +
 +// Dawn reports the errors of an encoder when it is finished, so an invalid pass is an injected
 +// error and a pass that Dawn rejects (one with no attachments), which the error makes an error pass.
-+RefPtr<WebGPU::RenderPassEncoder> CommandEncoder::beginInvalidRenderPass(String&& error)
++RefPtr<WebGPU::RenderPassEncoder> CommandEncoder::beginInvalidRenderPass(RefPtr<StringImpl>&& error)
 +{
 +    makeInvalid(WTF::move(error));
 +    WGPURenderPassDescriptor descriptor = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
 +    return RenderPassEncoder::create(adoptWebGPU(wgpuCommandEncoderBeginRenderPass(m_backing.get(), &descriptor)), *this);
 +}
 +
-+RefPtr<WebGPU::ComputePassEncoder> CommandEncoder::beginInvalidComputePass(String&& error)
++RefPtr<WebGPU::ComputePassEncoder> CommandEncoder::beginInvalidComputePass(RefPtr<StringImpl>&& error)
 +{
 +    makeInvalid(WTF::move(error));
 +    return ComputePassEncoder::create(adoptWebGPU(wgpuCommandEncoderBeginComputePass(m_backing.get(), nullptr)));
 +}
 +
-+void CommandEncoder::makeInvalid(String&& error)
++void CommandEncoder::makeInvalid(RefPtr<StringImpl>&& error)
 +{
 +    wgpuCommandEncoderInjectValidationError(m_backing.get(), toBackingStringView(error));
 +}
 +
-+void CommandEncoder::setLabel(String&& label)
++void CommandEncoder::setLabel(RefPtr<StringImpl>&& label)
 +{
 +    wgpuCommandEncoderSetLabel(m_backing.get(), toBackingStringView(label));
 +}
@@ -13488,7 +13488,7 @@ index 0000000000000000000000000000000000000000..c86cbd06fc91056ef6c3cfe63de6b167
 +
 +CommandBuffer::~CommandBuffer() = default;
 +
-+void CommandBuffer::setLabel(String&& label)
++void CommandBuffer::setLabel(RefPtr<StringImpl>&& label)
 +{
 +    wgpuCommandBufferSetLabel(m_backing.get(), toBackingStringView(label));
 +}
@@ -13498,7 +13498,7 @@ index 0000000000000000000000000000000000000000..c86cbd06fc91056ef6c3cfe63de6b167
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnCommandEncoder.h b/Source/WebCore/Modules/WebGPU/Dawn/DawnCommandEncoder.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..fd9d66dbc367d3094ee58d8b2cf37a2bbba1f4d9
+index 0000000000000000000000000000000000000000..f6d30c71de083c8e138ef005c95f1d3afd30cb21
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnCommandEncoder.h
 @@ -0,0 +1,105 @@
@@ -13557,16 +13557,16 @@ index 0000000000000000000000000000000000000000..fd9d66dbc367d3094ee58d8b2cf37a2b
 +    void copyTextureToBuffer(const WebGPU::TexelCopyTextureInfo& source, const WebGPU::TexelCopyBufferInfo& destination, const WebGPU::Extent3D& copySize) final;
 +    void copyTextureToTexture(const WebGPU::TexelCopyTextureInfo& source, const WebGPU::TexelCopyTextureInfo& destination, const WebGPU::Extent3D& copySize) final;
 +    void clearBuffer(WebGPU::Buffer&, uint64_t offset = 0, std::optional<uint64_t> size = std::nullopt) final;
-+    void pushDebugGroup(String&& groupLabel) final;
++    void pushDebugGroup(RefPtr<StringImpl>&& groupLabel) final;
 +    void popDebugGroup() final;
-+    void insertDebugMarker(String&& markerLabel) final;
++    void insertDebugMarker(RefPtr<StringImpl>&& markerLabel) final;
 +    void writeTimestamp(WebGPU::QuerySet&, uint32_t queryIndex) final;
 +    void resolveQuerySet(const WebGPU::QuerySet&, uint32_t firstQuery, uint32_t queryCount, WebGPU::Buffer& destination, uint64_t destinationOffset) final;
 +    RefPtr<WebGPU::CommandBuffer> finish(const WebGPU::CommandBufferDescriptor&) final;
-+    RefPtr<WebGPU::RenderPassEncoder> beginInvalidRenderPass(String&& error) final;
-+    RefPtr<WebGPU::ComputePassEncoder> beginInvalidComputePass(String&& error) final;
-+    void makeInvalid(String&& error) final;
-+    void setLabel(String&&) final;
++    RefPtr<WebGPU::RenderPassEncoder> beginInvalidRenderPass(RefPtr<StringImpl>&& error) final;
++    RefPtr<WebGPU::ComputePassEncoder> beginInvalidComputePass(RefPtr<StringImpl>&& error) final;
++    void makeInvalid(RefPtr<StringImpl>&& error) final;
++    void setLabel(RefPtr<StringImpl>&&) final;
 +    bool isValid() const final { return !!m_backing; }
 +
 +private:
@@ -13587,7 +13587,7 @@ index 0000000000000000000000000000000000000000..fd9d66dbc367d3094ee58d8b2cf37a2b
 +
 +    WGPUCommandBuffer backing() const { return m_backing.get(); }
 +
-+    void setLabel(String&&) final;
++    void setLabel(RefPtr<StringImpl>&&) final;
 +    bool isValid() const final { return !!m_backing; }
 +
 +private:
@@ -14664,7 +14664,7 @@ index 0000000000000000000000000000000000000000..054ede590daff25aa1c65b7d83401921
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnDevice.cpp b/Source/WebCore/Modules/WebGPU/Dawn/DawnDevice.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c21d5cbdf96ceccf74cd42341142a0d692b18f96
+index 0000000000000000000000000000000000000000..9ffb0911b4e50821cd0cac26550a0f37f52025c8
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnDevice.cpp
 @@ -0,0 +1,850 @@
@@ -14745,7 +14745,7 @@ index 0000000000000000000000000000000000000000..c21d5cbdf96ceccf74cd42341142a0d6
 +        WTFLogAlways("WebGPU: uncaptured %s error: %s", type == WGPUErrorType_Validation ? "validation" : type == WGPUErrorType_OutOfMemory ? "out-of-memory" : "internal", makeUTF8CString(string).legacyCStringPointer());
 +    }
 +    if (state->m_uncapturedErrorCallback)
-+        state->m_uncapturedErrorCallback({ *errorType, WTF::move(string) });
++        state->m_uncapturedErrorCallback({ *errorType, string.releaseImpl() });
 +}
 +
 +void DeviceState::deviceLostCallback(const WGPUDevice*, WGPUDeviceLostReason reason, WGPUStringView message, void* userdata, void*)
@@ -14761,7 +14761,7 @@ index 0000000000000000000000000000000000000000..c21d5cbdf96ceccf74cd42341142a0d6
 +    // A lost device reports no errors.
 +    state->m_uncapturedErrorCallback = nullptr;
 +    if (auto handler = std::exchange(state->m_lostHandler, nullptr))
-+        handler(*state->m_lostReason, String { state->m_lostMessage });
++        handler(*state->m_lostReason, RefPtr { state->m_lostMessage.impl() });
 +}
 +
 +void DeviceState::setUncapturedErrorCallback(Function<void(Error&&)>&& callback)
@@ -14773,14 +14773,14 @@ index 0000000000000000000000000000000000000000..c21d5cbdf96ceccf74cd42341142a0d6
 +    m_uncapturedErrorCallback = WTF::move(callback);
 +}
 +
-+void DeviceState::resolveDeviceLostPromise(CompletionHandler<void(DeviceLostReason, String&&)>&& handler)
++void DeviceState::resolveDeviceLostPromise(CompletionHandler<void(DeviceLostReason, RefPtr<StringImpl>&&)>&& handler)
 +{
 +    if (auto previousHandler = std::exchange(m_lostHandler, nullptr))
-+        previousHandler(DeviceLostReason::Destroyed, String { emptyString() });
++        previousHandler(DeviceLostReason::Destroyed, RefPtr { emptyString().impl() });
 +    if (!handler)
 +        return;
 +    if (m_lostReason) {
-+        handler(*m_lostReason, String { m_lostMessage });
++        handler(*m_lostReason, RefPtr { m_lostMessage.impl() });
 +        return;
 +    }
 +    m_lostHandler = WTF::move(handler);
@@ -14987,7 +14987,7 @@ index 0000000000000000000000000000000000000000..c21d5cbdf96ceccf74cd42341142a0d6
 +RefPtr<WebGPU::ShaderModule> Device::createShaderModule(const ShaderModuleDescriptor& descriptor)
 +{
 +    // Compilation hints are only an optimization, and Dawn has none.
-+    return ShaderModule::create(createWGSLShaderModule(m_backing.get(), descriptor.label, descriptor.code), *this);
++    return ShaderModule::create(createWGSLShaderModule(m_backing.get(), String { descriptor.label.get() }, descriptor.code), *this);
 +}
 +
 +// Entry point and constant names reach Dawn as string views, but a name holding a null character is
@@ -15209,7 +15209,7 @@ index 0000000000000000000000000000000000000000..c21d5cbdf96ceccf74cd42341142a0d6
 +{
 +    return {
 +        .reason = status == WGPUCreatePipelineAsyncStatus_ValidationError ? PipelineErrorReason::Validation : PipelineErrorReason::Internal,
-+        .message = fromWGPUStringView(message),
++        .message = fromWGPUStringView(message).releaseImpl(),
 +    };
 +}
 +
@@ -15322,7 +15322,7 @@ index 0000000000000000000000000000000000000000..c21d5cbdf96ceccf74cd42341142a0d6
 +            callback(true, std::nullopt);
 +            return;
 +        }
-+        callback(false, Error { *type, fromWGPUStringView(message) });
++        callback(false, Error { *type, fromWGPUStringView(message).releaseImpl() });
 +    }));
 +}
 +
@@ -15331,7 +15331,7 @@ index 0000000000000000000000000000000000000000..c21d5cbdf96ceccf74cd42341142a0d6
 +    m_state->setUncapturedErrorCallback(WTF::move(callback));
 +}
 +
-+void Device::resolveDeviceLostPromise(CompletionHandler<void(DeviceLostReason, String&&)>&& callback)
++void Device::resolveDeviceLostPromise(CompletionHandler<void(DeviceLostReason, RefPtr<StringImpl>&&)>&& callback)
 +{
 +    m_state->resolveDeviceLostPromise(WTF::move(callback));
 +}
@@ -15457,7 +15457,7 @@ index 0000000000000000000000000000000000000000..c21d5cbdf96ceccf74cd42341142a0d6
 +    });
 +}
 +
-+RefPtr<WebGPU::RenderBundleEncoder> Device::createInvalidRenderBundleEncoder(String&& error)
++RefPtr<WebGPU::RenderBundleEncoder> Device::createInvalidRenderBundleEncoder(RefPtr<StringImpl>&& error)
 +{
 +    // Its errors are reported when it is finished.
 +    WGPUTextureFormat colorFormats[] = { WGPUTextureFormat_RGBA8Unorm };
@@ -15505,12 +15505,12 @@ index 0000000000000000000000000000000000000000..c21d5cbdf96ceccf74cd42341142a0d6
 +    });
 +}
 +
-+void Device::generateAValidationError(String&& message)
++void Device::generateAValidationError(RefPtr<StringImpl>&& message)
 +{
 +    wgpuDeviceInjectError(m_backing.get(), WGPUErrorType_Validation, toBackingStringView(message));
 +}
 +
-+void Device::setLabel(String&& label)
++void Device::setLabel(RefPtr<StringImpl>&& label)
 +{
 +    wgpuDeviceSetLabel(m_backing.get(), toBackingStringView(label));
 +}
@@ -15520,7 +15520,7 @@ index 0000000000000000000000000000000000000000..c21d5cbdf96ceccf74cd42341142a0d6
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnDevice.h b/Source/WebCore/Modules/WebGPU/Dawn/DawnDevice.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..aff21c3624b7321b771f8930b2b2fd805b0b115f
+index 0000000000000000000000000000000000000000..1c807e39d1cffa8fa97ea51c535f40e821266857
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnDevice.h
 @@ -0,0 +1,164 @@
@@ -15576,7 +15576,7 @@ index 0000000000000000000000000000000000000000..aff21c3624b7321b771f8930b2b2fd80
 +    void fillCallbacks(WGPUDeviceDescriptor&);
 +
 +    void setUncapturedErrorCallback(Function<void(WebGPU::Error&&)>&&);
-+    void resolveDeviceLostPromise(CompletionHandler<void(WebGPU::DeviceLostReason, String&&)>&&);
++    void resolveDeviceLostPromise(CompletionHandler<void(WebGPU::DeviceLostReason, RefPtr<StringImpl>&&)>&&);
 +    bool isLost() const { return m_lostReason || m_destroyed; }
 +    void setDestroyed() { m_destroyed = true; }
 +    void setPaused(bool paused) { m_paused = paused; }
@@ -15588,7 +15588,7 @@ index 0000000000000000000000000000000000000000..aff21c3624b7321b771f8930b2b2fd80
 +    static void deviceLostCallback(const WGPUDevice*, WGPUDeviceLostReason, WGPUStringView, void*, void*);
 +
 +    Function<void(WebGPU::Error&&)> m_uncapturedErrorCallback;
-+    CompletionHandler<void(WebGPU::DeviceLostReason, String&&)> m_lostHandler;
++    CompletionHandler<void(WebGPU::DeviceLostReason, RefPtr<StringImpl>&&)> m_lostHandler;
 +    std::optional<WebGPU::DeviceLostReason> m_lostReason;
 +    String m_lostMessage;
 +    bool m_destroyed { false };
@@ -15636,7 +15636,7 @@ index 0000000000000000000000000000000000000000..aff21c3624b7321b771f8930b2b2fd80
 +    void pushErrorScope(WebGPU::ErrorFilter) final;
 +    void popErrorScope(CompletionHandler<void(bool, std::optional<WebGPU::Error>&&)>&&) final;
 +    void setUncapturedErrorCallback(Function<void(WebGPU::Error&&)>&&) final;
-+    void resolveDeviceLostPromise(CompletionHandler<void(WebGPU::DeviceLostReason, String&&)>&&) final;
++    void resolveDeviceLostPromise(CompletionHandler<void(WebGPU::DeviceLostReason, RefPtr<StringImpl>&&)>&&) final;
 +    bool isLost() const final;
 +    void pauseAllErrorReporting(bool pause) final;
 +
@@ -15648,14 +15648,14 @@ index 0000000000000000000000000000000000000000..aff21c3624b7321b771f8930b2b2fd80
 +    RefPtr<WebGPU::ComputePipeline> createInvalidComputePipeline() final;
 +    RefPtr<WebGPU::PipelineLayout> createInvalidPipelineLayout() final;
 +    RefPtr<WebGPU::QuerySet> createInvalidQuerySet() final;
-+    RefPtr<WebGPU::RenderBundleEncoder> createInvalidRenderBundleEncoder(String&& error) final;
++    RefPtr<WebGPU::RenderBundleEncoder> createInvalidRenderBundleEncoder(RefPtr<StringImpl>&& error) final;
 +    RefPtr<WebGPU::RenderPipeline> createInvalidRenderPipeline() final;
 +    RefPtr<WebGPU::Sampler> createInvalidSampler() final;
 +    RefPtr<WebGPU::ShaderModule> createInvalidShaderModule() final;
 +    RefPtr<WebGPU::Texture> createInvalidTexture() final;
-+    void generateAValidationError(String&& message) final;
++    void generateAValidationError(RefPtr<StringImpl>&& message) final;
 +
-+    void setLabel(String&&) final;
++    void setLabel(RefPtr<StringImpl>&&) final;
 +    bool isValid() const final { return !!m_backing; }
 +
 +private:
@@ -15947,7 +15947,7 @@ index 0000000000000000000000000000000000000000..40c466933b4d7f2b7264204c9df4b52f
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnInstance.h b/Source/WebCore/Modules/WebGPU/Dawn/DawnInstance.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..373ba12493822b77d32011955325a0dc73aa2a1a
+index 0000000000000000000000000000000000000000..162202767058c16c89e19ce2e079affe7b68752d
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnInstance.h
 @@ -0,0 +1,66 @@
@@ -16000,7 +16000,7 @@ index 0000000000000000000000000000000000000000..373ba12493822b77d32011955325a0dc
 +
 +    WebGPU::DispatchEventsResult dispatchEvents(Seconds timeout) final;
 +    void requestAdapter(const WebGPU::RequestAdapterOptions&, CompletionHandler<void(RefPtr<WebGPU::Adapter>&&)>&&) final;
-+    void setLabel(String&&) final { }
++    void setLabel(RefPtr<StringImpl>&&) final { }
 +    bool isValid() const final { return !!m_backing; }
 +    void destroy() final;
 +
@@ -16019,7 +16019,7 @@ index 0000000000000000000000000000000000000000..373ba12493822b77d32011955325a0dc
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnObjects.cpp b/Source/WebCore/Modules/WebGPU/Dawn/DawnObjects.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d91eabc73fe24feeb295a7569d23396bbcb2dc25
+index 0000000000000000000000000000000000000000..ccb1983ad3dca6d87a9d61c8eb07ea038628904b
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnObjects.cpp
 @@ -0,0 +1,200 @@
@@ -16068,7 +16068,7 @@ index 0000000000000000000000000000000000000000..d91eabc73fe24feeb295a7569d23396b
 +
 +Sampler::~Sampler() = default;
 +
-+void Sampler::setLabel(String&& label)
++void Sampler::setLabel(RefPtr<StringImpl>&& label)
 +{
 +    wgpuSamplerSetLabel(m_backing.get(), toBackingStringView(label));
 +}
@@ -16082,7 +16082,7 @@ index 0000000000000000000000000000000000000000..d91eabc73fe24feeb295a7569d23396b
 +
 +BindGroupLayout::~BindGroupLayout() = default;
 +
-+void BindGroupLayout::setLabel(String&& label)
++void BindGroupLayout::setLabel(RefPtr<StringImpl>&& label)
 +{
 +    wgpuBindGroupLayoutSetLabel(m_backing.get(), toBackingStringView(label));
 +}
@@ -16096,7 +16096,7 @@ index 0000000000000000000000000000000000000000..d91eabc73fe24feeb295a7569d23396b
 +
 +BindGroup::~BindGroup() = default;
 +
-+void BindGroup::setLabel(String&& label)
++void BindGroup::setLabel(RefPtr<StringImpl>&& label)
 +{
 +    wgpuBindGroupSetLabel(m_backing.get(), toBackingStringView(label));
 +}
@@ -16110,7 +16110,7 @@ index 0000000000000000000000000000000000000000..d91eabc73fe24feeb295a7569d23396b
 +
 +PipelineLayout::~PipelineLayout() = default;
 +
-+void PipelineLayout::setLabel(String&& label)
++void PipelineLayout::setLabel(RefPtr<StringImpl>&& label)
 +{
 +    if (!m_backing)
 +        return;
@@ -16133,7 +16133,7 @@ index 0000000000000000000000000000000000000000..d91eabc73fe24feeb295a7569d23396b
 +    wgpuQuerySetDestroy(m_backing.get());
 +}
 +
-+void QuerySet::setLabel(String&& label)
++void QuerySet::setLabel(RefPtr<StringImpl>&& label)
 +{
 +    wgpuQuerySetSetLabel(m_backing.get(), toBackingStringView(label));
 +}
@@ -16175,7 +16175,7 @@ index 0000000000000000000000000000000000000000..d91eabc73fe24feeb295a7569d23396b
 +    }));
 +}
 +
-+void ShaderModule::setLabel(String&& label)
++void ShaderModule::setLabel(RefPtr<StringImpl>&& label)
 +{
 +    wgpuShaderModuleSetLabel(m_backing.get(), toBackingStringView(label));
 +}
@@ -16195,7 +16195,7 @@ index 0000000000000000000000000000000000000000..d91eabc73fe24feeb295a7569d23396b
 +    return BindGroupLayout::create(adoptWebGPU(wgpuComputePipelineGetBindGroupLayout(m_backing.get(), index)));
 +}
 +
-+void ComputePipeline::setLabel(String&& label)
++void ComputePipeline::setLabel(RefPtr<StringImpl>&& label)
 +{
 +    wgpuComputePipelineSetLabel(m_backing.get(), toBackingStringView(label));
 +}
@@ -16215,7 +16215,7 @@ index 0000000000000000000000000000000000000000..d91eabc73fe24feeb295a7569d23396b
 +    return BindGroupLayout::create(adoptWebGPU(wgpuRenderPipelineGetBindGroupLayout(m_backing.get(), index)));
 +}
 +
-+void RenderPipeline::setLabel(String&& label)
++void RenderPipeline::setLabel(RefPtr<StringImpl>&& label)
 +{
 +    wgpuRenderPipelineSetLabel(m_backing.get(), toBackingStringView(label));
 +}
@@ -16225,7 +16225,7 @@ index 0000000000000000000000000000000000000000..d91eabc73fe24feeb295a7569d23396b
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnObjects.h b/Source/WebCore/Modules/WebGPU/Dawn/DawnObjects.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..81c830fc396a071d42c17ac09cbd822e78920612
+index 0000000000000000000000000000000000000000..eff9c70d65318c87835ff85b4f52b2dc4e5c1c2f
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnObjects.h
 @@ -0,0 +1,256 @@
@@ -16280,7 +16280,7 @@ index 0000000000000000000000000000000000000000..81c830fc396a071d42c17ac09cbd822e
 +
 +    WGPUSampler backing() const { return m_backing.get(); }
 +
-+    void setLabel(String&&) final;
++    void setLabel(RefPtr<StringImpl>&&) final;
 +    bool isValid() const final { return !!m_backing; }
 +
 +private:
@@ -16301,7 +16301,7 @@ index 0000000000000000000000000000000000000000..81c830fc396a071d42c17ac09cbd822e
 +
 +    WGPUBindGroupLayout backing() const { return m_backing.get(); }
 +
-+    void setLabel(String&&) final;
++    void setLabel(RefPtr<StringImpl>&&) final;
 +    bool isValid() const final { return !!m_backing; }
 +
 +private:
@@ -16323,7 +16323,7 @@ index 0000000000000000000000000000000000000000..81c830fc396a071d42c17ac09cbd822e
 +    WGPUBindGroup backing() const { return m_backing.get(); }
 +
 +    bool updateExternalTextures(WebGPU::ExternalTexture&) final { return false; }
-+    void setLabel(String&&) final;
++    void setLabel(RefPtr<StringImpl>&&) final;
 +    bool isValid() const final { return !!m_backing; }
 +
 +private:
@@ -16346,7 +16346,7 @@ index 0000000000000000000000000000000000000000..81c830fc396a071d42c17ac09cbd822e
 +
 +    WGPUPipelineLayout backing() const { return m_backing.get(); }
 +
-+    void setLabel(String&&) final;
++    void setLabel(RefPtr<StringImpl>&&) final;
 +    // The auto layout is valid without a backing.
 +    bool isValid() const final { return true; }
 +
@@ -16371,7 +16371,7 @@ index 0000000000000000000000000000000000000000..81c830fc396a071d42c17ac09cbd822e
 +    void destroy() final;
 +    uint32_t count() const final { return m_count; }
 +    std::optional<WebGPU::QueryType> type() const final { return m_type; }
-+    void setLabel(String&&) final;
++    void setLabel(RefPtr<StringImpl>&&) final;
 +    bool isValid() const final { return !!m_backing; }
 +
 +private:
@@ -16396,7 +16396,7 @@ index 0000000000000000000000000000000000000000..81c830fc396a071d42c17ac09cbd822e
 +
 +    void compilationInfo(CompletionHandler<void(WebGPU::CompilationInfo&&)>&&) final;
 +    WebGPU::Device& device() const final;
-+    void setLabel(String&&) final;
++    void setLabel(RefPtr<StringImpl>&&) final;
 +    bool isValid() const final { return !!m_backing; }
 +
 +private:
@@ -16419,7 +16419,7 @@ index 0000000000000000000000000000000000000000..81c830fc396a071d42c17ac09cbd822e
 +    WGPUComputePipeline backing() const { return m_backing.get(); }
 +
 +    Ref<WebGPU::BindGroupLayout> getBindGroupLayout(uint32_t index) final;
-+    void setLabel(String&&) final;
++    void setLabel(RefPtr<StringImpl>&&) final;
 +    bool isValid() const final { return !!m_backing; }
 +
 +private:
@@ -16441,7 +16441,7 @@ index 0000000000000000000000000000000000000000..81c830fc396a071d42c17ac09cbd822e
 +    WGPURenderPipeline backing() const { return m_backing.get(); }
 +
 +    Ref<WebGPU::BindGroupLayout> getBindGroupLayout(uint32_t index) final;
-+    void setLabel(String&&) final;
++    void setLabel(RefPtr<StringImpl>&&) final;
 +    bool isValid() const final { return !!m_backing; }
 +
 +private:
@@ -16487,7 +16487,7 @@ index 0000000000000000000000000000000000000000..81c830fc396a071d42c17ac09cbd822e
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnPassEncoders.cpp b/Source/WebCore/Modules/WebGPU/Dawn/DawnPassEncoders.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..93465a8d56ebb19b3e67a9d55307a7d40a35fded
+index 0000000000000000000000000000000000000000..83639607826a8fe9ffa9f299b7bc77cc5ccff8e4
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnPassEncoders.cpp
 @@ -0,0 +1,229 @@
@@ -16570,7 +16570,7 @@ index 0000000000000000000000000000000000000000..93465a8d56ebb19b3e67a9d55307a7d4
 +    wgpuComputePassEncoderSetImmediates(m_backing.get(), rangeOffset, data.data(), data.size());
 +}
 +
-+void ComputePassEncoder::pushDebugGroup(String&& groupLabel)
++void ComputePassEncoder::pushDebugGroup(RefPtr<StringImpl>&& groupLabel)
 +{
 +    wgpuComputePassEncoderPushDebugGroup(m_backing.get(), toBackingStringView(groupLabel));
 +}
@@ -16580,12 +16580,12 @@ index 0000000000000000000000000000000000000000..93465a8d56ebb19b3e67a9d55307a7d4
 +    wgpuComputePassEncoderPopDebugGroup(m_backing.get());
 +}
 +
-+void ComputePassEncoder::insertDebugMarker(String&& markerLabel)
++void ComputePassEncoder::insertDebugMarker(RefPtr<StringImpl>&& markerLabel)
 +{
 +    wgpuComputePassEncoderInsertDebugMarker(m_backing.get(), toBackingStringView(markerLabel));
 +}
 +
-+void ComputePassEncoder::setLabel(String&& label)
++void ComputePassEncoder::setLabel(RefPtr<StringImpl>&& label)
 +{
 +    wgpuComputePassEncoderSetLabel(m_backing.get(), toBackingStringView(label));
 +}
@@ -16646,7 +16646,7 @@ index 0000000000000000000000000000000000000000..93465a8d56ebb19b3e67a9d55307a7d4
 +    wgpuRenderPassEncoderSetImmediates(m_backing.get(), rangeOffset, data.data(), data.size());
 +}
 +
-+void RenderPassEncoder::pushDebugGroup(String&& groupLabel)
++void RenderPassEncoder::pushDebugGroup(RefPtr<StringImpl>&& groupLabel)
 +{
 +    wgpuRenderPassEncoderPushDebugGroup(m_backing.get(), toBackingStringView(groupLabel));
 +}
@@ -16656,7 +16656,7 @@ index 0000000000000000000000000000000000000000..93465a8d56ebb19b3e67a9d55307a7d4
 +    wgpuRenderPassEncoderPopDebugGroup(m_backing.get());
 +}
 +
-+void RenderPassEncoder::insertDebugMarker(String&& markerLabel)
++void RenderPassEncoder::insertDebugMarker(RefPtr<StringImpl>&& markerLabel)
 +{
 +    wgpuRenderPassEncoderInsertDebugMarker(m_backing.get(), toBackingStringView(markerLabel));
 +}
@@ -16705,14 +16705,14 @@ index 0000000000000000000000000000000000000000..93465a8d56ebb19b3e67a9d55307a7d4
 +    wgpuRenderPassEncoderEnd(m_backing.get());
 +}
 +
-+void RenderPassEncoder::makeInvalid(String&& error)
++void RenderPassEncoder::makeInvalid(RefPtr<StringImpl>&& error)
 +{
 +    // Recorded while the pass is open, the error makes the encoder report that it is locked by the
 +    // pass; either way finishing it is a validation error.
 +    m_parent->makeInvalid(WTF::move(error));
 +}
 +
-+void RenderPassEncoder::setLabel(String&& label)
++void RenderPassEncoder::setLabel(RefPtr<StringImpl>&& label)
 +{
 +    wgpuRenderPassEncoderSetLabel(m_backing.get(), toBackingStringView(label));
 +}
@@ -16722,7 +16722,7 @@ index 0000000000000000000000000000000000000000..93465a8d56ebb19b3e67a9d55307a7d4
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnPassEncoders.h b/Source/WebCore/Modules/WebGPU/Dawn/DawnPassEncoders.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..24a57b5a916f4d0f987e09e979355283a4005864
+index 0000000000000000000000000000000000000000..a0a47a71ca9a5a75fe1aa5b8ff6484a9bcb90aee
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnPassEncoders.h
 @@ -0,0 +1,123 @@
@@ -16782,10 +16782,10 @@ index 0000000000000000000000000000000000000000..24a57b5a916f4d0f987e09e979355283
 +    void end() final;
 +    void setBindGroup(uint32_t index, const WebGPU::BindGroup*, std::optional<std::span<const uint32_t>> dynamicOffsets) final;
 +    void setImmediates(uint32_t rangeOffset, std::span<const uint8_t> data) final;
-+    void pushDebugGroup(String&& groupLabel) final;
++    void pushDebugGroup(RefPtr<StringImpl>&& groupLabel) final;
 +    void popDebugGroup() final;
-+    void insertDebugMarker(String&& markerLabel) final;
-+    void setLabel(String&&) final;
++    void insertDebugMarker(RefPtr<StringImpl>&& markerLabel) final;
++    void setLabel(RefPtr<StringImpl>&&) final;
 +    bool isValid() const final { return !!m_backing; }
 +
 +private:
@@ -16815,9 +16815,9 @@ index 0000000000000000000000000000000000000000..24a57b5a916f4d0f987e09e979355283
 +    void drawIndexedIndirect(WebGPU::Buffer& indirectBuffer, uint64_t indirectOffset) final;
 +    void setBindGroup(uint32_t index, const WebGPU::BindGroup*, std::optional<std::span<const uint32_t>> dynamicOffsets) final;
 +    void setImmediates(uint32_t rangeOffset, std::span<const uint8_t> data) final;
-+    void pushDebugGroup(String&& groupLabel) final;
++    void pushDebugGroup(RefPtr<StringImpl>&& groupLabel) final;
 +    void popDebugGroup() final;
-+    void insertDebugMarker(String&& markerLabel) final;
++    void insertDebugMarker(RefPtr<StringImpl>&& markerLabel) final;
 +    void setViewport(float x, float y, float width, float height, float minDepth, float maxDepth) final;
 +    void setScissorRect(uint32_t x, uint32_t y, uint32_t width, uint32_t height) final;
 +    void setBlendConstant(const WebGPU::Color&) final;
@@ -16826,8 +16826,8 @@ index 0000000000000000000000000000000000000000..24a57b5a916f4d0f987e09e979355283
 +    void endOcclusionQuery() final;
 +    void executeBundles(std::span<const Ref<WebGPU::RenderBundle>>) final;
 +    void end() final;
-+    void makeInvalid(String&& error) final;
-+    void setLabel(String&&) final;
++    void makeInvalid(RefPtr<StringImpl>&& error) final;
++    void setLabel(RefPtr<StringImpl>&&) final;
 +    bool isValid() const final { return !!m_backing; }
 +
 +private:
@@ -17236,7 +17236,7 @@ index 0000000000000000000000000000000000000000..228ab457abac7264eafc06b1d09acbd9
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnPresentationContext.h b/Source/WebCore/Modules/WebGPU/Dawn/DawnPresentationContext.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..9223869e07c8951cfcdb16d0921e6247d44352a7
+index 0000000000000000000000000000000000000000..6c45c514411037beaa9c93adb0bd979e3d38109b
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnPresentationContext.h
 @@ -0,0 +1,112 @@
@@ -17318,7 +17318,7 @@ index 0000000000000000000000000000000000000000..9223869e07c8951cfcdb16d0921e6247
 +    void renderBufferWasReplaced(uint32_t) final { }
 +    Seconds lastFrameGPUCost() const final { return m_lastFrameGPUCost; }
 +    Seconds lastFramePresentStall() const final { return 0_s; }
-+    void setLabel(String&&) final { }
++    void setLabel(RefPtr<StringImpl>&&) final { }
 +    bool isValid() const final { return true; }
 +
 +    void setLastFrameGPUCost(Seconds cost) { m_lastFrameGPUCost = cost; }
@@ -17354,7 +17354,7 @@ index 0000000000000000000000000000000000000000..9223869e07c8951cfcdb16d0921e6247
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnQueue.cpp b/Source/WebCore/Modules/WebGPU/Dawn/DawnQueue.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b9fb583f3298e14a299b82c2cc5d3b6ab6f126b1
+index 0000000000000000000000000000000000000000..6926ceb7a94801d336973abbb26a0619509d56a0
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnQueue.cpp
 @@ -0,0 +1,99 @@
@@ -17449,7 +17449,7 @@ index 0000000000000000000000000000000000000000..b9fb583f3298e14a299b82c2cc5d3b6a
 +    wgpuQueueWriteTexture(m_backing.get(), &backingDestination, data.data(), data.size(), &backingDataLayout, &backingSize);
 +}
 +
-+void Queue::setLabel(String&& label)
++void Queue::setLabel(RefPtr<StringImpl>&& label)
 +{
 +    wgpuQueueSetLabel(m_backing.get(), toBackingStringView(label));
 +}
@@ -17459,7 +17459,7 @@ index 0000000000000000000000000000000000000000..b9fb583f3298e14a299b82c2cc5d3b6a
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnQueue.h b/Source/WebCore/Modules/WebGPU/Dawn/DawnQueue.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..6b7229469d652975c5aee5e2f282ec5f5a0424b5
+index 0000000000000000000000000000000000000000..adcf837fa367d3250b03afee045238793d6a6668
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnQueue.h
 @@ -0,0 +1,74 @@
@@ -17519,7 +17519,7 @@ index 0000000000000000000000000000000000000000..6b7229469d652975c5aee5e2f282ec5f
 +    void onSubmittedWorkDone(CompletionHandler<void(bool)>&&) final;
 +    void writeBuffer(WebGPU::Buffer&, uint64_t bufferOffset, std::span<const uint8_t> data) final;
 +    void writeTexture(const WebGPU::TexelCopyTextureInfo& destination, std::span<const uint8_t> data, const WebGPU::TexelCopyBufferLayout&, const WebGPU::Extent3D& writeSize) final;
-+    void setLabel(String&&) final;
++    void setLabel(RefPtr<StringImpl>&&) final;
 +    bool isValid() const final { return !!m_backing; }
 +
 +private:
@@ -17539,7 +17539,7 @@ index 0000000000000000000000000000000000000000..6b7229469d652975c5aee5e2f282ec5f
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnRenderBundleEncoder.cpp b/Source/WebCore/Modules/WebGPU/Dawn/DawnRenderBundleEncoder.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..9c6ac6d4ebd68531b16e02657c795d175ecd7943
+index 0000000000000000000000000000000000000000..448912528d617b16528031d5161f0672b1c75e61
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnRenderBundleEncoder.cpp
 @@ -0,0 +1,146 @@
@@ -17635,7 +17635,7 @@ index 0000000000000000000000000000000000000000..9c6ac6d4ebd68531b16e02657c795d17
 +    wgpuRenderBundleEncoderSetImmediates(m_backing.get(), rangeOffset, data.data(), data.size());
 +}
 +
-+void RenderBundleEncoder::pushDebugGroup(String&& groupLabel)
++void RenderBundleEncoder::pushDebugGroup(RefPtr<StringImpl>&& groupLabel)
 +{
 +    wgpuRenderBundleEncoderPushDebugGroup(m_backing.get(), toBackingStringView(groupLabel));
 +}
@@ -17645,7 +17645,7 @@ index 0000000000000000000000000000000000000000..9c6ac6d4ebd68531b16e02657c795d17
 +    wgpuRenderBundleEncoderPopDebugGroup(m_backing.get());
 +}
 +
-+void RenderBundleEncoder::insertDebugMarker(String&& markerLabel)
++void RenderBundleEncoder::insertDebugMarker(RefPtr<StringImpl>&& markerLabel)
 +{
 +    wgpuRenderBundleEncoderInsertDebugMarker(m_backing.get(), toBackingStringView(markerLabel));
 +}
@@ -17660,14 +17660,14 @@ index 0000000000000000000000000000000000000000..9c6ac6d4ebd68531b16e02657c795d17
 +    return RenderBundle::create(adoptWebGPU(wgpuRenderBundleEncoderFinish(m_backing.get(), &backingDescriptor)));
 +}
 +
-+void RenderBundleEncoder::makeInvalid(String&&)
++void RenderBundleEncoder::makeInvalid(RefPtr<StringImpl>&&)
 +{
 +    // Dawn cannot inject an error into a bundle encoder, so record a command that is always invalid
 +    // (no device has that many vertex buffer slots): finishing the encoder is the validation error.
 +    wgpuRenderBundleEncoderSetVertexBuffer(m_backing.get(), std::numeric_limits<uint32_t>::max(), nullptr, 0, WGPU_WHOLE_SIZE);
 +}
 +
-+void RenderBundleEncoder::setLabel(String&& label)
++void RenderBundleEncoder::setLabel(RefPtr<StringImpl>&& label)
 +{
 +    wgpuRenderBundleEncoderSetLabel(m_backing.get(), toBackingStringView(label));
 +}
@@ -17681,7 +17681,7 @@ index 0000000000000000000000000000000000000000..9c6ac6d4ebd68531b16e02657c795d17
 +
 +RenderBundle::~RenderBundle() = default;
 +
-+void RenderBundle::setLabel(String&& label)
++void RenderBundle::setLabel(RefPtr<StringImpl>&& label)
 +{
 +    wgpuRenderBundleSetLabel(m_backing.get(), toBackingStringView(label));
 +}
@@ -17691,7 +17691,7 @@ index 0000000000000000000000000000000000000000..9c6ac6d4ebd68531b16e02657c795d17
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnRenderBundleEncoder.h b/Source/WebCore/Modules/WebGPU/Dawn/DawnRenderBundleEncoder.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..3f152cc5fdde1d674189ace1bc2f0eeed228c5d5
+index 0000000000000000000000000000000000000000..3aa278842f39764cf01023c448527043e2483e7a
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnRenderBundleEncoder.h
 @@ -0,0 +1,103 @@
@@ -17752,12 +17752,12 @@ index 0000000000000000000000000000000000000000..3f152cc5fdde1d674189ace1bc2f0eee
 +    void drawIndexedIndirect(WebGPU::Buffer& indirectBuffer, uint64_t indirectOffset) final;
 +    void setBindGroup(uint32_t index, const WebGPU::BindGroup*, std::optional<std::span<const uint32_t>> dynamicOffsets) final;
 +    void setImmediates(uint32_t rangeOffset, std::span<const uint8_t> data) final;
-+    void pushDebugGroup(String&& groupLabel) final;
++    void pushDebugGroup(RefPtr<StringImpl>&& groupLabel) final;
 +    void popDebugGroup() final;
-+    void insertDebugMarker(String&& markerLabel) final;
++    void insertDebugMarker(RefPtr<StringImpl>&& markerLabel) final;
 +    RefPtr<WebGPU::RenderBundle> finish(const WebGPU::RenderBundleDescriptor&) final;
-+    void makeInvalid(String&& error) final;
-+    void setLabel(String&&) final;
++    void makeInvalid(RefPtr<StringImpl>&& error) final;
++    void setLabel(RefPtr<StringImpl>&&) final;
 +    bool isValid() const final { return !!m_backing; }
 +
 +private:
@@ -17778,7 +17778,7 @@ index 0000000000000000000000000000000000000000..3f152cc5fdde1d674189ace1bc2f0eee
 +
 +    WGPURenderBundle backing() const { return m_backing.get(); }
 +
-+    void setLabel(String&&) final;
++    void setLabel(RefPtr<StringImpl>&&) final;
 +    bool isValid() const final { return !!m_backing; }
 +
 +private:
@@ -17800,7 +17800,7 @@ index 0000000000000000000000000000000000000000..3f152cc5fdde1d674189ace1bc2f0eee
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnTexture.cpp b/Source/WebCore/Modules/WebGPU/Dawn/DawnTexture.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..a95ecc97359cc67b8ef7c66550209b6f38f7b21b
+index 0000000000000000000000000000000000000000..2c5b1ec2b44ac75e7b7dbdf8d949451e61c0e97e
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnTexture.cpp
 @@ -0,0 +1,129 @@
@@ -17905,7 +17905,7 @@ index 0000000000000000000000000000000000000000..a95ecc97359cc67b8ef7c66550209b6f
 +    // Dawn textures cannot come back; only the Cocoa canvas asks for this.
 +}
 +
-+void Texture::setLabel(String&& label)
++void Texture::setLabel(RefPtr<StringImpl>&& label)
 +{
 +    wgpuTextureSetLabel(m_backing.get(), toBackingStringView(label));
 +}
@@ -17919,7 +17919,7 @@ index 0000000000000000000000000000000000000000..a95ecc97359cc67b8ef7c66550209b6f
 +
 +TextureView::~TextureView() = default;
 +
-+void TextureView::setLabel(String&& label)
++void TextureView::setLabel(RefPtr<StringImpl>&& label)
 +{
 +    wgpuTextureViewSetLabel(m_backing.get(), toBackingStringView(label));
 +}
@@ -17935,7 +17935,7 @@ index 0000000000000000000000000000000000000000..a95ecc97359cc67b8ef7c66550209b6f
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnTexture.h b/Source/WebCore/Modules/WebGPU/Dawn/DawnTexture.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..d6118053d263720364a5d83721a595d7d88301e6
+index 0000000000000000000000000000000000000000..356bbb1d9fa3be0d2e41f535a0a0d5e623bb4cdc
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnTexture.h
 @@ -0,0 +1,124 @@
@@ -18015,7 +18015,7 @@ index 0000000000000000000000000000000000000000..d6118053d263720364a5d83721a595d7
 +    WebGPU::TextureDimension dimension() const final { return m_info.dimension; }
 +    std::optional<WebGPU::TextureFormat> optionalFormat() const final { return m_info.format; }
 +    OptionSet<WebGPU::TextureUsage> usage() const final { return m_info.usage; }
-+    void setLabel(String&&) final;
++    void setLabel(RefPtr<StringImpl>&&) final;
 +    bool isValid() const final { return !!m_backing; }
 +
 +private:
@@ -18038,7 +18038,7 @@ index 0000000000000000000000000000000000000000..d6118053d263720364a5d83721a595d7
 +
 +    WGPUTextureView backing() const { return m_backing.get(); }
 +
-+    void setLabel(String&&) final;
++    void setLabel(RefPtr<StringImpl>&&) final;
 +    bool isValid() const final { return !!m_backing; }
 +
 +private:
@@ -18065,10 +18065,10 @@ index 0000000000000000000000000000000000000000..d6118053d263720364a5d83721a595d7
 +#endif // USE(DAWN)
 diff --git a/Source/WebCore/Modules/WebGPU/Dawn/DawnUtilities.h b/Source/WebCore/Modules/WebGPU/Dawn/DawnUtilities.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..419da13ecb34dcbafa380a439c6bf87139c96e8a
+index 0000000000000000000000000000000000000000..d8eaaefa039622e1fc69d0bd834306c8f1d31cd8
 --- /dev/null
 +++ b/Source/WebCore/Modules/WebGPU/Dawn/DawnUtilities.h
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,231 @@
 +/*
 + * Copyright (C) 2023 Apple Inc. All rights reserved.
 + *
@@ -18284,6 +18284,11 @@ index 0000000000000000000000000000000000000000..419da13ecb34dcbafa380a439c6bf871
 +inline BackingStringView toBackingStringView(const String& string)
 +{
 +    return BackingStringView { string };
++}
++
++inline BackingStringView toBackingStringView(const RefPtr<StringImpl>& string)
++{
++    return BackingStringView { String { string.get() } };
 +}
 +
 +// Literals have static storage, so nothing needs to own them.
@@ -178345,6 +178350,20 @@ index fc1a4ed9cfde978ea93ec618d8f301baec7f74ac..b830b2b31451ee94c6dadd61ee9fc384
              SelectorMatchingState selectorMatchingState;
              invalidateStyleForDescendants(element, &selectorMatchingState);
              break;
+diff --git a/Source/WebCore/style/StyleInvalidator.h b/Source/WebCore/style/StyleInvalidator.h
+index a82e2ef8398a86d984daa20665c4cc014aa8b4b4..75afde3a579d4c8a537d482e49585d7b48ce583c 100644
+--- a/Source/WebCore/style/StyleInvalidator.h
++++ b/Source/WebCore/style/StyleInvalidator.h
+@@ -55,6 +55,9 @@ public:
+     Invalidator(const InvalidationRuleSetVector&);
+ 
+     ~Invalidator();
++#if USE(SUMMIT)
++    bool dirtiesAllStyle() const { return m_dirtiesAllStyle; }
++#endif
+ 
+     void invalidateStyle(Document&);
+     void invalidateStyle(Scope&);
 diff --git a/Source/WebCore/style/StyleResolveForDocument.cpp b/Source/WebCore/style/StyleResolveForDocument.cpp
 index 1cc8e3649443f0f1899e040dc38bc080d2ee2cd4..8679d53d188f7c05f09e58335abf7debb3edb701 100644
 --- a/Source/WebCore/style/StyleResolveForDocument.cpp
@@ -259944,7 +259963,7 @@ index 0000000000000000000000000000000000000000..4b1a46ed18bbe7035dca789ac20f4893
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDebuggerHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDebuggerHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d06a673304d158986f6157dead46e43d91743beb
+index 0000000000000000000000000000000000000000..9270bbda75652be49ae30f76dc7c2883ffe462fa
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDebuggerHaiku.cpp
 @@ -0,0 +1,5881 @@
@@ -260077,7 +260096,7 @@ index 0000000000000000000000000000000000000000..d06a673304d158986f6157dead46e43d
 +
 +private:
 +    ConnectionType connectionType() const final { return ConnectionType::Remote; }
-+    void sendMessageToFrontend(const String&) final;
++    void sendMessageToFrontend(StringImpl*) final;
 +
 +    WebExtensionDebuggerSessionHaiku& m_session;
 +};
@@ -260535,12 +260554,12 @@ index 0000000000000000000000000000000000000000..d06a673304d158986f6157dead46e43d
 +    int m_nextIdentifier { 2000000000 };
 +};
 +
-+void DebuggerFrontendChannelHaiku::sendMessageToFrontend(const String& message)
++void DebuggerFrontendChannelHaiku::sendMessageToFrontend(StringImpl* message)
 +{
 +    // The router calls in while the page dispatches; the session may detach
 +    // in a completion handler, so it is kept alive for the call.
 +    Ref protectedSession { m_session };
-+    protectedSession->receive(message);
++    protectedSession->receive(String { message });
 +}
 +
 +// Every session of every extension; one per tab, as in Chrome.
@@ -276985,10 +277004,10 @@ index 0000000000000000000000000000000000000000..750e60825e1e49086b8fedbd93d825c6
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..568bc6d5e1b80aff71b29bb19dc2af9ae7e16309
+index 0000000000000000000000000000000000000000..2f6e1bba52d5f3052a3948edc53090e42dbed6f0
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp
-@@ -0,0 +1,1829 @@
+@@ -0,0 +1,1805 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionContext.h"
@@ -277147,19 +277166,6 @@ index 0000000000000000000000000000000000000000..568bc6d5e1b80aff71b29bb19dc2af9a
 +    return { error == ContentExtensionError::JSONTooManyRules ? "too-many"_s : "invalid"_s, WTF::move(text) };
 +}
 +
-+Vector<ContentRuleListAllowedSites> isolatedSites(Vector<ContentRuleListAllowedSites>&& sites)
-+{
-+    auto isolated = [](const HashSet<String>& domains) {
-+        HashSet<String> result;
-+        for (auto& domain : domains)
-+            result.add(domain);
-+        return result;
-+    };
-+    return WTF::map(sites, [&](auto& allowed) {
-+        return ContentRuleListAllowedSites { isolated(allowed.sites), isolated(allowed.exceptSites), allowed.forWorkers };
-+    });
-+}
-+
 +// Rules that only say "allow everything on these sites", as uBlock Origin Lite sets when it is switched off for a site:
 +// they are not compiled into the list but go with it (summit#1072). Only while no other rule has a higher priority.
 +struct SiteSwitches {
@@ -277281,11 +277287,6 @@ index 0000000000000000000000000000000000000000..568bc6d5e1b80aff71b29bb19dc2af9a
 +    std::optional<double> highestPriority;
 +    // Not kept: what the list is used with now.
 +    Vector<ContentRuleListAllowedSites> allowedSites;
-+    KeptList isolatedCopy() &&
-+    {
-+        allowedSites = isolatedSites(WTF::move(allowedSites));
-+        return WTF::move(*this);
-+    }
 +};
 +// The list without the session's rules, compiled for the next start.
 +struct SpareList {
@@ -277371,7 +277372,7 @@ index 0000000000000000000000000000000000000000..568bc6d5e1b80aff71b29bb19dc2af9a
 +    note->setString("version"_s, embedderVersion().impl());
 +    note->setString("reason"_s, String { failure.reason }.impl());
 +    note->setString("text"_s, failure.text.impl());
-+    API::ContentRuleListStore::defaultStoreSingleton().dispatchSummit([basePath = basePath, path = refusalPath(basePath, key), json = note->toJSONString()] {
++    API::ContentRuleListStore::defaultStoreSingleton().dispatchSummit([basePath, path = refusalPath(basePath, key), json = note->toJSONString()] {
 +        FileSystem::overwriteEntireFile(path.impl(), byteCast<uint8_t>(makeUTF8CString(json).span()));
 +        removeOldRefusals(basePath);
 +    });
@@ -277684,7 +277685,7 @@ index 0000000000000000000000000000000000000000..568bc6d5e1b80aff71b29bb19dc2af9a
 +        return;
 +    API::ContentRuleListStore::defaultStoreSingleton().dispatchSummit([basePath = WTF::move(basePath), identifier = WTF::move(identifier), key = WTF::move(key), json = WTF::move(spare.json), list = WTF::move(spare.list)]() mutable {
 +        bool there = FileSystem::fileExists(keptInfoPath(basePath, key).impl());
-+        RunLoop::mainSingleton().dispatch([there, basePath = WTF::move(basePath), identifier = WTF::move(identifier), key = WTF::move(key), json = WTF::move(json), list = WTF::move(list).isolatedCopy()]() mutable {
++        RunLoop::mainSingleton().dispatch([there, basePath = WTF::move(basePath), identifier = WTF::move(identifier), key = WTF::move(key), json = WTF::move(json), list = WTF::move(list)]() mutable {
 +            auto infoPath = keptInfoPath(basePath, key);
 +            auto wanted = [](const String& basePath, const String& key) {
 +                return makeString(rulesOfLastLoad().get(basePath), withoutSessionRules) == key;
@@ -277705,7 +277706,7 @@ index 0000000000000000000000000000000000000000..568bc6d5e1b80aff71b29bb19dc2af9a
 +                        return;
 +                    }
 +                    damagedLists().remove(infoPath);
-+                    API::ContentRuleListStore::defaultStoreSingleton().dispatchSummit([basePath = WTF::move(basePath), key = WTF::move(key), list = WTF::move(list).isolatedCopy()] {
++                    API::ContentRuleListStore::defaultStoreSingleton().dispatchSummit([basePath = WTF::move(basePath), key = WTF::move(key), list = WTF::move(list)] {
 +                        keepList(basePath, key, list);
 +                        compilationEnded(list.file);
 +                    });
@@ -277733,7 +277734,7 @@ index 0000000000000000000000000000000000000000..568bc6d5e1b80aff71b29bb19dc2af9a
 +            // The person may have changed a site meanwhile: then the same rules have been loaded without it.
 +            bool wanted = !error && rules && (plainRulesOfLastLoad().get(basePath) == key.left(key.length() - withoutSessionRules.length())
 +                || makeString(rulesOfLastLoad().get(basePath), withoutSessionRules) == key);
-+            API::ContentRuleListStore::defaultStoreSingleton().dispatchSummit([wanted, basePath = WTF::move(basePath), key = WTF::move(key), list = WTF::move(list).isolatedCopy()] {
++            API::ContentRuleListStore::defaultStoreSingleton().dispatchSummit([wanted, basePath = WTF::move(basePath), key = WTF::move(key), list = WTF::move(list)] {
 +                if (wanted && !FileSystem::fileExists(keptInfoPath(basePath, key).impl()))
 +                    keepList(basePath, key, list);
 +                else
@@ -277745,17 +277746,11 @@ index 0000000000000000000000000000000000000000..568bc6d5e1b80aff71b29bb19dc2af9a
 +
 +// basePath: where lists are kept. beforeHandler, when no rules are in force yet: gets the last list there was, if this one has
 +// to be compiled, and may never be called. compileHandler: there is no list to use meanwhile either.
-+void prepareRules(Vector<RulesetSource>&& input, bool reportMatchedRules, std::optional<Vector<String>>&& hostAccessPatterns, String&& basePath, String&& identifier, Function<void(KeptList&&)>&& beforeHandler, Function<void()>&& compileHandler, CompletionHandler<void(Prepared&&)>&& completion)
++void prepareRules(Vector<RulesetSource>&& sources, bool reportMatchedRules, std::optional<Vector<String>>&& hostAccessPatterns, String&& basePath, String&& identifier, Function<void(KeptList&&)>&& beforeHandler, Function<void()>&& compileHandler, CompletionHandler<void(Prepared&&)>&& completion)
 +{
 +    static NeverDestroyed<Ref<WorkQueue>> queue(WorkQueue::create("WebKit DNR translation"_s));
-+    Vector<RulesetSource> sources;
-+    for (auto& source : input)
-+        sources.append({ source.identifier, source.json, WTF::move(source.disabledRuleIDs) });
 +    // The completion and beforeHandler own engine references on main. Move them through
 +    // this worker without invoking or copying them, and destroy them only on main.
-+    if (hostAccessPatterns) {
-+        for (auto& pattern : *hostAccessPatterns)
-+    }
 +    // In an order of its own: the permissions are in a hash map.
 +    if (hostAccessPatterns)
 +        std::ranges::sort(*hostAccessPatterns, WTF::codePointCompareLessThan);
@@ -277764,7 +277759,7 @@ index 0000000000000000000000000000000000000000..568bc6d5e1b80aff71b29bb19dc2af9a
 +        damaged.add(path);
 +    static NeverDestroyed<HashSet<String>> cleaned;
 +    if (!basePath.isEmpty() && cleaned.get().add(basePath).isNewEntry) {
-+        queue.get()->dispatch([basePath = basePath] {
++        queue.get()->dispatch([basePath] {
 +            removeCutOffCompilations(basePath);
 +        });
 +    }
@@ -277830,7 +277825,7 @@ index 0000000000000000000000000000000000000000..568bc6d5e1b80aff71b29bb19dc2af9a
 +            return !switches || (highestPriority && *highestPriority <= switches->lowestPriority);
 +        };
 +        auto allowedSites = [&] {
-+            return switches ? isolatedSites(Vector<ContentRuleListAllowedSites> { switches->allowed }) : Vector<ContentRuleListAllowedSites> { };
++            return switches ? Vector<ContentRuleListAllowedSites> { switches->allowed } : Vector<ContentRuleListAllowedSites> { };
 +        };
 +        // Then they are rules like the others.
 +        auto putSwitchesBack = [&] {
@@ -277868,7 +277863,7 @@ index 0000000000000000000000000000000000000000..568bc6d5e1b80aff71b29bb19dc2af9a
 +            list->allowedSites = allowedSites();
 +            if (switches)
 +                prepared.switches = { { }, 0, switches->session, switches->dynamic };
-+            prepared.kept = WTF::move(*list).isolatedCopy();
++            prepared.kept = WTF::move(*list);
 +            reply();
 +            if (!needsSpare)
 +                return true;
@@ -277916,7 +277911,7 @@ index 0000000000000000000000000000000000000000..568bc6d5e1b80aff71b29bb19dc2af9a
 +                // choices: a site where the person switched a blocker off must not be blocked again.
 +                for (auto& [key, list] : keptLists(basePath)) {
 +                    if (key.endsWith(withoutSessionRules) && list.choices == keys.choices && usable(list) && goesWith(list.highestPriority) && !damaged.contains(keptInfoPath(basePath, key)) && (!before || before->time < list.time))
-+                        before = WTF::move(list).isolatedCopy();
++                        before = WTF::move(list);
 +                    else if (keys.session == withoutSessionRules && key.startsWith(makeString(keys.rules, '-')) && !key.endsWith(withoutSessionRules) && usable(list) && goesWith(list.highestPriority) && !damaged.contains(keptInfoPath(basePath, key)))
 +                        withSessionRules = true;
 +                }
@@ -278091,7 +278086,7 @@ index 0000000000000000000000000000000000000000..568bc6d5e1b80aff71b29bb19dc2af9a
 +        return;
 +    }
 +    String path = makeString(state->basePath, ".tab."_s, WTF::UUID::createVersion4().toString());
-+    API::ContentRuleListStore::defaultStoreSingleton().compileContentRuleListFile(String(path), state->identifier, WTF::move(json),
++    API::ContentRuleListStore::defaultStoreSingleton().compileContentRuleListFile(String(path), String { state->identifier }, WTF::move(json),
 +        WebCore::ContentExtensions::CSSSelectorsAllowed::No,
 +        [state, tab, path](RefPtr<API::ContentRuleList> rules, std::error_code error) mutable {
 +            if (error || !rules) {
@@ -278357,7 +278352,7 @@ index 0000000000000000000000000000000000000000..568bc6d5e1b80aff71b29bb19dc2af9a
 +    for (auto& file : std::exchange(m_nativeDNRTabRuleFiles, { }))
 +        discardRuleFile(file);
 +    if (auto& basePath = m_declarativeNetRequestContentRuleListFilePath; !storageIsPersistent() && !basePath.isEmpty()) {
-+        API::ContentRuleListStore::defaultStoreSingleton().dispatchSummit([basePath = basePath] {
++        API::ContentRuleListStore::defaultStoreSingleton().dispatchSummit([basePath] {
 +            removeOtherLists(basePath, { }, { });
 +        });
 +    }
@@ -278420,7 +278415,7 @@ index 0000000000000000000000000000000000000000..568bc6d5e1b80aff71b29bb19dc2af9a
 +        if (!basePath.isEmpty()) {
 +            static NeverDestroyed<Ref<WorkQueue>> queue(WorkQueue::create("WebKit DNR startup check"_s, WorkQueue::QOS::UserInitiated));
 +            auto load = ruleLoads().find(identifier())->value.newest;
-+            queue.get()->dispatch([id = identifier(), load, basePath = basePath] {
++            queue.get()->dispatch([id = identifier(), load, basePath] {
 +                // A truncated metadata file is damage too. Distinguish
 +                // that from the first run, when there was no saved list.
 +                bool foundInfo = false;
@@ -278532,7 +278527,7 @@ index 0000000000000000000000000000000000000000..568bc6d5e1b80aff71b29bb19dc2af9a
 +                if (!current())
 +                    return;
 +                earlier->underWay = true;
-+                API::ContentRuleListStore::defaultStoreSingleton().lookupKeptContentRuleListFileSummit(WTF::move(list.file), uniqueIdentifier(), WTF::move(list.digest),
++                API::ContentRuleListStore::defaultStoreSingleton().lookupKeptContentRuleListFileSummit(WTF::move(list.file), String { uniqueIdentifier() }, WTF::move(list.digest),
 +                    [this, protectedThis = Ref { *this }, current, earlier, allowedSites = WTF::move(list.allowedSites)](RefPtr<API::ContentRuleList> rules) mutable {
 +                        auto then = makeScopeExit([&] {
 +                            earlier->underWay = false;
@@ -278565,13 +278560,13 @@ index 0000000000000000000000000000000000000000..568bc6d5e1b80aff71b29bb19dc2af9a
 +            if (prepared.kept) {
 +                auto file = prepared.kept->file;
 +                auto digest = prepared.kept->digest;
-+                API::ContentRuleListStore::defaultStoreSingleton().lookupKeptContentRuleListFileSummit(WTF::move(file), uniqueIdentifier(), WTF::move(digest),
++                API::ContentRuleListStore::defaultStoreSingleton().lookupKeptContentRuleListFileSummit(WTF::move(file), String { uniqueIdentifier() }, WTF::move(digest),
 +                    [this, protectedThis = Ref { *this }, current, regexIDs, basePath, install, temporary, key = WTF::move(prepared.key), list = WTF::move(*prepared.kept), switches = WTF::move(prepared.switches), completion = WTF::move(completion)](RefPtr<API::ContentRuleList> rules) mutable {
 +                        if (!rules) {
 +                            // Damaged. Known as such for this run, should the file not go away. Also when a newer load has
 +                            // overtaken this one: otherwise nobody would notice, at any start, that the list is of no use.
 +                            damagedLists().add(keptInfoPath(basePath, key));
-+                            API::ContentRuleListStore::defaultStoreSingleton().dispatchSummit([basePath = basePath, key = key, file = list.file] {
++                            API::ContentRuleListStore::defaultStoreSingleton().dispatchSummit([basePath, key = key, file = list.file] {
 +                                forgetKeptList(basePath, key, file);
 +                            });
 +                        }
@@ -278666,7 +278661,7 @@ index 0000000000000000000000000000000000000000..568bc6d5e1b80aff71b29bb19dc2af9a
 +                    if (rules && tabLists && !key.isEmpty() && rulesOfLastLoad().get(basePath) == rulesKey) {
 +                        KeptList list { path, { }, WTF::move(choices), staticRuleCount, WTF::move(sessionIDs), WTF::move(dynamicIDs), WTF::move(hosts) };
 +                        list.highestPriority = highestPriority;
-+                        API::ContentRuleListStore::defaultStoreSingleton().dispatchSummit([basePath = basePath, key = WTF::move(key), list = WTF::move(list).isolatedCopy()] {
++                        API::ContentRuleListStore::defaultStoreSingleton().dispatchSummit([basePath, key = WTF::move(key), list = WTF::move(list)] {
 +                            keepList(basePath, key, list);
 +                            compilationEnded(list.file);
 +                        });
@@ -278704,7 +278699,7 @@ index 0000000000000000000000000000000000000000..568bc6d5e1b80aff71b29bb19dc2af9a
 +                m_dynamicRulesIDs = WTF::move(dynamicIDs);
 +                m_sessionRegexRulesIDsHaiku = WTF::move(regexIDs->session);
 +                m_dynamicRegexRulesIDsHaiku = WTF::move(regexIDs->dynamic);
-+                API::ContentRuleListStore::defaultStoreSingleton().dispatchSummit([basePath = basePath, key = WTF::move(key), rulesKey = rulesKey, list = WTF::move(list).isolatedCopy(), temporary, inUse = WTF::move(inUse)] {
++                API::ContentRuleListStore::defaultStoreSingleton().dispatchSummit([basePath, key = WTF::move(key), rulesKey, list = WTF::move(list), temporary, inUse = WTF::move(inUse)] {
 +                    if (!key.isEmpty())
 +                        keepList(basePath, key, list);
 +                    // With a key that no list has, the one without session rules stays.
@@ -278714,7 +278709,7 @@ index 0000000000000000000000000000000000000000..568bc6d5e1b80aff71b29bb19dc2af9a
 +                });
 +                completion(true);
 +                if (spare)
-+                    compileSpareList(WTF::move(basePath), uniqueIdentifier(), WTF::move(*spare));
++                    compileSpareList(WTF::move(basePath), String { uniqueIdentifier() }, WTF::move(*spare));
 +            };
 +            auto compileTabs = [current, basePath, identifier = uniqueIdentifier(), tabRules = WTF::move(translation->tabRules), finish = WTF::move(finish)](RefPtr<API::ContentRuleList> rules, String path, bool failed) mutable {
 +                if (failed) {
@@ -278741,7 +278736,7 @@ index 0000000000000000000000000000000000000000..568bc6d5e1b80aff71b29bb19dc2af9a
 +            }
 +            String path = makeString(basePath, '.', WTF::UUID::createVersion4().toString());
 +            compilationBegins(path);
-+            API::ContentRuleListStore::defaultStoreSingleton().compileContentRuleListFile(String(path), uniqueIdentifier(), WTF::move(translation->json),
++            API::ContentRuleListStore::defaultStoreSingleton().compileContentRuleListFile(String(path), String { uniqueIdentifier() }, WTF::move(translation->json),
 +                WebCore::ContentExtensions::CSSSelectorsAllowed::No,
 +                [path, failure, compileTabs = WTF::move(compileTabs)](RefPtr<API::ContentRuleList> rules, std::error_code error) mutable {
 +                    // Not in the call: rules is moved away there.
@@ -286333,10 +286328,10 @@ index 0000000000000000000000000000000000000000..05f9a3bd6662d5e872d4a5d483c4c99f
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..058dff638c404167cbd4d82861da8da5f8bcb870
+index 0000000000000000000000000000000000000000..e95801469f4089a5b5ed014d6b3a51a51c833354
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionHaiku.cpp
-@@ -0,0 +1,360 @@
+@@ -0,0 +1,361 @@
 +/*
 + * Copyright (C) 2026 KunanyiOS contributors.
 + *
@@ -286640,7 +286635,8 @@ index 0000000000000000000000000000000000000000..058dff638c404167cbd4d82861da8da5
 +        RefPtr document = page ? page->localTopDocument() : nullptr;
 +        if (!document || !document->wellFormed() || !document->hasSVGRootNode())
 +            return fail();
-+        auto intrinsicSize = WebCore::DefaultSizing { }.resolve(svg->naturalDimensions()).size();
++        auto rendition = WebCore::ImageRenditionOptions::withoutURL("extension icons are drawn whole"_s);
++        auto intrinsicSize = WebCore::DefaultSizing { }.resolve(svg->naturalDimensions(rendition)).size();
 +        if (!validIconSize(intrinsicSize))
 +            return fail();
 +        auto rasterSize = sizeForResizing.isZero() ? intrinsicSize : sizeForResizing;
@@ -286654,7 +286650,7 @@ index 0000000000000000000000000000000000000000..058dff638c404167cbd4d82861da8da5
 +        RefPtr imageBuffer = WebCore::ImageBuffer::create(rasterSize, WebCore::RenderingMode::Unaccelerated, WebCore::RenderingPurpose::DOM, 1, WebCore::ColorSpace::SRGB(), WebCore::PixelFormat::BGRA8);
 +        if (!imageBuffer)
 +            return fail();
-+        svg->draw(imageBuffer->context(), WebCore::ImageDrawDescriptor { WebCore::ConcreteObjectSize::fixed(intrinsicSize), WebCore::ImageRenditionOptions::withoutURL("extension icons are drawn whole"_s) }, WebCore::FloatRect({ }, rasterSize));
++        svg->draw(imageBuffer->context(), WebCore::ImageDrawDescriptor { WebCore::ConcreteObjectSize::fixed(intrinsicSize), rendition }, WebCore::FloatRect({ }, rasterSize));
 +        nativeImage = WebCore::ImageBuffer::sinkIntoNativeImage(WTF::move(imageBuffer));
 +    } else {
 +        Ref bitmap = WebCore::BitmapImage::create();

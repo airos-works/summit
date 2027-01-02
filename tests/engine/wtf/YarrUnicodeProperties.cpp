@@ -7,8 +7,8 @@
 
 namespace JSC::Yarr {
 
-std::optional<BuiltInCharacterClassID> unicodeMatchPropertyValue(WTF::String, WTF::String) { return std::nullopt; }
-std::optional<BuiltInCharacterClassID> unicodeMatchProperty(WTF::String, CompileMode) { return std::nullopt; }
+std::optional<BuiltInCharacterClassID> unicodeMatchPropertyValue(WTF::StringImpl*, WTF::StringImpl*) { return std::nullopt; }
+std::optional<BuiltInCharacterClassID> unicodeMatchProperty(WTF::StringImpl*, CompileMode) { return std::nullopt; }
 bool characterClassMayContainStrings(BuiltInCharacterClassID) { return false; }
 
 } // namespace JSC::Yarr
