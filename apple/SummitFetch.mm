@@ -10,12 +10,25 @@
 @implementation SummitFetch {
     NSUInteger _limit, _count, _redirects;
     NSFileHandle *_file;
+    BOOL _feed;
 }
 + (instancetype)fetch:(NSURLRequest *)request limit:(NSUInteger)limit
     file:(NSFileHandle *)file stopping:(BOOL (^)(void))stopping
 {
+    return [self fetch:request limit:limit file:file stopping:stopping feed:NO];
+}
++ (instancetype)feed:(NSURLRequest *)request
+{
+    return [self fetch:request limit:8 * 1024 * 1024 file:nil stopping:nil feed:YES];
+}
++ (instancetype)fetch:(NSURLRequest *)request limit:(NSUInteger)limit file:(NSFileHandle *)file
+    stopping:(BOOL (^)(void))stopping feed:(BOOL)feed
+{
     auto result = [SummitFetch new];
-    if (![request.URL.scheme.lowercaseString isEqual:@"https"] || !request.URL.host.length
+    result->_feed = feed;
+    BOOL allowed = [request.URL.scheme.lowercaseString isEqual:@"https"]
+        || (feed && [request.URL.scheme.lowercaseString isEqual:@"http"]);
+    if (!allowed || !request.URL.host.length
         || request.URL.user || request.URL.password || NSThread.isMainThread) {
         result.failure = @"Invalid download request";
         return result;
@@ -28,7 +41,7 @@
     config.HTTPCookieStorage = nil;
     config.URLCredentialStorage = nil;
     config.URLCache = nil;
-    config.timeoutIntervalForResource = file ? 180 : 60;
+    config.timeoutIntervalForResource = feed ? 45 : file ? 180 : 60;
     auto session = [NSURLSession sessionWithConfiguration:config delegate:result delegateQueue:nil];
     [[session dataTaskWithRequest:request] resume];
     BOOL cancelled = NO;
@@ -46,8 +59,22 @@
     willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
     completionHandler:(void (^)(NSURLRequest *))completion
 {
-    completion(++_redirects <= 8 && request.URL.host.length && [request.URL.scheme.lowercaseString isEqual:@"https"] && !request.URL.user
-        && !request.URL.password ? request : nil);
+    BOOL allowed = [request.URL.scheme.lowercaseString isEqual:@"https"]
+        || (_feed && [response.URL.scheme.lowercaseString isEqual:@"http"] && [request.URL.scheme.lowercaseString isEqual:@"http"]);
+    if (++_redirects > (_feed ? 5 : 8) || !allowed || !request.URL.host.length || request.URL.user || request.URL.password) {
+        completion(nil);
+        return;
+    }
+    if (_feed) {
+        NSMutableURLRequest *next = request.mutableCopy;
+        [next setValue:nil forHTTPHeaderField:@"Referer"];
+        if (![response.URL.host isEqual:request.URL.host] || ![response.URL.scheme isEqual:request.URL.scheme]
+            || ((response.URL.port || request.URL.port) && ![response.URL.port isEqual:request.URL.port])) {
+            [next setValue:nil forHTTPHeaderField:@"If-None-Match"];
+            [next setValue:nil forHTTPHeaderField:@"If-Modified-Since"];
+        }
+        completion(next);
+    } else completion(request);
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task
     didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completion

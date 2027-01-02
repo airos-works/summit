@@ -9,4 +9,5 @@
 // Synchronous, worker threads only. Supply a file to stream to disk.
 + (instancetype)fetch:(NSURLRequest *)request limit:(NSUInteger)limit
     file:(NSFileHandle *)file stopping:(BOOL (^)(void))stopping;
++ (instancetype)feed:(NSURLRequest *)request;
 @end

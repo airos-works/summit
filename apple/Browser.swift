@@ -32,6 +32,7 @@ final class BrowserProfile {
     #if os(macOS)
     let power = BusyTabs()
     #endif
+    lazy var reader = FeedService(profile: self)
     private lazy var saver = MemorySaver(profile: self)
     let core = openProfile()
     private struct Window { weak var browser: Browser? }
@@ -52,6 +53,7 @@ final class BrowserProfile {
         entries.removeAll { $0.browser == nil }
         entries.append(Window(browser: browser))
         saver.start()
+        reader.start()
         #if os(macOS)
         power.start()
         #endif
@@ -440,6 +442,7 @@ final class Browser: NSObject, ObservableObject {
     @Published var tabs: [Tab] = [] {
         didSet { syncStrip() }
     }
+    @Published var feedSheet: FeedSheet?
     @Published var tweakPanel: TweakPanel?
     @Published var engineDraft: EngineDraft?
     @Published var groupEditor: GroupEditor?
@@ -495,6 +498,15 @@ final class Browser: NSObject, ObservableObject {
     }
 
     func submitAddress(_ text: String) {
+        let address = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if address == "summit:feeds" || address.hasPrefix("summit:feed?") {
+            focusAddress = false
+            guard active.allowsFeeds else { notice = "Feeds requires a regular tab and a writable profile."; return }
+            if address == "summit:feeds" { showFeeds() }
+            else if let request = SummitFeedRequest.preview(SummitFeeds.previewTarget(address)) { showFeeds(preview: request) }
+            else { notice = "Choose a valid feed address." }
+            return
+        }
         active.open(text)
         #if os(macOS)
         // A blank tab has no web view until SwiftUI installs the page.

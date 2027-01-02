@@ -1681,6 +1681,98 @@ extension Browser {
     }
     #endif
 
+    private func checkFeeds(port: UInt16) async throws {
+        let original = active!
+        let tab = newTab()
+        let base = "http://127.0.0.1:\(port)"
+        let address = base + "/trail.rss"
+        let post = "https://trail.test/river"
+        defer {
+            feedSheet = nil
+            core.removeReading(post)
+            select(original)
+            close(tab)
+        }
+        func fail(_ step: String) -> CocoaError {
+            print("Feeds failed at", step, feedSheet?.status ?? "")
+            return CocoaError(.fileReadUnknown)
+        }
+        func wait(_ step: String, _ ready: () -> Bool) async throws {
+            for _ in 0..<240 {
+                if ready() { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            throw fail(step)
+        }
+        _ = tab.view
+        tab.open(base + "/feed-offer")
+        try await wait("discovery") { tab.feedOffers.count == 1 }
+        guard tab.feedOffers.first?.id == address, let store = core.feeds, !store.follows(address),
+              addressCommands("Show Feeds", for: tab, compact: true).contains(where: { $0.identifier == "feeds" }),
+              let request = SummitFeedRequest.preview(address) else { throw fail("offer") }
+        showFeeds(preview: request)
+        guard let sheet = feedSheet else { throw fail("sheet") }
+        let web = sheet.web
+        func check(_ step: String, _ expression: String) async throws {
+            for _ in 0..<160 {
+                if (try? await web.evaluateJavaScript(expression)) as? Bool == true { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            print("Feeds reader title", web.title ?? "", web.bounds.size)
+            throw fail(step)
+        }
+        func run(_ script: String) async throws {
+            _ = try await web.evaluateJavaScript("(() => { \(script) })()")
+        }
+        try await check("preview", "!!document.querySelector('form.follow') && document.body.innerText.includes('River crossing')")
+        guard !store.follows(address), !web.configuration.websiteDataStore.isPersistent else { throw fail("isolation") }
+        try await run("document.querySelector('[name=folder]').value='Local news'; document.querySelector('form.follow').requestSubmit()")
+        try await check("follow", "!!document.querySelector('#posts .post') && document.querySelector('nav').textContent.includes('Local news')")
+        guard store.follows(address) else { throw fail("subscription") }
+        try await check("toolbar", """
+            !!document.querySelector('#actions') && document.querySelector('header').scrollWidth <= innerWidth + 1 &&
+            (innerWidth > 930 ? document.querySelector('nav').clientWidth > 0 : document.querySelector('#panes').clientWidth > 0)
+            """)
+        try await run("document.querySelector('.post').click()")
+        try await check("read", "!!document.querySelector('.post.read') && document.querySelector('#reader').textContent.includes('north route') && document.title === 'Feeds'")
+        try await run("for(const b of document.querySelectorAll('#reader button')) if(['Star','Save to Reading List'].includes(b.textContent)) b.click()")
+        try await wait("Reading List") { self.core.unread(post) }
+        try await run("if (innerWidth <= 930) document.querySelector('#actions').click()")
+        try await check("refresh visible", "document.querySelector('header>a.button').clientWidth > 0")
+        try await run("document.querySelector('a[href^=\"summit-feeds:refresh\"]').click()")
+        try await wait("conditional refresh") { sheet.status == "Feed unchanged." }
+        try await run("document.querySelector('a[href*=\"view=starred\"]').click()")
+        try await check("starred", "document.querySelector('#list strong')?.textContent === 'Starred' && !!document.querySelector('.post.read')")
+        try await run("document.querySelector('nav a.in').click()")
+        try await check("settings", "!!document.querySelector('form.settings')")
+        try await run("document.querySelector('[name=interval]').value='0'; document.querySelector('form.settings').requestSubmit()")
+        try await check("manual interval", "document.querySelector('[name=interval]')?.value === '0' && !!document.querySelector('[value=\"0\"][selected]')")
+        try await run("document.querySelector('[name=q]').value='north route'; document.querySelector('header form').requestSubmit()")
+        try await check("search", "document.querySelector('#list strong')?.textContent === 'Search: north route' && !!document.querySelector('.post')")
+        try await run("document.querySelector('nav a.in').click()")
+        try await check("feed selection", "!!document.querySelector('form.settings')")
+        try await run("document.querySelector('a[href^=\"summit-feeds:unfollow\"]').click()")
+        try await wait("confirmation") { sheet.removal != nil }
+        guard let key = sheet.removal?["id"], sheet.removal?["count"] == "1", store.follows(address) else { throw fail("count") }
+        sheet.removal = nil
+        sheet.unfollow(key)
+        guard store.follows(address) else { throw fail("cancelled removal") }
+        try await run("document.querySelector('a[href^=\"summit-feeds:unfollow\"]').click()")
+        try await wait("confirm again") { sheet.removal?["id"] == key }
+        sheet.unfollow(key)
+        try await check("unfollow", "document.body.textContent.includes('You follow no feeds yet')")
+        guard !store.follows(address) else { throw fail("removal") }
+        feedSheet = nil
+        let hidden = newTab(hidden: true)
+        defer { close(hidden) }
+        _ = hidden.view
+        hidden.open(base + "/feed-offer")
+        try await wait("private") { hidden.hasReadableDocument && hidden.view.title == "Trail News" }
+        showFeeds()
+        guard hidden.feedOffers.isEmpty, feedSheet == nil, !hidden.allowsFeeds else { throw fail("private discovery") }
+        print("Feeds verified: RSS discovery, preview, folder, read, star, Reading List, 304, unfollow and private exclusion")
+    }
+
     private func checkPageTweaks(port: UInt16) async throws {
         let original = active!
         let tab = newTab()
@@ -3657,6 +3749,7 @@ extension Browser {
             print("Checking mobile page capture")
             try await checkMobileCapture(port: port)
             #endif
+            try await checkFeeds(port: port)
             try await checkPageTweaks(port: port)
             try await checkSearchEngine(port: port)
             try await checkSpeech(port: port)

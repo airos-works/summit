@@ -10,6 +10,8 @@ final class Tab: NSObject, ObservableObject, Identifiable {
     @Published var space: String
     var container: UInt32
     var temporary: Bool { browser?.profile.temporary.contains(container) == true }
+    @Published var feedOffers: [FeedOffer] = []
+    var probedFeeds: Set<String> = []
     @Published var pinID = ""
     @Published var tabName = ""
     @Published var tabIcon = ""
@@ -284,6 +286,7 @@ final class Tab: NSObject, ObservableObject, Identifiable {
         loading = false
         progress = 0
         postPage = false
+        feedOffers = []
         document = UUID()
         original = nil
         reader = false
@@ -675,6 +678,16 @@ extension Tab: WKNavigationDelegate {
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
         let http = response.response as? HTTPURLResponse
         let disposition = http?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+        if allowsFeeds, !pendingPost, response.isForMainFrame, browser?.active === self, browser?.feedSheet == nil,
+           !SummitCore.isAttachment(disposition), let url = response.response.url,
+           ["application/rss+xml", "application/atom+xml", "application/feed+json", "application/rdf+xml"]
+                .contains(response.response.mimeType?.lowercased() ?? ""),
+           !probedFeeds.contains(url.absoluteString), let request = SummitFeedRequest.preview(url.absoluteString) {
+            probedFeeds.insert(url.absoluteString)
+            decisionHandler(.cancel)
+            browser?.showFeeds(preview: request)
+            return
+        }
         let download = SummitCore.isAttachment(disposition) || !response.canShowMIMEType
         #if DEBUG
         if CommandLine.arguments.contains("--summit-smoke"), response.response.url?.path == "/download" {
@@ -721,6 +734,7 @@ extension Tab: WKNavigationDelegate {
         if browser?.pageEditor?.tab === self { browser?.pageEditor?.close(returnFocus: false) }
         findText = ""
         #endif
+        feedOffers = []
         document = UUID()
         if fieldPrompt?.current == false { fieldPrompt?.dismiss() }
         failure = nil
@@ -740,6 +754,7 @@ extension Tab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         refresh()
         tweaks.finish(self, web: webView)
+        discoverFeeds(webView)
         if !hidden, !reader, webView.url?.isWeb == true, let page {
             browser?.core.visit(page)
             browser?.save()

@@ -112,6 +112,25 @@ class Fixture(BaseHTTPRequestHandler):
             body = ('<!doctype html><meta name="viewport" content="width=device-width">'
                     f'<title>History {self.path[-1]}</title><textarea></textarea><div style="height:5000px"></div>').encode()
         mime, body = self.server.media.get(self.path, ('text/html', body))
+        if self.path == '/feed-offer':
+            body = (b'<!doctype html><title>Trail News</title>'
+                    b'<link rel="alternate" type="application/rss+xml" href="/trail.rss" title="Trail news">'
+                    b'<link rel="alternate" type="application/rss+xml" href="/trail.rss">'
+                    b'<link rel="alternate" type="application/atom+xml" href="file:///private">'
+                    b'<link rel="alternate" type="application/json" href="/data.json">')
+        if self.path == '/trail.rss':
+            if any(self.headers.get(key) for key in ('Cookie', 'Referer', 'Authorization')):
+                self.send_error(403)
+                return
+            if self.headers.get('If-None-Match') == '"summit-trail"' and self.headers.get('If-Modified-Since'):
+                self.send_response(304)
+                self.end_headers()
+                return
+            mime = 'application/rss+xml'
+            body = (b'<rss version="2.0"><channel><title>Trail News</title><ttl>120</ttl>'
+                    b'<item><title>River crossing</title><link>https://trail.test/river</link>'
+                    b'<description><![CDATA[<p>Take the north route.</p><script>document.title="bad"</script>]]>'
+                    b'</description></item></channel></rss>')
         if self.path == '/search-offer':
             body = (b'<!doctype html><title>Site Search</title><link rel="search" '
                     b'type="application/opensearchdescription+xml" href="/engine.xml">'
@@ -126,6 +145,11 @@ class Fixture(BaseHTTPRequestHandler):
         if self.path in ('/control.js', '/ads/custom_ads.js'):
             mime, body = 'application/javascript', b'/* local script */'
         self.send_response(200)
+        if self.path == '/feed-offer':
+            self.send_header('Set-Cookie', 'feed_session=active; Path=/; HttpOnly; SameSite=Lax')
+        if self.path == '/trail.rss':
+            self.send_header('ETag', '"summit-trail"')
+            self.send_header('Last-Modified', 'Thu, 17 Dec 2026 12:00:00 GMT')
         if self.path == '/search-offer':
             self.send_header('Set-Cookie', 'engine_session=active; Path=/; HttpOnly; SameSite=Lax')
         if self.path == '/download':

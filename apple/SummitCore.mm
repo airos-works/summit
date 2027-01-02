@@ -1076,6 +1076,7 @@ static memory::Budget DeviceBudget(const Profile& profile)
         auto spaces = OrderedSpaces(_profile.spaces, _profile.spaceContainers);
         LoadPins(_profile, [&](uint32_t number) { return ContainerLabel(spaces, number); });
         if (_writable) {
+            _feeds = [[SummitFeeds alloc] initWithFolder:[folder URLByAppendingPathComponent:@"Feeds"]];
             _copies = [folder URLByAppendingPathComponent:@"OfflinePages" isDirectory:YES];
             _captures = [NSMapTable strongToWeakObjectsMapTable];
             _extensionDirectory = [folder URLByAppendingPathComponent:@"Extensions" isDirectory:YES];

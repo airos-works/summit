@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import "SummitTabLayout.h"
+#import "SummitFeeds.h"
 
 NS_ASSUME_NONNULL_BEGIN
 typedef NS_ENUM(NSInteger, SummitLoadStart) {
@@ -328,6 +329,7 @@ typedef NS_ENUM(NSInteger, SummitEditAction) {
 
 // One owner on the main actor. Only the core writer touches its snapshots.
 @interface SummitCore : NSObject
+@property(nonatomic, readonly, nullable) SummitFeeds *feeds;
 #if TARGET_OS_IOS
 + (NSString *)paperScript;
 + (CGSize)paperSize:(NSString *)hint fallback:(CGSize)fallback;

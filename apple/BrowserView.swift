@@ -128,6 +128,7 @@ struct BrowserView: View {
                 Button(request.question.confirm, role: .destructive) { request.answer(true) }
             } message: { request in Text(request.question.message) }
             .modifier(SpaceDialogs(browser: browser))
+            .sheet(item: $browser.feedSheet) { FeedReader(sheet: $0) }
             .sheet(item: $browser.tweakPanel) { PageTweaks(panel: $0) }
             .sheet(item: $browser.engineDraft) { EngineEditor(browser: browser, draft: $0) }
             .sheet(item: $browser.groupEditor) { GroupForm(browser: browser, edit: $0) }
@@ -199,6 +200,7 @@ extension Browser {
         guard !text.isEmpty, active === tab else { return [] }
         var available = ["new-tab", "new-private-window", "clear-history", "preferences", "close-tab",
                          "show-bookmarks", "show-history", "downloads", "show-reading-list", "media-controls"]
+        if tab.allowsFeeds { available.append("feeds") }
         #if os(macOS)
         available += ["new-small-window", "new-window", "task-manager", "focus-address", "scroll-top", "scroll-bottom"]
         if !smallWindow {
@@ -643,6 +645,7 @@ private struct Chrome: View {
                         tool("Page Tweaks", value.empty ? "paintbrush" : "paintbrush.fill") { browser.showTweaks() }
                     }
                     #endif
+                    FeedButton(tab: tab)
                     BookmarkStar(browser: browser, page: page)
                 }
                 tool(tab.loading ? "Stop" : "Reload", tab.loading ? "xmark" : "arrow.clockwise") { tab.reload() }
@@ -751,6 +754,7 @@ private struct Chrome: View {
         case "page-tweaks": browser.showTweaks()
         case "add-search-engine": browser.addSearchEngine()
         case "start-speaking": browser.readAloud(tab)
+        case "feeds": browser.showFeeds()
         case "reader": Task { await tab.toggleReader() }
         case "zoom-in": tab.adjustZoom(1)
         case "zoom-out": tab.adjustZoom(-1)
@@ -934,6 +938,9 @@ private struct Chrome: View {
             }
             if #available(macOS 15.4, iOS 18.4, *), !tab.hidden {
                 ExtensionActions(extensions: browser.extensions, tab: tab)
+            }
+            if tab.allowsFeeds {
+                Button("Show Feeds", systemImage: "dot.radiowaves.left.and.right") { browser.showFeeds() }
             }
             ForEach(Panel.allCases.filter {
                 $0 != .tabs && (browser.showsSpaces || $0 != .spaces) && (!tab.hidden || ($0 != .sync && $0 != .savedDetails))
@@ -1779,7 +1786,10 @@ struct BrowserCommands: Commands {
         }
         #endif
         CommandMenu("Bookmarks") {
-            if let browser { BookmarkMenu(browser: browser, tab: browser.active) }
+            if let browser {
+                BookmarkMenu(browser: browser, tab: browser.active)
+                Button("Show Feeds") { browser.showFeeds() }.disabled(!browser.active.allowsFeeds)
+            }
         }
         CommandMenu("Navigate") {
             Button("Open Location") { browser?.focusAddress = true }.keyboardShortcut("l")

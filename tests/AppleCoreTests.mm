@@ -362,6 +362,59 @@ int main()
             CHECK(([[SummitTabLayout duplicateTabs:ids addresses:urls fixed:@[@NO, @YES, @NO, @NO]
                 recent:@[@1, @4, @3]] isEqual:@[@1, @3]]));
         }
+        auto feedFolder = [folder URLByAppendingPathComponent:@"FeedReader"];
+        auto feedURL = @"https://news.trail.test/rss";
+        @autoreleasepool {
+            auto core = [[SummitCore alloc] initWithFolder:feedFolder];
+            auto store = core.feeds;
+            CHECK(store && ![[SummitCore alloc] initWithFolder:feedFolder].feeds);
+            CHECK(![SummitFeedRequest preview:@"file:///report"]);
+            CHECK(![SummitFeedRequest preview:@"https://user@news.trail.test/"]);
+            CHECK(![SummitFeedRequest preview:@"http://127.0.0.1:53682/auth?state=test"]);
+            CHECK([SummitFeedRequest preview:feedURL]);
+            CHECK([store importList:NSData.data] == -1);
+            auto list = [@"<opml><body><outline text='Outdoors'><outline text='Trails' xmlUrl='https://news.trail.test/rss'/>"
+                "<outline xmlUrl='https://user@news.trail.test/rss'/></outline></body></opml>" dataUsingEncoding:NSUTF8StringEncoding];
+            CHECK([store importList:list] == 1 && [store importList:list] == 0 && [store follows:feedURL]);
+            auto page = [[SummitFeedPage alloc] initWithFeeds:store preview:nil];
+            auto html = [page render];
+            CHECK([html containsString:@"Trails"] && [html containsString:@"Outdoors"]);
+            CHECK(![page performLink:@"summit-feeds:refresh?token=123"]);
+            auto action = [](NSString *text, NSString *prefix) -> NSString * {
+                for (NSString *link in [text componentsSeparatedByString:@"href=\""])
+                    if ([link hasPrefix:prefix])
+                        return [[link componentsSeparatedByString:@"\""].firstObject
+                            stringByReplacingOccurrencesOfString:@"&amp;" withString:@"&"];
+                return @"";
+            };
+            auto refresh = action(html, @"summit-feeds:refresh?");
+            CHECK([[[page performLink:refresh] objectForKey:@"action"] isEqual:@"refresh"]);
+            [page render];
+            CHECK(![page performLink:refresh]);
+            auto request = [store requests:@"" dueOnly:YES].firstObject;
+            CHECK(request && [request.address isEqual:feedURL] && ![page unfollow:request.identifier]);
+            CHECK(![store requests:@"" dueOnly:NO].count);
+            auto preview = [[SummitFeedPage alloc] initWithFeeds:store preview:[SummitFeedRequest preview:feedURL]];
+            CHECK([[preview render] containsString:@"No feed to show"]);
+            CHECK(![preview performLink:refresh]);
+            auto xml = [store exportList];
+            auto show = [action([page render], @"summit-feeds:refresh?") stringByReplacingOccurrencesOfString:
+                @"summit-feeds:refresh?" withString:@"summit-feeds:view?"];
+            auto target = [show stringByAppendingFormat:@"&view=feed:%@", request.identifier];
+            CHECK([page performLink:target]);
+            auto remove = action([page render], @"summit-feeds:unfollow?");
+            auto prompt = [page performLink:remove];
+            CHECK([prompt[@"id"] isEqual:request.identifier] && ![page unfollow:@"another"]);
+            CHECK([page unfollow:request.identifier] && ![store follows:feedURL]);
+            CHECK([store importList:xml] == 1 && [store follows:feedURL]);
+            auto replacement = [store requests:@"" dueOnly:YES].firstObject;
+            CHECK(replacement && ![store finish:request]);
+            CHECK(![store requests:@"" dueOnly:NO].count);
+        }
+        @autoreleasepool {
+            auto core = [[SummitCore alloc] initWithFolder:feedFolder];
+            CHECK([core.feeds follows:feedURL] && [core.feeds requests:@"" dueOnly:YES].count == 1);
+        }
         auto tweaksFolder = [folder URLByAppendingPathComponent:@"PageTweaks"];
         auto site = @"https://news.trail.test/edition";
         @autoreleasepool {

@@ -326,6 +326,29 @@ to the bundled rules. While updates are enabled, open **Filter Subscriptions
 and Personal Rules** to select optional lists, subscribe to a trusted HTTPS
 address or enter your own filters. Reload existing tabs after compilation.
 
+### Feeds
+
+In a regular tab, use the feed symbol in the address field to preview a
+site’s RSS, Atom or JSON Feed. Choose a folder and interval, then **Follow**.
+**Bookmarks → Show Feeds**, **More → Show Feeds** and `summit:feeds` open
+the saved reader. Choose Feeds, Posts or Reader on narrow screens. On a
+wide screen all three appear together. The [reader controls](feeds.md)
+include search, stars, Reading List, OPML and the J/K, S, M and O keys.
+
+Each writable profile owns one store beside profile.json and one queue
+for refreshes. The reader checks for due subscriptions while Summit runs
+with a regular tab active. It makes up to four requests at once using
+ephemeral URL sessions without tab cookies or shared credentials. The
+system’s App Transport Security policy applies. No background entitlement
+is needed. Automatic checks and system notifications stay off in isolated
+test profiles. Previewing a feed can load its images. Private and temporary
+tabs have no feed discovery or subscription controls.
+
+Test the [comparison steps](apple-parity.md#feeds). The local smoke fixture
+requires a cookie-free feed fetch and both conditional headers for a 304.
+It checks preview before following, folder placement, opening a post,
+starring it, saving it to the Reading List, refresh and confirmed removal.
+
 ### Page Tweaks
 
 Use the page menu, the address command or, on Mac, **View → Page Tweaks**.

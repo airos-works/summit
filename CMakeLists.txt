@@ -62,6 +62,7 @@ if(APPLE)
         "${CMAKE_CURRENT_SOURCE_DIR}/apple/SummitCore.mm"
         "${CMAKE_CURRENT_SOURCE_DIR}/apple/SummitTabLayout.mm"
         "${CMAKE_CURRENT_SOURCE_DIR}/apple/SummitFetch.mm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/apple/SummitFeeds.mm"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/PageScripts.cpp")
     if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
         list(APPEND summit_apple_bridge "${CMAKE_CURRENT_SOURCE_DIR}/linux/common/Responsive.cpp")
