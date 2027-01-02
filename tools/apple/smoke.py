@@ -203,6 +203,18 @@ def report_interruption(device, output, started):
     print('No matching Summit simulator crash report found', flush=True)
 
 
+def install_simulator(launcher, env):
+    # A new simulator can still be setting up application services after
+    # bootstatus succeeds. Keep installation out of the app's test deadline.
+    print('Installing the Summit simulator app', flush=True)
+    try:
+        subprocess.run(launcher, env=dict(env, SUMMIT_SIMULATOR_PHASE='install'),
+                       check=True, timeout=180)
+    except subprocess.TimeoutExpired:
+        raise SystemExit('Summit simulator installation timed out before launch') from None
+    print('Summit simulator installation finished', flush=True)
+
+
 def check(sdk, device=None, filters=False, sync=None, stores=False):
     env = dict(os.environ)
     if device:
@@ -213,6 +225,11 @@ def check(sdk, device=None, filters=False, sync=None, stores=False):
     launcher = [Path(bundle).resolve() / 'run.sh'] if bundle else [ROOT / 'tools/apple/run.sh', sdk]
     if bundle and (Path(bundle) / 'SDK').read_text().strip() != sdk:
         raise SystemExit('Wrong SDK in the development bundle')
+    # Older archives always install and launch in one invocation. Calling
+    # those launchers with no test arguments would open a normal session.
+    if device and (not bundle or 'SUMMIT_SIMULATOR_PHASE' in launcher[0].read_text()):
+        install_simulator(launcher, env)
+        env['SUMMIT_SIMULATOR_PHASE'] = 'launch'
     with drive(sync) as options, ThreadingHTTPServer(('127.0.0.1', 0), Fixture) as server:
         server.media = encrypted_video(video)
         server.posts = 0
@@ -232,12 +249,16 @@ def check(sdk, device=None, filters=False, sync=None, stores=False):
                 # Keep switches paired with values. Otherwise AppKit can
                 # interpret the last argument as a file to open at launch.
                 arguments.extend(['--test-filters', 'YES'])
+            print('Launching Summit and waiting for browser checks', flush=True)
             started = time.time()
             process = subprocess.run([*launcher, *arguments, '-SummitFixturePort', str(server.server_port)],
                                      env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                      text=True, timeout=480 if filters else 330)
         except subprocess.TimeoutExpired as error:
-            print((error.stdout or b'').decode(errors='replace'), flush=True)
+            output = (error.stdout or b'').decode(errors='replace')
+            print(output, flush=True)
+            if device and 'Testing private web process' not in output:
+                print('The simulator did not report entering the browser checks', flush=True)
             raise SystemExit(f'Summit smoke test timed out on {device or sdk}') from None
         finally:
             server.shutdown()
@@ -285,7 +306,9 @@ def main():
         raise SystemExit('Install an iOS simulator runtime and create iPhone and iPad devices')
     newest = max(ios, key=lambda name: tuple(map(int, name.split('.iOS-')[1].split('-'))))
     devices = []
-    for family in ('iPhone', 'iPad'):
+    # Run the larger tablet first on a clean runner. Only one simulator
+    # runs at a time and both families must pass.
+    for family in ('iPad', 'iPhone'):
         matches = [device for device in runtimes[newest]
                    if family in device.get('deviceTypeIdentifier', device['name'])]
         if args.device:

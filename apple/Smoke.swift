@@ -1414,12 +1414,17 @@ extension Browser {
             throw CocoaError(.fileReadUnknown)
         }
         tab.open("http://127.0.0.1:\(port)/find")
-        try await wait("load") { web.window != nil && web.title == "On the trail" && !web.isLoading }
+        try await wait("load") {
+            web.window?.isKeyWindow == true && web.title == "On the trail" && !web.isLoading
+                && UIApplication.shared.applicationState == .active
+        }
+        print("Opening the Find navigator")
         startFind()
         try await wait("open") { finding && web.findInteraction?.activeFindSession != nil }
         guard let find = web.findInteraction, let session = find.activeFindSession else {
             throw CocoaError(.fileReadUnknown)
         }
+        print("Searching visible text and stepping through matches")
         session.performSearch(query: "ridge", options: nil)
         try await wait("visible text") { session.resultCount == 2 }
         if session.highlightedResultIndex == NSNotFound { find.findNext() }
@@ -1429,6 +1434,7 @@ extension Browser {
         try await wait("next") { session.highlightedResultIndex == 1 - first }
         find.findPrevious()
         try await wait("previous") { session.highlightedResultIndex == first }
+        print("Checking Find dismissal on navigation and tab change")
         tab.open("http://127.0.0.1:\(port)/tile/2")
         try await wait("navigation") { web.title == "Page 2" && !web.isLoading && web.findInteraction == nil }
         startFind()
@@ -3454,8 +3460,11 @@ extension Browser {
             try await checkPinnedTabs(port: port)
             try await checkSubmittedFocus(port: port)
             #else
+            print("Checking mobile printing")
             try await checkPrinting(port: port)
+            print("Checking Find on Page")
             try await checkMobileFind(port: port)
+            print("Checking mobile page capture")
             try await checkMobileCapture(port: port)
             #endif
             try await checkSpeech(port: port)

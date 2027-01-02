@@ -34,5 +34,12 @@ if [[ $sdk != iphonesimulator ]]; then
     exit 1
 fi
 device=${DEVICE:-booted}
-xcrun simctl install "$device" "$app"
+# CI measures cold installation separately from the running browser. Keep
+# the same app path and environment for both phases and for ordinary runs.
+case "${SUMMIT_SIMULATOR_PHASE:-both}" in
+    install) exec xcrun simctl install "$device" "$app" ;;
+    launch) ;;
+    both) xcrun simctl install "$device" "$app" ;;
+    *) echo "Unknown simulator phase" >&2; exit 2 ;;
+esac
 exec xcrun simctl launch --terminate-running-process --console "$device" works.airos.summit "$@"
