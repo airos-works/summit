@@ -10,10 +10,10 @@
 
 static size_t committed_bytes(void)
 {
-    uintptr_t first = pas_compact_heap_reservation_base + pas_compact_heap_reservation_guard_size;
+    uintptr_t first = pas_compact_heap_reservation_instance.base + pas_compact_heap_reservation_instance.guard_size;
     size_t total = 0;
     MEMORY_BASIC_INFORMATION info;
-    for (uintptr_t p = first; p < first + pas_compact_heap_reservation_size; p += info.RegionSize) {
+    for (uintptr_t p = first; p < first + pas_compact_heap_reservation_instance.size; p += info.RegionSize) {
         if (!VirtualQuery((void*)p, &info, sizeof(info)) || (uintptr_t)info.AllocationBase != first)
             return SIZE_MAX;
         if (info.State == MEM_COMMIT)
@@ -53,7 +53,7 @@ static int exercise(unsigned layout)
     while (pas_compact_heap_reservation_try_allocate(8, 8).result) ++count;
     size_t committed = committed_bytes();
     printf("Layout %u, 64 KiB initially, %zu KiB at capacity, %u allocations\n", layout, committed / 1024, count);
-    return committed == pas_compact_heap_reservation_size && count > 1000 ? 0 : 5;
+    return committed == pas_compact_heap_reservation_instance.size && count > 1000 ? 0 : 5;
 }
 
 int main(int argc, char** argv)

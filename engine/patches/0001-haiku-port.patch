@@ -62353,6 +62353,253 @@ index fd0382e4726b337f0045c3d3b01f202e03613d1d..5c4e98a035f3d353ca1411c4c2e6205f
      Vector<Ref<IntersectionObserverEntry>> m_queuedEntries;
      IncludeObscuredInsets m_includeObscuredInsets { IncludeObscuredInsets::No };
  };
+diff --git a/Source/WebCore/page/LargestContentfulPaintData.cpp b/Source/WebCore/page/LargestContentfulPaintData.cpp
+index db9120bf4e61be033343db2034f5f0f671f97187..bc345c8c74a4e09332fde2dc309fbeec1ead3c60 100644
+--- a/Source/WebCore/page/LargestContentfulPaintData.cpp
++++ b/Source/WebCore/page/LargestContentfulPaintData.cpp
+@@ -56,13 +56,97 @@
+ #include <wtf/Ref.h>
+ #include <wtf/text/TextStream.h>
+ 
++#if USE(SUMMIT)
++#include <cstdlib>
++#include <wtf/HashMap.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/SetForScope.h>
++#endif
++
+ namespace WebCore {
+ 
+ WTF_MAKE_STRUCT_TZONE_ALLOCATED_IMPL(ElementLargestContentfulPaintData);
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(LargestContentfulPaintData);
+ 
++#if USE(SUMMIT)
++// WebKit makes an LCP entry in the rendering update after the one whose paint drew the element (painting
++// only records it and asks for another update), and stamped it with that later update's time. That update
++// waits for the compositor to finish the painted frame and then for the main thread: on a page whose
++// scripts keep it busy, hundreds of milliseconds after the paint, so the entry said the element appeared
++// that much later than it did. The paint timing spec stamps it with the time of the update that painted
++// it; Firefox uses that paint's time, Chrome the time the frame was presented. The time of the first paint
++// that recorded a candidate since the last entries were made is kept here (the header is included widely,
++// so not as a member) and becomes the entries' render time, as first contentful paint's is the update's.
++// SUMMIT_LCP_PAINT_TIME=present uses the time the compositor finished that frame instead (as Chrome; the
++// frame goes to the screen as it finishes), =0 the later update's time as before; SUMMIT_LCP_TRACE=1
++// prints each candidate with all three.
++enum class SummitLCPTime : uint8_t { NextUpdate, Paint, Presentation };
++static SummitLCPTime summitLCPTime()
++{
++    static SummitLCPTime mode = [] {
++        const char* value = std::getenv("SUMMIT_LCP_PAINT_TIME");
++        if (value && !strcmp(value, "0"))
++            return SummitLCPTime::NextUpdate;
++        if (value && !strcmp(value, "present"))
++            return SummitLCPTime::Presentation;
++        return SummitLCPTime::Paint;
++    }();
++    return mode;
++}
++
++static bool summitLCPTrace()
++{
++    static bool enabled = [] {
++        const char* value = std::getenv("SUMMIT_LCP_TRACE");
++        return value && value[0] == '1' && !value[1];
++    }();
++    return enabled;
++}
++
++struct SummitFirstPaint {
++    MonotonicTime time;
++    const Page* page { nullptr };
++};
++
++static HashMap<const LargestContentfulPaintData*, SummitFirstPaint>& summitFirstPaints()
++{
++    static NeverDestroyed<HashMap<const LargestContentfulPaintData*, SummitFirstPaint>> paints;
++    return paints;
++}
++
++// When the compositor last finished a frame of each page (WebKit's LayerTreeHost reports it).
++static HashMap<const Page*, MonotonicTime>& summitCompositeTimes()
++{
++    static NeverDestroyed<HashMap<const Page*, MonotonicTime>> times;
++    return times;
++}
++
++void summitFrameCompositedHaiku(const Page&, MonotonicTime);
++void summitFrameCompositedHaiku(const Page& page, MonotonicTime time)
++{
++    summitCompositeTimes().set(&page, time);
++}
++
++static void summitNotePaint(const LargestContentfulPaintData& data, const Element& element)
++{
++    summitFirstPaints().add(&data, SummitFirstPaint { MonotonicTime::now(), element.document().page() });
++}
++
++// Set while generateLargestContentfulPaintEntry() makes entries for the paints of one update: the time
++// they get, and for SUMMIT_LCP_TRACE when they were painted and when that frame was composited.
++static std::optional<MonotonicTime> s_summitBatchPaintTime;
++static std::optional<MonotonicTime> s_summitBatchPaintedAt;
++static std::optional<MonotonicTime> s_summitBatchPresentedAt;
++
++LargestContentfulPaintData::LargestContentfulPaintData() = default;
++LargestContentfulPaintData::~LargestContentfulPaintData()
++{
++    summitFirstPaints().remove(this);
++}
++#else
+ LargestContentfulPaintData::LargestContentfulPaintData() = default;
+ LargestContentfulPaintData::~LargestContentfulPaintData() = default;
++#endif
+ 
+ // https://w3c.github.io/paint-timing/#exposed-for-paint-timing
+ bool LargestContentfulPaintData::isExposedForPaintTiming(const Element& element)
+@@ -109,6 +193,17 @@ bool LargestContentfulPaintData::canCompareWithLargestPaintArea(const Element& e
+     return true;
+ }
+ 
++static float visualAreaForLCP(const FloatRect& rect)
++{
++#if USE(SUMMIT)
++    // Round each visible dimension before multiplying. The early candidate
++    // checks need the same upper bound as the final intersection.
++    return std::ceil(rect.width()) * std::ceil(rect.height());
++#else
++    return rect.area();
++#endif
++}
++
+ // https://w3c.github.io/largest-contentful-paint/#sec-effective-visual-size
+ std::optional<float> LargestContentfulPaintData::effectiveVisualArea(const Element& element, const Style::Image* image, FloatRect imageLocalRect, FloatRect intersectionRect, FloatSize viewportSize)
+ {
+@@ -116,7 +211,7 @@ std::optional<float> LargestContentfulPaintData::effectiveVisualArea(const Eleme
+     if (!frameView)
+         return { };
+ 
+-    auto area = intersectionRect.area();
++    auto area = visualAreaForLCP(intersectionRect);
+     if (area >= viewportSize.area())
+         return { };
+ 
+@@ -128,7 +223,7 @@ std::optional<float> LargestContentfulPaintData::effectiveVisualArea(const Eleme
+         auto absoluteContentRect = renderer->localToAbsoluteQuad(FloatRect(imageLocalRect)).boundingBox();
+ 
+         auto intersectingContentRect = intersection(absoluteContentRect, intersectionRect);
+-        area = intersectingContentRect.area();
++        area = visualAreaForLCP(intersectingContentRect);
+ 
+         auto naturalDimensions = image->naturalDimensions(*renderer, DefaultSizing { });
+         auto naturalArea = naturalDimensions.width.value_or(0) * naturalDimensions.height.value_or(0);
+@@ -160,7 +255,7 @@ void LargestContentfulPaintData::potentiallyAddLargestContentfulPaintEntry(Eleme
+     if (intersectionRect.isEmpty())
+         return;
+ 
+-    if (canCompareWithLargestPaintArea(element) && intersectionRect.area() <= m_largestPaintArea)
++    if (canCompareWithLargestPaintArea(element) && visualAreaForLCP(intersectionRect) <= m_largestPaintArea)
+         return;
+ 
+     Ref document = element.document();
+@@ -193,6 +288,25 @@ void LargestContentfulPaintData::potentiallyAddLargestContentfulPaintEntry(Eleme
+ 
+     m_largestPaintArea = *elementArea;
+ 
++#if USE(SUMMIT)
++    DOMHighResTimeStamp updateTimestamp = paintTimestamp;
++    if (s_summitBatchPaintTime) {
++        // An image is not painted before it loaded.
++        auto paintTime = image ? std::max(*s_summitBatchPaintTime, loadTime) : *s_summitBatchPaintTime;
++        paintTimestamp = std::min(paintTimestamp, protect(window->performance())->relativeTimeFromTimeOriginInReducedResolution(paintTime));
++    }
++    if (summitLCPTrace() && element.document().frame() && element.document().frame()->isMainFrame()) {
++        Ref performance = window->performance();
++        auto at = [&](std::optional<MonotonicTime> time) {
++            return time ? performance->relativeTimeFromTimeOriginInReducedResolution(*time) : -1.0;
++        };
++        WTFLogAlways("Summit LCP: candidate %s size %.0f painted at %.0f ms, presented at %.0f ms, update at %.0f ms, reported %.0f ms%s%s\n",
++            makeUTF8CString(element.tagName()).legacyCStringPointer(), m_largestPaintArea, at(s_summitBatchPaintedAt), at(s_summitBatchPresentedAt),
++            updateTimestamp, paintTimestamp, image ? " image " : "",
++            image ? makeUTF8CString(imageURL.right(std::min(imageURL.length(), 60u))).legacyCStringPointer() : "");
++    }
++#endif
++
+     Ref pendingEntry = LargestContentfulPaint::create(0);
+     pendingEntry->setElement(&element);
+     pendingEntry->setSize(std::round<unsigned>(m_largestPaintArea));
+@@ -227,6 +341,26 @@ void LargestContentfulPaintData::potentiallyAddLargestContentfulPaintEntry(Eleme
+ RefPtr<LargestContentfulPaint> LargestContentfulPaintData::generateLargestContentfulPaintEntry(DOMHighResTimeStamp paintTimestamp)
+ {
+     std::optional<FloatSize> viewportSize;
++#if USE(SUMMIT)
++    std::optional<MonotonicTime> paintedAt;
++    std::optional<MonotonicTime> presentedAt;
++    if (auto firstPaint = summitFirstPaints().take(this); firstPaint.page) {
++        paintedAt = firstPaint.time;
++        // The update that makes these entries starts only once the compositor has finished the frame
++        // with that paint, so the page's last finished frame is that one if it came after the paint.
++        auto composited = summitCompositeTimes().getOptional(firstPaint.page);
++        if (composited && *composited >= firstPaint.time)
++            presentedAt = *composited;
++    }
++    std::optional<MonotonicTime> stamp;
++    if (summitLCPTime() == SummitLCPTime::Paint)
++        stamp = paintedAt;
++    else if (summitLCPTime() == SummitLCPTime::Presentation)
++        stamp = presentedAt ? presentedAt : paintedAt;
++    SetForScope batchPaintTime(s_summitBatchPaintTime, stamp);
++    SetForScope batchPaintedAt(s_summitBatchPaintedAt, paintedAt);
++    SetForScope batchPresentedAt(s_summitBatchPresentedAt, presentedAt);
++#endif
+ 
+     auto imageRecords = std::exchange(m_pendingImageRecords, { });
+     for (auto [weakElement, imageList] : imageRecords) {
+@@ -264,7 +398,7 @@ RefPtr<LargestContentfulPaint> LargestContentfulPaintData::generateLargestConten
+             continue;
+ 
+         auto rect = element->ensureLargestContentfulPaintData().accumulatedTextRect;
+-        if (canCompareWithLargestPaintArea(*element) && rect.area() <= m_largestPaintArea)
++        if (canCompareWithLargestPaintArea(*element) && visualAreaForLCP(rect) <= m_largestPaintArea)
+             continue;
+ 
+         auto intersectionRect = computeViewportIntersectionRect(*element, rect);
+@@ -386,7 +520,7 @@ void LargestContentfulPaintData::didPaintImage(Element& element, const Style::Im
+     if (localRect.isEmpty())
+         return;
+ 
+-    if (canCompareWithLargestPaintArea(element) && localRect.area() <= m_largestPaintArea)
++    if (canCompareWithLargestPaintArea(element) && visualAreaForLCP(localRect) <= m_largestPaintArea)
+         return;
+ 
+     if (!isExposedForPaintTiming(element))
+@@ -401,6 +535,9 @@ void LargestContentfulPaintData::didPaintImage(Element& element, const Style::Im
+     m_pendingImageRecords.ensure(element, [] {
+         return Vector<Ref<const Style::Image>> { };
+     }).iterator->value.append(*image);
++#if USE(SUMMIT)
++    summitNotePaint(*this, element);
++#endif
+ 
+     scheduleRenderingUpdateIfNecessary(element);
+ }
+@@ -431,7 +568,7 @@ void LargestContentfulPaintData::didPaintText(const RenderBlockFlow& formattingC
+     if (element->isInLargestContentfulPaintTextContentSet())
+         return;
+ 
+-    if (isOnlyTextBoxForElement && canCompareWithLargestPaintArea(*element) && localRect.area() <= m_largestPaintArea)
++    if (isOnlyTextBoxForElement && canCompareWithLargestPaintArea(*element) && visualAreaForLCP(localRect) <= m_largestPaintArea)
+         return;
+ 
+     if (!isExposedForPaintTiming(*element))
+@@ -443,6 +580,9 @@ void LargestContentfulPaintData::didPaintText(const RenderBlockFlow& formattingC
+     element->ensureLargestContentfulPaintData().accumulatedTextRect.unite(localRect);
+ 
+     m_paintedTextRecords.add(*element);
++#if USE(SUMMIT)
++    summitNotePaint(*this, *element);
++#endif
+ 
+     scheduleRenderingUpdateIfNecessary(*element);
+ }
 diff --git a/Source/WebCore/page/LocalDOMWindow.cpp b/Source/WebCore/page/LocalDOMWindow.cpp
 index e402cb9e20a21995f0bebbec3dc7634994c635c1..bd646b5cec0597c565375ad996a9dbd1bccb5fcc 100644
 --- a/Source/WebCore/page/LocalDOMWindow.cpp
