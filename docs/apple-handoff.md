@@ -44,13 +44,14 @@ For the merged source, `tools/apple/engine.sh macosx --check` passed.
 The new engine identity starts with `f00c0486`. The full engine build has
 not started. Direct Swift type checks passed for the Mac and iOS simulator
 Debug source lists using the local SDKs and Apple bridging header. Linking
-and runtime behavior of the new UI remain unverified. The original host
-run passed 368 of 369 tests. The damaged
-content blocker fixture failed its timing check. A serial rerun after
-rebuilding the Objective-C++ bridge passed all seven selected tests,
-including the Apple bridge, prepared, damaged and updated blocker fixtures,
-commands, tab tiling and space links. Logs are in `build-apple/PaneCommands/`.
-Run the full suite serially again before landing.
+and runtime behavior of the new UI remain unverified. The full serial
+host run on `9f111af4` passed all 369 tests in 52.31 seconds. That includes
+the Apple bridge, tab tiling, commands and space links. An earlier parallel
+run passed 368 of 369 tests. The damaged content blocker fixture missed its
+timing check in that run, then passed on a focused rerun and in 7.21 seconds
+on the full serial run. See the local log
+`build-apple/PaneCommands/host-serial-9f111af4.log`. The serial result does
+not establish the cause of the earlier timeout.
 
 ## Resume here
 
