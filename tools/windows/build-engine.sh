@@ -5,7 +5,7 @@ set -euo pipefail
 # skip the shared build queue if the last full configuration still matches
 # AND Ninja would do absolutely nothing. Never run CMake or a real build
 # using this shortcut, even when the dry run shows only one generator.
-if [[ $# == 0 ]]; then set -- WebKit WebProcess NetworkProcess GPUProcess; fi
+if [[ $# == 0 ]]; then set -- WebKit WebProcess NetworkProcess GPUProcess WebCore_CopyQuirkTable; fi
 # Profile-guided and link-time optimization (#611, docs/pgo.md):
 # SUMMIT_WINDOWS_PGO is empty, `generate` for an engine that records a profile,
 # or the .profdata to optimize with. SUMMIT_WINDOWS_LTO=thin links with ThinLTO,

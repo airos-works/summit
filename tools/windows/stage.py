@@ -111,6 +111,9 @@ def stage(root, dest, commit):
     for part in ("WebInspectorUI", "media-controls", "quirks", "icons"):
         if not (resources / part).is_dir():
             raise SystemExit(f"Missing WebKit resource directory: {part}")
+    # WebKit only logs a missing table, and a build folder can hold an older WebKit's.
+    if not (resources / "quirks/QuirkTable.jsonl").is_file():
+        raise SystemExit("Missing WebKit's site quirks: quirks/QuirkTable.jsonl")
     shutil.copytree(resources, dest / resources.name)
     shutil.copy2(repo / "resources/ct/logs.cnf", dest)
     # The network process looks for it beside the program (NetworkSessionCurl.cpp).
