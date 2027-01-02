@@ -96,6 +96,14 @@ git -C "$checkout" apply "$repo/engine/windows/call-trust.patch"
 git -C "$checkout" apply "$repo/engine/windows/touch-events.patch"
 git -C "$checkout" apply "$repo/engine/windows/protected-video.patch"
 
+# Headers generated from another WebKit revision would stay in the engine's
+# build and be found beside this one's. ccache keeps the objects.
+if [[ -e "$out" && $(cat "$root/engine-pin" 2>/dev/null) != "$pin" ]]; then
+    echo "Another WebKit revision: building the engine anew."
+    rm -rf -- "${out:?}"
+fi
+echo "$pin" > "$root/engine-pin"
+
 mkdir -p "$src"
 touch "$root/.summit-windows-source"
 rm -f "$root"/source-*.done

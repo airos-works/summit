@@ -91,18 +91,18 @@ For a stock Haiku installation, not air/OS: Haiku R1/beta6 or any later Haiku, i
 <!-- summit-linux:builds:start -->
 ## Latest Linux builds
 
-Built automatically by CI from commit `f269c3b` on 2027-01-02 ([all files](https://github.com/airos-works/summit/releases/tag/latest-linux)).
+Built automatically by CI from commit `878bd26` on 2027-01-02 ([all files](https://github.com/airos-works/summit/releases/tag/latest-linux)).
 
 | Architecture | Debian, Ubuntu | Fedora |
 |---|---|---|
-| x86_64 | [summit-browser_0.1.0.git20270101.2258-1_amd64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser_0.1.0.git20270101.2258-1_amd64.deb) | [summit-browser-0.1.0.git20270101.2258-1.x86_64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-0.1.0.git20270101.2258-1.x86_64.rpm) |
-| x86_64 | [summit-browser-gnome_0.1.0.git20270101.2258-1_amd64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-gnome_0.1.0.git20270101.2258-1_amd64.deb) | [summit-browser-gnome-0.1.0.git20270101.2258-1.x86_64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-gnome-0.1.0.git20270101.2258-1.x86_64.rpm) |
-| x86_64 | [summit-browser-kde_0.1.0.git20270101.2258-1_amd64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-kde_0.1.0.git20270101.2258-1_amd64.deb) | [summit-browser-kde-0.1.0.git20270101.2258-1.x86_64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-kde-0.1.0.git20270101.2258-1.x86_64.rpm) |
-| arm64 | [summit-browser_0.1.0.git20270101.2258-1_arm64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser_0.1.0.git20270101.2258-1_arm64.deb) | [summit-browser-0.1.0.git20270101.2258-1.aarch64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-0.1.0.git20270101.2258-1.aarch64.rpm) |
-| arm64 | [summit-browser-gnome_0.1.0.git20270101.2258-1_arm64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-gnome_0.1.0.git20270101.2258-1_arm64.deb) | [summit-browser-gnome-0.1.0.git20270101.2258-1.aarch64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-gnome-0.1.0.git20270101.2258-1.aarch64.rpm) |
-| arm64 | [summit-browser-kde_0.1.0.git20270101.2258-1_arm64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-kde_0.1.0.git20270101.2258-1_arm64.deb) | [summit-browser-kde-0.1.0.git20270101.2258-1.aarch64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-kde-0.1.0.git20270101.2258-1.aarch64.rpm) |
+| x86_64 | [summit-browser_0.1.0.git20270102.0052-1_amd64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser_0.1.0.git20270102.0052-1_amd64.deb) | [summit-browser-0.1.0.git20270102.0052-1.x86_64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-0.1.0.git20270102.0052-1.x86_64.rpm) |
+| x86_64 | [summit-browser-gnome_0.1.0.git20270102.0052-1_amd64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-gnome_0.1.0.git20270102.0052-1_amd64.deb) | [summit-browser-gnome-0.1.0.git20270102.0052-1.x86_64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-gnome-0.1.0.git20270102.0052-1.x86_64.rpm) |
+| x86_64 | [summit-browser-kde_0.1.0.git20270102.0052-1_amd64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-kde_0.1.0.git20270102.0052-1_amd64.deb) | [summit-browser-kde-0.1.0.git20270102.0052-1.x86_64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-kde-0.1.0.git20270102.0052-1.x86_64.rpm) |
+| arm64 | [summit-browser_0.1.0.git20270102.0052-1_arm64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser_0.1.0.git20270102.0052-1_arm64.deb) | [summit-browser-0.1.0.git20270102.0052-1.aarch64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-0.1.0.git20270102.0052-1.aarch64.rpm) |
+| arm64 | [summit-browser-gnome_0.1.0.git20270102.0052-1_arm64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-gnome_0.1.0.git20270102.0052-1_arm64.deb) | [summit-browser-gnome-0.1.0.git20270102.0052-1.aarch64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-gnome-0.1.0.git20270102.0052-1.aarch64.rpm) |
+| arm64 | [summit-browser-kde_0.1.0.git20270102.0052-1_arm64.deb](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-kde_0.1.0.git20270102.0052-1_arm64.deb) | [summit-browser-kde-0.1.0.git20270102.0052-1.aarch64.rpm](https://github.com/airos-works/summit/releases/download/latest-linux/summit-browser-kde-0.1.0.git20270102.0052-1.aarch64.rpm) |
 
-Other distributions (Arch, openSUSE and others with glibc 2.39 or later): AppImage [x86_64](https://github.com/airos-works/summit/releases/download/latest-linux/Summit-0.1.0.git20270101.2258-x86_64.AppImage) · [arm64](https://github.com/airos-works/summit/releases/download/latest-linux/Summit-0.1.0.git20270101.2258-aarch64.AppImage),
+Other distributions (Arch, openSUSE and others with glibc 2.39 or later): AppImage [x86_64](https://github.com/airos-works/summit/releases/download/latest-linux/Summit-0.1.0.git20270102.0052-x86_64.AppImage) · [arm64](https://github.com/airos-works/summit/releases/download/latest-linux/Summit-0.1.0.git20270102.0052-aarch64.AppImage),
 with both interfaces: `chmod +x Summit-*.AppImage` and start it.
 
 Choose the [install command for your desktop](https://summitbrowser.works/download/#linux).
@@ -113,13 +113,13 @@ selects one at launch. See [Summit for Linux](docs/linux.md).
 <!-- summit-android:builds:start -->
 ## Latest Android build
 
-Built automatically by CI from commit `9be3b76` on 2027-01-01 ([all files](https://github.com/airos-works/summit/releases/tag/latest-android)).
+Built automatically by CI from commit `c457e58` on 2027-01-02 ([all files](https://github.com/airos-works/summit/releases/tag/latest-android)).
 
 | APK | For |
 |---|---|
-| [summit-0.1.0.git20261231.2346-universal.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20261231.2346-universal.apk) | Every Android 13+ device (all ABIs) |
-| [summit-0.1.0.git20261231.2346-arm64-v8a.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20261231.2346-arm64-v8a.apk) | ARM64 phones and tablets |
-| [summit-0.1.0.git20261231.2346-x86_64.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20261231.2346-x86_64.apk) | x86_64 emulators and Chromebooks |
+| [summit-0.1.0.git20270102.0313-universal.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20270102.0313-universal.apk) | Every Android 13+ device (all ABIs) |
+| [summit-0.1.0.git20270102.0313-arm64-v8a.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20270102.0313-arm64-v8a.apk) | ARM64 phones and tablets |
+| [summit-0.1.0.git20270102.0313-x86_64.apk](https://github.com/airos-works/summit/releases/download/latest-android/summit-0.1.0.git20270102.0313-x86_64.apk) | x86_64 emulators and Chromebooks |
 
 Open the APK on the device and allow installing from that app, or `adb install summit-*-universal.apk` ([Summit for Android](docs/android.md)).
 <!-- summit-android:builds:end -->
