@@ -307757,7 +307757,7 @@ index 753997551f7940f0a35d3c3c95a2c7bb89b76e75..fe3ef894e53d009139e2e7b7a6763778
  
  #if ENABLE(APP_BOUND_DOMAINS)
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.messages.in b/Source/WebKit/UIProcess/WebPageProxy.messages.in
-index 59469c6fec9cff27a9a7c521fee7ee446ce57f82..4edebc4fe9ade40ae74d5fc9cea9cdcb1ecfefcf 100644
+index 59469c6fec9cff27a9a7c521fee7ee446ce57f82..b4353ff23b6e58462bd5eb3da8578c6102c1db4a 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.messages.in
 +++ b/Source/WebKit/UIProcess/WebPageProxy.messages.in
 @@ -27,8 +27,38 @@ Copyright (C) 2010-2024 Apple Inc. All rights reserved.
@@ -307799,16 +307799,21 @@ index 59469c6fec9cff27a9a7c521fee7ee446ce57f82..4edebc4fe9ade40ae74d5fc9cea9cdcb
      ShowPage()
      ClosePage()
      RunJavaScriptAlert(WebCore::FrameIdentifier frameID, struct WebKit::FrameInfoData frameInfo, String message) -> () Synchronous
-@@ -99,7 +129,7 @@ messages -> WebPageProxy {
+@@ -99,8 +129,12 @@ messages -> WebPageProxy {
      DidChangeScrollbarsForMainFrame(bool hasHorizontalScrollbar, bool hasVerticalScrollbar)
      DidChangeScrollOffsetPinningForMainFrame(WebCore::RectEdges<bool> pinnedState)
      DidChangePageCount(unsigned pageCount)
 -#if PLATFORM(MAC) || PLATFORM(WPE) || PLATFORM(GTK)
 +#if PLATFORM(MAC) || PLATFORM(WPE) || PLATFORM(GTK) || PLATFORM(HAIKU)
      ThemeColorChanged(WebCore::Color themeColor)
++#endif
++#if PLATFORM(HAIKU)
++    PageExtendedBackgroundColorDidChange(WebCore::Color backgroundColor)
++    SampledPageTopColorChanged(WebCore::Color sampledPageTopColor)
  #endif
      SetCanShortCircuitHorizontalWheelEvents(bool canShortCircuitHorizontalWheelEvents)
-@@ -334,6 +364,11 @@ messages -> WebPageProxy {
+ 
+@@ -334,6 +368,11 @@ messages -> WebPageProxy {
  
  #if ENABLE(MEDIA_STREAM)
      # MediaSteam messages
@@ -307820,7 +307825,7 @@ index 59469c6fec9cff27a9a7c521fee7ee446ce57f82..4edebc4fe9ade40ae74d5fc9cea9cdcb
      RequestUserMediaPermissionForFrame(WebCore::UserMediaRequestIdentifier userMediaID, struct WebKit::FrameInfoData frameInfo, IPC::Untrusted<WebCore::SecurityOriginData> userMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData> topLevelDocumentOriginIdentifier, struct WebCore::MediaStreamRequest request)
      EnumerateMediaDevicesForFrame(WebCore::FrameIdentifier frameID, IPC::Untrusted<WebCore::SecurityOriginData> userMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData> topLevelDocumentOriginIdentifier) -> (Vector<WebCore::CaptureDeviceWithCapabilities> devices, struct WebCore::MediaDeviceHashSalts mediaDeviceIdentifierHashSalts)
      BeginMonitoringCaptureDevices()
-@@ -353,6 +388,10 @@ messages -> WebPageProxy {
+@@ -353,6 +392,10 @@ messages -> WebPageProxy {
      CheckTextOfParagraph(String text, OptionSet<WebCore::TextCheckingType> checkingTypes, int32_t insertionPoint) -> (Vector<WebCore::TextCheckingResult> results) Synchronous
  #endif
      CheckSpellingOfString(String text) -> (int32_t misspellingLocation, int32_t misspellingLength) Synchronous
@@ -307831,7 +307836,7 @@ index 59469c6fec9cff27a9a7c521fee7ee446ce57f82..4edebc4fe9ade40ae74d5fc9cea9cdcb
      CheckGrammarOfString(String text) -> (Vector<WebCore::GrammarDetail> results, int32_t badGrammarLocation, int32_t badGrammarLength) Synchronous
      SpellingUIIsShowing() -> (bool isShowing) Synchronous
      UpdateSpellingUIWithMisspelledWord(String misspelledWord)
-@@ -369,7 +408,11 @@ messages -> WebPageProxy {
+@@ -369,7 +412,11 @@ messages -> WebPageProxy {
      SetPromisedDataForImage(String pasteboardName, Ref<WebCore::SharedBuffer> imageData, String imageUTI, RefPtr<WebCore::SharedBuffer> tiffData, String filename, String extension, String title, String url, String visibleURL, RefPtr<WebCore::SharedBuffer> archiveData, String originIdentifier)
  #endif
  #if (PLATFORM(GTK) || PLATFORM(WPE)) && ENABLE(DRAG_SUPPORT)
@@ -307844,7 +307849,7 @@ index 59469c6fec9cff27a9a7c521fee7ee446ce57f82..4edebc4fe9ade40ae74d5fc9cea9cdcb
  #endif
  
  #if PLATFORM(IOS_FAMILY) && ENABLE(DRAG_SUPPORT)
-@@ -530,6 +573,10 @@ messages -> WebPageProxy {
+@@ -530,6 +577,10 @@ messages -> WebPageProxy {
      ContentRuleListMatchedRule(struct WebCore::ContentRuleListMatchedRule matchedRule)
  #endif
  
@@ -371576,7 +371581,7 @@ index 41841492d359c4f90efc749ab4dc928afb431f88..6abe2931e4ac7a982586355eb9d93a81
  }
  
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
-index c8783bd78910a1536f7f75d84ecc9dd7faffad3f..66eff4a16161acede6a7d321fb35f5a828a8eefb 100644
+index c8783bd78910a1536f7f75d84ecc9dd7faffad3f..6a5c605dc49d771311e91f38b2d8294d6518f9ff 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
 @@ -37,6 +37,9 @@
@@ -371816,7 +371821,28 @@ index c8783bd78910a1536f7f75d84ecc9dd7faffad3f..66eff4a16161acede6a7d321fb35f5a8
  void WebChromeClient::syncLocalFrameInfoToRemote()
  {
      if (RefPtr page = m_page.get())
-@@ -2454,20 +2599,78 @@ void WebChromeClient::setMockWebAuthenticationConfiguration(const MockWebAuthent
+@@ -1956,6 +2101,20 @@ void WebChromeClient::themeColorChanged() const
+         page->themeColorChanged();
+ }
+ 
++#if PLATFORM(HAIKU)
++void WebChromeClient::pageExtendedBackgroundColorDidChange() const
++{
++    if (auto* page = m_page.get())
++        page->pageExtendedBackgroundColorDidChange();
++}
++
++void WebChromeClient::sampledPageTopColorChanged() const
++{
++    if (auto* page = m_page.get())
++        page->sampledPageTopColorChanged();
++}
++#endif
++
+ #if __has_include(<WebKitAdditions/WebChromeClientAdditions.cpp>)
+ #include <WebKitAdditions/WebChromeClientAdditions.cpp>
+ #endif
+@@ -2454,20 +2613,78 @@ void WebChromeClient::setMockWebAuthenticationConfiguration(const MockWebAuthent
  }
  #endif
  
@@ -371899,7 +371925,7 @@ index c8783bd78910a1536f7f75d84ecc9dd7faffad3f..66eff4a16161acede6a7d321fb35f5a8
  #endif
  
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h
-index 3dccc43df68a54f85d4fdf714a1d12c5a41c17f0..6ae4843adab1ca3012dced151805f1ac0f88c120 100644
+index 3dccc43df68a54f85d4fdf714a1d12c5a41c17f0..2aad22065b959c024b4bca4bc85370c75de9d249 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h
 @@ -234,6 +234,15 @@ private:
@@ -371959,6 +371985,17 @@ index 3dccc43df68a54f85d4fdf714a1d12c5a41c17f0..6ae4843adab1ca3012dced151805f1ac
      RefPtr<WebCore::WebGPUIntegration> createGPUForWebGPU() const final;
  #endif
      RefPtr<WebCore::ShapeDetection::BarcodeDetector> createBarcodeDetector(const WebCore::ShapeDetection::BarcodeDetectorOptions&) const final;
+@@ -421,6 +444,10 @@ private:
+ 
+     WebCore::Color underlayColor() const final;
+ 
++#if PLATFORM(HAIKU)
++    void pageExtendedBackgroundColorDidChange() const final;
++    void sampledPageTopColorChanged() const final;
++#endif
+     void themeColorChanged() const final;
+ #if __has_include(<WebKitAdditions/WebChromeClientAdditions.h>)
+ #include <WebKitAdditions/WebChromeClientAdditions.h>
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebDragClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebDragClient.cpp
 index b3f2fc81270244d1e52568f2355b7e4390ce4ae3..d112b27ca6fb90e89650990471608afa28418f60 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/WebDragClient.cpp
@@ -385465,7 +385502,7 @@ index 45fd38bbcb1135e72e04b0ab0352fad62bf91939..369a6a0d7b682c5c860a430cd64bf894
      void didChooseFilesWithDisplayStringAndIcon(const Vector<String>&, const String& displayString, WebCore::Icon*);
  #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 6e594877333996c5e238af2947d709b01353c054..2b9cfd67e779243a2e10b0d68afd1efb1bd6df12 100644
+index 6e594877333996c5e238af2947d709b01353c054..b24752e305d4bd51458d12fb0c1979bd2c390abd 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -27,6 +27,9 @@
@@ -386290,7 +386327,7 @@ index 6e594877333996c5e238af2947d709b01353c054..2b9cfd67e779243a2e10b0d68afd1efb
 +#if PLATFORM(HAIKU)
 +    // The page's theme colour, its background and the colour sampled from
 +    // its top, for the browser's chrome (Summit #643). Each is sent once
-+    // after a rendering update that changed it, as Cocoa's drawing area does.
++    // after a rendering update that changed it.
 +    flushPendingThemeColorChange();
 +    flushPendingPageExtendedBackgroundColorChange();
 +    flushPendingSampledPageTopColorChange();
@@ -386504,7 +386541,36 @@ index 6e594877333996c5e238af2947d709b01353c054..2b9cfd67e779243a2e10b0d68afd1efb
  void WebPage::flushPendingThemeColorChange()
  {
      if (!m_pendingThemeColorChange)
-@@ -9671,6 +10267,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+@@ -9433,6 +10029,28 @@ void WebPage::flushPendingThemeColorChange()
+ }
+ #endif
+ 
++#if PLATFORM(HAIKU)
++void WebPage::flushPendingPageExtendedBackgroundColorChange()
++{
++    if (!m_pendingPageExtendedBackgroundColorChange)
++        return;
++
++    m_pendingPageExtendedBackgroundColorChange = false;
++
++    send(Messages::WebPageProxy::PageExtendedBackgroundColorDidChange(protect(corePage())->pageExtendedBackgroundColor()));
++}
++
++void WebPage::flushPendingSampledPageTopColorChange()
++{
++    if (!m_pendingSampledPageTopColorChange)
++        return;
++
++    m_pendingSampledPageTopColorChange = false;
++
++    send(Messages::WebPageProxy::SampledPageTopColorChanged(protect(corePage())->sampledPageTopColor()));
++}
++#endif
++
+ #if __has_include(<WebKitAdditions/WebPageAdditionsImpl.cpp>)
+ #include <WebKitAdditions/WebPageAdditionsImpl.cpp>
+ #endif
+@@ -9671,6 +10289,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
          return;
  
      updateMainFrameScrollOffsetPinning();
@@ -386523,7 +386589,7 @@ index 6e594877333996c5e238af2947d709b01353c054..2b9cfd67e779243a2e10b0d68afd1efb
  
  void WebPage::postMessage(const String& messageName, API::Object* messageBody)
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.h b/Source/WebKit/WebProcess/WebPage/WebPage.h
-index 4c5d1c93390b797c0ee74c846039e3dc717ece7f..b76e6f7163dafc0b17bf0ef303eb72be16b92fbb 100644
+index 4c5d1c93390b797c0ee74c846039e3dc717ece7f..29aba4a22f23565d8d3938550639f62c61ac3f4f 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.h
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
 @@ -25,6 +25,10 @@
@@ -386717,16 +386783,23 @@ index 4c5d1c93390b797c0ee74c846039e3dc717ece7f..b76e6f7163dafc0b17bf0ef303eb72be
  #endif
  
      bool shouldUseCustomContentProviderForResponse(const WebCore::ResourceResponse&);
-@@ -1935,7 +2064,7 @@ public:
+@@ -1934,8 +2063,14 @@ public:
+     PluginView* mainFramePlugIn() const;
  #endif
  
++#if PLATFORM(HAIKU)
++    void pageExtendedBackgroundColorDidChange() { m_pendingPageExtendedBackgroundColorChange = true; }
++    void flushPendingPageExtendedBackgroundColorChange();
++    void sampledPageTopColorChanged() { m_pendingSampledPageTopColorChange = true; }
++    void flushPendingSampledPageTopColorChange();
++#endif
      void themeColorChanged() { m_pendingThemeColorChange = true; }
 -#if PLATFORM(MAC) || PLATFORM(WPE) || PLATFORM(GTK)
 +#if PLATFORM(MAC) || PLATFORM(WPE) || PLATFORM(GTK) || PLATFORM(HAIKU)
      void flushPendingThemeColorChange();
  #endif
  
-@@ -2012,7 +2141,7 @@ public:
+@@ -2012,7 +2147,7 @@ public:
  #if ENABLE(WK_WEB_EXTENSIONS)
      WebExtensionControllerProxy* webExtensionControllerProxy() const
      {
@@ -386735,7 +386808,7 @@ index 4c5d1c93390b797c0ee74c846039e3dc717ece7f..b76e6f7163dafc0b17bf0ef303eb72be
          return m_webExtensionController.get();
  #else
          return nullptr;
-@@ -2592,7 +2721,7 @@ private:
+@@ -2592,7 +2727,7 @@ private:
  
      void setLastKnownMousePosition(WebCore::FrameIdentifier, const WebCore::DoublePoint&, const WebCore::DoublePoint&, std::optional<WebCore::LastKnownMousePositionSource>&& = std::nullopt);
      void mousePointerDidDisappear();
@@ -386744,7 +386817,7 @@ index 4c5d1c93390b797c0ee74c846039e3dc717ece7f..b76e6f7163dafc0b17bf0ef303eb72be
      void dispatchFakeMouseMoveEventInFrame(WebCore::FrameIdentifier, const WebCore::DoublePoint&, const WebCore::DoublePoint&);
  
      RefPtr<WebCore::SecurityOrigin> potentialTapSecurityOrigin(const WebCore::LocalFrame&) const;
-@@ -2680,6 +2809,13 @@ private:
+@@ -2680,6 +2815,13 @@ private:
      void runJavaScript(WebFrame*, RunJavaScriptParameters&&, ContentWorldIdentifier, bool, CompletionHandler<void(RunJavaScriptResult&&)>&&);
      void runJavaScriptInFrameInScriptWorld(RunJavaScriptParameters&&, std::optional<WebCore::FrameIdentifier>, const ContentWorldData&, bool, CompletionHandler<void(RunJavaScriptResult&&)>&&);
      void clearContentWorld(ContentWorldIdentifier, CompletionHandler<void()>&&);
@@ -386758,7 +386831,7 @@ index 4c5d1c93390b797c0ee74c846039e3dc717ece7f..b76e6f7163dafc0b17bf0ef303eb72be
      void getAccessibilityTreeData(CompletionHandler<void(const std::optional<IPC::SharedBufferReference>&)>&&);
      void updateRenderingWithForcedRepaint(CompletionHandler<void()>&&);
      void takeSnapshot(std::optional<WebCore::FrameIdentifier> rootFrameID, WebCore::IntRect snapshotRect, WebCore::IntSize bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<ImageBufferBackendHandle>&&, WebCore::Headroom)>&&);
-@@ -2790,6 +2926,9 @@ private:
+@@ -2790,6 +2932,9 @@ private:
  #endif
  
      void didChooseFilesForOpenPanel(const Vector<String>& files, const Vector<String>& replacementFiles);
@@ -386768,7 +386841,7 @@ index 4c5d1c93390b797c0ee74c846039e3dc717ece7f..b76e6f7163dafc0b17bf0ef303eb72be
      void didCancelForOpenPanel();
  
  #if PLATFORM(IOS_FAMILY)
-@@ -2803,6 +2942,15 @@ private:
+@@ -2803,6 +2948,15 @@ private:
      void didReceiveGeolocationPermissionDecision(GeolocationIdentifier, const String& authorizationToken, WebCore::AccuracyMode);
  
  #if ENABLE(MEDIA_STREAM)
@@ -386784,7 +386857,7 @@ index 4c5d1c93390b797c0ee74c846039e3dc717ece7f..b76e6f7163dafc0b17bf0ef303eb72be
      void userMediaAccessWasGranted(WebCore::UserMediaRequestIdentifier, WebCore::CaptureDevice&& audioDeviceUID, WebCore::CaptureDevice&& videoDeviceUID, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalt, Vector<SandboxExtensionHandle>&&, CompletionHandler<void()>&&);
      void userMediaAccessWasDenied(WebCore::UserMediaRequestIdentifier, uint64_t reason, String&& message, WebCore::MediaConstraintType);
  #endif
-@@ -3116,6 +3264,10 @@ private:
+@@ -3116,6 +3270,10 @@ private:
      WTF::Function<void()> m_selectionChangedHandler;
  
      bool m_useFixedLayout { false };
@@ -386795,7 +386868,7 @@ index 4c5d1c93390b797c0ee74c846039e3dc717ece7f..b76e6f7163dafc0b17bf0ef303eb72be
      bool m_isInRedo { false };
      bool m_isClosed { false };
      bool m_tabToLinks { false };
-@@ -3185,6 +3337,10 @@ private:
+@@ -3185,6 +3343,10 @@ private:
  
  #if USE(ATSPI)
      const RefPtr<WebCore::AccessibilityRootAtspi> m_accessibilityRootObject;
@@ -386806,7 +386879,7 @@ index 4c5d1c93390b797c0ee74c846039e3dc717ece7f..b76e6f7163dafc0b17bf0ef303eb72be
  #endif
  
  #if USE(GRAPHICS_LAYER_TEXTURE_MAPPER) || USE(GRAPHICS_LAYER_WC)
-@@ -3261,8 +3417,31 @@ private:
+@@ -3261,8 +3423,31 @@ private:
  
      const Ref<WebUserContentController> m_userContentController;
  
@@ -386840,6 +386913,17 @@ index 4c5d1c93390b797c0ee74c846039e3dc717ece7f..b76e6f7163dafc0b17bf0ef303eb72be
  #endif
  
      const UniqueRef<WebScreenOrientationManager> m_screenOrientationManager;
+@@ -3401,6 +3586,10 @@ private:
+     RefPtr<WebCore::Element> m_focusedElement;
+     RefPtr<WebCore::Element> m_recentlyBlurredElement;
+     bool m_hasPendingInputContextUpdateAfterBlurringAndRefocusingElement { false };
++#if PLATFORM(HAIKU)
++    bool m_pendingPageExtendedBackgroundColorChange { false };
++    bool m_pendingSampledPageTopColorChange { false };
++#endif
+     bool m_pendingThemeColorChange { false };
+ 
+     enum class PendingEditorStateUpdateStatus : uint8_t {
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
 index 6ff0a3b2c7b53df2c6bdbdd73b5831e1caa3121d..614bb9604adc09fef528ef3bb1d0d35297d13f0a 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in

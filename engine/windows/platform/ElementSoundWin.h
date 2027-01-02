@@ -30,6 +30,8 @@ namespace WebCore {
 class ElementSoundWin final : public ThreadSafeRefCounted<ElementSoundWin>, public AudioSourceProvider {
 public:
     static Ref<ElementSoundWin> create() { return adoptRef(*new ElementSoundWin); }
+    void ref() const final { ThreadSafeRefCounted::ref(); }
+    void deref() const final { ThreadSafeRefCounted::deref(); }
 
     static constexpr unsigned rate = 48000;
 
