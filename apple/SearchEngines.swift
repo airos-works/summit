@@ -100,7 +100,7 @@ struct EngineEditor: View {
                         TextField("Suggestions address (optional)", text: $suggestions, axis: .vertical)
                             .lineLimit(1...4)
                     } footer: {
-                        Text("Use %s for the search terms, as in https://example.org/find?q=%s. A keyword lets you search from the address field. The suggestions address is saved for sync. Use HTTPS for suggestions.")
+                        Text(verbatim: "Put %s where the search terms go, as in https://example.org/find?q=%s. Use the keyword in the address field. The optional suggestions address is saved for sync. Use HTTPS for suggestions.")
                     }
                     if !problem.isEmpty { Text(problem).foregroundStyle(.red) }
                 } else {

@@ -583,8 +583,14 @@ private struct Chrome: View {
                     HStack(spacing: 3) {
                         Text(site.label).lineLimit(1).truncationMode(.middle)
                         Image(systemName: "xmark.circle.fill")
-                    }.font(.caption).padding(5).background(.tint.opacity(0.12), in: Capsule())
-                }.frame(maxWidth: compact || sidebarAddress ? 100 : 180)
+                    }
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 7).padding(.vertical, 4)
+                    .background(.tint.opacity(0.16), in: Capsule())
+                }
+                    .frame(maxWidth: compact || sidebarAddress ? 106 : 180)
+                    .fixedSize(horizontal: true, vertical: false)
                     .accessibilityLabel("Leave " + site.label)
             } else {
                 Image(systemName: tab.hidden ? "theatermasks.fill" : (tab.address.hasPrefix("https:") ? "lock" : "globe"))
