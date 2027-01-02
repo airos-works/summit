@@ -226,7 +226,9 @@ by hand (workflow_dispatch) on the self-hosted runner labelled `airos-android`
 which ran short of memory): the SDK from `SUMMIT_ANDROID_SDK_DIR`
 (`/data2/android`, group `airos`) and a build root of its own
 (`/data3/airos/summit-android-ci`) so CI never shares cerbero prefixes with a
-developer's tree. First green run: 30 Nov 2026 (46291963341; dependencies
+developer's tree. When the pinned WebKit revision differs from the last run's,
+as between a merge branch and main, the script clears both engine builds too.
+First green run: 30 Nov 2026 (46291963341; dependencies
 12 min, then both engines and the four APKs). It runs nightly at 18:30 UTC
 and by hand. Developers' engine builds also run on .97
 (`/data3/airos/summit-android/kit/remote-engine.sh ARCH`: the same paths
