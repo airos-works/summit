@@ -38,6 +38,13 @@ The three-way merge used `0a0eae46` as its base and Summit's port at
   cancellation hook. Linux keeps the mapped network cache data alive
   using its GLib buffer.
 
+- WebKit now parses a generated `QuirkTable.jsonl`, one row per line, instead
+  of `QuirkTable.json` (upstream `a698f9ecc0`). The Haiku port still compiled
+  in the old file, which the parser rejects with only a log line, so every site
+  quirk was off. The generator now reads the new file and stops the build on
+  any other form. The Windows build asks for the target that stages the file,
+  and packaging stops if the file is missing.
+
 ## Validation
 
 The port patch applied to the pin reproduces the merged source tree. The
@@ -92,6 +99,29 @@ frames over four seconds with zero drops on each engine. A separate
 Media Source Extensions check appended an initialization segment and
 ten H.264 fragments at 720p and 30 fps. Both engines played to the end.
 Of 600 frames, the release dropped three and the candidate dropped one.
+
+### Site quirks
+
+The checks above ran before the quirk table was corrected and did not notice
+the fault. WebKit's row for Facebook hides one class of element, so an
+element of that class added to the page shows whether quirks apply. The
+release hid it. The first candidate did not. Neither changed it on
+example.org, which has no such row.
+
+### ARM64
+
+The ARM64 engine was built in full and ran in an emulated ARM64 air/OS VM
+(nightly 5251), before the quirk table was corrected. It compiled the content
+filters, passed the same eight local checks, played video and loaded
+example.org, webkit.org, Wikipedia, GitHub and the HTML standard. The release
+engine was not run there for comparison, and the candidate has not run on an
+ARM64 board.
+
+### Lines missing from the new port patch
+
+Lines of December's patch that the new one lacks were compared file by file.
+Every significant one that was read is now upstream or has moved with the
+code it belongs to. This compared source, not behavior.
 
 ### Interop 2026
 
