@@ -94,6 +94,10 @@ python3 -m http.server --bind 127.0.0.1 --directory tests/fixtures
   screen should show two pairs of red and green stripes. Repeat the
   navigation to exercise cleanup of the old contexts while a new page
   starts.
+* `webgl-float-uniforms.html` checks WebGL 1 and 2 uniform ordering,
+  source array reuse, overflow, program changes, queries, errors and
+  pixels from both indexed and non-indexed draws. Expect 88 checks and
+  no errors.
 * `webgl-packing.html` checks that presenting odd-width canvases leaves
   pixel pack buffers and row settings intact. Expect 45 checks. The
   three canvases have red, half-red and half-red tops over black and
@@ -127,6 +131,64 @@ SUMMIT_BENCH_HOST=workstation python3 tools/bench/run-probe.py \
     --env SUMMIT_LIBRARY_PATH_PREFIX=/boot/home/summit-mesa/prefix-20260930/lib \
     --env __EGL_VENDOR_LIBRARY_FILENAMES=/boot/home/summit-mesa/prefix-20260930/data/glvnd/egl_vendor.d/50_mesa.json
 ```
+
+## WebGL Aquarium command submission (2 January 2027)
+
+One frame with 15,000 fish issued 15,119 indexed draws, 30,042
+`uniform3fv` calls and 30,266 `uniform1f` calls. For the common sequence
+of four uniform updates and one draw, Summit now sends one message to
+the GPU process. The page, shaders, draw count and resolution stay the
+same.
+
+Each remote WebGL context copies up to eight consecutive float uniforms
+of one to four components. A single vector counts as one uniform. The
+next `drawArrays` or `drawElements` carries the pending values in order.
+The GPU process checks the count and widths and calls the corresponding
+GL setters before drawing. Overflow, longer arrays, queries and other
+commands send the pending values first. `SUMMIT_WEBGL_BATCH_UNIFORMS=0`
+disables this grouping for diagnosis.
+
+Both draws also use WebKit's existing `StreamBatched` notification policy.
+A query, flush or presentation still wakes the receiver. Grouping uniforms
+alone caused intermittent pauses at 10,000 fish on both machines. On the
+X12 that version averaged 44 FPS with a 95 ms p95 interval. Grouping draw
+notifications brought the interval back to 18 ms.
+
+The table compares `cc66f6083` with both changes enabled. Both builds
+reuse display bitmaps. Follow the [Aquarium procedure below](#webgl-aquarium-on-airos-2-january-2027)
+with those two builds in place of the reuse switch. The
+[individual trials](webgl-aquarium-commands-2027-01-02.csv) use the same
+viewport, canvas, hardware, four-second warmup and eight-second sample.
+Each cell shows the mean before → after. CPU time includes the web and
+GPU processes. FPS and p95 measure animation callbacks.
+
+| Machine | Fish | FPS | CPU ms/frame | p95 interval (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| X12 | 500 | 59.86 → 59.86 | 6.92 → 6.46 | 18.00 → 18.00 |
+| X12 | 10,000 | 59.62 → 59.83 | 32.46 → 24.65 | 18.00 → 18.00 |
+| X12 | 15,000 | 44.45 → 50.95 | 48.70 → 41.97 | 24.50 → 24.00 |
+| X12 | 30,000 | 25.64 → 30.46 | 84.47 → 70.53 | 43.00 → 36.50 |
+| Framework Desktop | 500 | 60.00 → 59.99 | 6.08 → 6.17 | 18.00 → 18.00 |
+| Framework Desktop | 10,000 | 60.00 → 60.00 | 16.37 → 13.89 | 20.00 → 18.00 |
+| Framework Desktop | 30,000 | 48.42 → 59.99 | 43.32 → 31.87 | 26.50 → 19.50 |
+
+At 15,000 and 30,000 fish the X12 gained 15% and 19% in FPS.
+At 10,000 it stayed near the display limit while using 24% less CPU
+time per frame. The Framework Desktop reached the 60 Hz limit at
+30,000 fish with 26% less CPU time. At 500 fish its mean CPU time rose
+by 0.09 ms, within the range of control runs (5.73–6.63 ms).
+
+Each machine ran four trials per build and fish count. We reversed
+the fish order on even trials and used fresh profiles. The first two
+X12 runs with batching started at 10,000 fish or higher. The two
+500-fish measurements marked `extra` were run separately. Trials are
+listed in measurement order within each machine. The CSV excludes
+experimental builds that stalled.
+
+In separate ten-second checks, the longest interval between callbacks
+on the X12 was 32 ms at 500 fish, 30 ms at 5,000, 20 ms at 10,000
+and 34 ms at 15,000. On the Framework Desktop it was 18 ms at 500 and
+10,000 and 20 ms at 30,000.
 
 ## WebGL Aquarium on air/OS (2 January 2027)
 

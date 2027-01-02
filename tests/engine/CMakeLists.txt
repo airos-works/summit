@@ -148,6 +148,10 @@ add_executable(engine_worker_webgl_tests ${SUMMIT}/tests/EngineWorkerWebGLFrames
 target_include_directories(engine_worker_webgl_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebKit/GPUProcess/graphics)
 add_test(NAME engine_worker_webgl COMMAND engine_worker_webgl_tests)
 
+add_executable(engine_webgl_uniform_tests ${SUMMIT}/tests/EngineWebGLFloatUniforms.cpp)
+target_include_directories(engine_webgl_uniform_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebKit/Shared)
+add_test(NAME engine_webgl_uniform COMMAND engine_webgl_uniform_tests)
+
 add_executable(engine_canvas_bitmap_tests ${SUMMIT}/tests/EngineCanvasDisplayBitmaps.cpp)
 target_include_directories(engine_canvas_bitmap_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebKit/Shared)
 add_test(NAME engine_canvas_bitmap COMMAND engine_canvas_bitmap_tests)

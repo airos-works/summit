@@ -1,0 +1,135 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebGL float uniforms across commands</title>
+<pre></pre>
+<script>
+"use strict";
+// Exercise single vectors and arrays through the same locations. Read
+// after overwriting the input so a queued command needs its own values.
+const result = { checks: 0, errors: [] };
+function check(condition, message) {
+    if (!condition)
+        throw new Error(message);
+    ++result.checks;
+}
+function test(version) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 4;
+    canvas.height = 1;
+    const gl = canvas.getContext(version, { antialias: false });
+    check(gl, version);
+    let program = gl.createProgram();
+    function attach(type, source) {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        check(gl.getShaderParameter(shader, gl.COMPILE_STATUS), gl.getShaderInfoLog(shader));
+        gl.attachShader(program, shader);
+    }
+    attach(gl.VERTEX_SHADER, `
+        uniform float a1[2];
+        uniform vec2 a2[2];
+        uniform vec3 a3[2];
+        uniform vec4 a4[2];
+        void main() {
+            gl_Position = vec4(a1[0], a1[1], a2[0]) + vec4(a2[1], a3[0].xy)
+                + vec4(a3[1], a3[0].z) + a4[0] + a4[1];
+            gl_PointSize = 1.;
+        }`);
+    attach(gl.FRAGMENT_SHADER, "void main() { gl_FragColor = vec4(1.); }");
+    gl.linkProgram(program);
+    check(gl.getProgramParameter(program, gl.LINK_STATUS), gl.getProgramInfoLog(program));
+    gl.useProgram(program);
+    for (let n = 1; n <= 4; ++n) {
+        const set = gl[`uniform${n}fv`].bind(gl);
+        const first = gl.getUniformLocation(program, `a${n}[0]`);
+        const second = gl.getUniformLocation(program, `a${n}[1]`);
+        const values = Array.from({ length: 2 * n }, (_, i) => i - 2.5);
+        const verify = (location, expected) => {
+            const value = gl.getUniform(program, location);
+            const actual = n === 1 ? [value] : Array.from(value);
+            check(actual.join() === expected.join() && gl.getError() === gl.NO_ERROR,
+                `${version} vec${n}: expected ${expected}, got ${actual}`);
+        };
+        set(first, values);
+        verify(first, values.slice(0, n));
+        verify(second, values.slice(n));
+        const input = new Float32Array(values.slice(n));
+        set(first, input);
+        input.fill(100);
+        verify(first, values.slice(n));
+        if (version === "webgl2") {
+            set(second, new Float32Array([100, ...values]), 1, n);
+            verify(second, values.slice(0, n));
+            set(first, values, n);
+            verify(first, values.slice(n));
+        }
+        set(first, []);
+        check(gl.getError() === gl.INVALID_VALUE, "empty input");
+        set(gl.getUniformLocation(program, n === 1 ? "a2[0]" : "a1[0]"), input);
+        check(gl.getError() === gl.INVALID_OPERATION, "wrong type");
+        set(null, input);
+        verify(first, values.slice(n));
+    }
+
+    // Draw four points with different values and no intervening queries.
+    // A late update or a reference to the caller's array changes a pixel.
+    const firstProgram = program;
+    program = gl.createProgram();
+    attach(gl.VERTEX_SHADER, `
+        uniform float x;
+        uniform vec2 offset;
+        void main() {
+            gl_Position = vec4(x + offset.x, offset.y, 0., 1.);
+            gl_PointSize = 1.;
+        }`);
+    attach(gl.FRAGMENT_SHADER, `
+        precision mediump float;
+        uniform vec3 rgb;
+        uniform vec4 mask;
+        void main() { gl_FragColor = vec4(rgb, 1.) * mask; }`);
+    gl.linkProgram(program);
+    check(gl.getProgramParameter(program, gl.LINK_STATUS), gl.getProgramInfoLog(program));
+    const previous = gl.getUniformLocation(firstProgram, "a1[0]");
+    gl.uniform1f(previous, 9);
+    gl.useProgram(program);
+    const [x, offset, rgb, mask] = ["x", "offset", "rgb", "mask"].map(name => gl.getUniformLocation(program, name));
+    const colors = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 0]];
+    const input = new Float32Array(3);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0]), gl.STATIC_DRAW);
+    for (let i = 0; i < 4; ++i) {
+        if (i === 2) {
+            for (let j = 0; j < 19; ++j)
+                gl.uniform1f(x, j);
+            check(gl.getUniform(program, x) === 18, "overflow and synchronous query");
+        }
+        input.set(colors[i]);
+        gl.uniform3fv(rgb, input);
+        input.fill(0);
+        gl.uniform1f(x, i * .5 - 1);
+        gl.uniform2f(offset, .25, 0);
+        gl.uniform4fv(mask, [1, 1, 1, 1]);
+        if (i & 1)
+            gl.drawElements(gl.POINTS, 1, gl.UNSIGNED_SHORT, 0);
+        else
+            gl.drawArrays(gl.POINTS, 0, 1);
+    }
+    const pixels = new Uint8Array(16);
+    gl.readPixels(0, 0, 4, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    check(gl.getError() === gl.NO_ERROR, version + " draw error");
+    for (let i = 0; i < 4; ++i)
+        check([...colors[i], 1].every((c, k) => Math.abs(pixels[4 * i + k] - 255 * c) <= 1),
+            version + " incorrect pixels " + pixels);
+    check(gl.getUniform(firstProgram, previous) === 9, "uniform crossed useProgram");
+    gl.uniform1f(rgb, 0);
+    gl.drawArrays(gl.POINTS, 0, 1);
+    check(gl.getError() === gl.INVALID_OPERATION, "wrong type in draw batch");
+    check(gl.getError() === gl.NO_ERROR, "unexpected extra error");
+}
+for (const version of ["webgl", "webgl2"]) {
+    try { test(version); } catch (error) { result.errors.push(String(error)); }
+}
+document.title = result.errors.length ? "FAIL" : "PASS";
+document.querySelector("pre").textContent = JSON.stringify(result);
+</script>

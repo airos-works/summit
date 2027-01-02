@@ -185920,10 +185920,17 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..72d4d92c30841bb047ac9b22ec6beaa7
  }
  
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
-index 4b705294cee8fcd605b66cf9f59c94103febca86..6a58bef041a1f833b380014ba248e9abf78e1cf7 100644
+index 4b705294cee8fcd605b66cf9f59c94103febca86..ee0306eb3f873e5f221d739190319e0df69adf17 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
-@@ -31,6 +31,10 @@
+@@ -27,10 +27,17 @@
+ 
+ #if ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
+ 
++#if USE(SUMMIT)
++#include "WebGLFloatUniformSummit.h"
++#endif
+ #include "Connection.h"
  #include "GPUConnectionToWebProcess.h"
  #include "GPUProcess.h"
  #include "RemoteGraphicsContextGLIdentifier.h"
@@ -185934,7 +185941,7 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..6a58bef041a1f833b380014ba248e9ab
  #include "RemoteNativeImageIdentifier.h"
  #include "RemoteRenderingBackend.h"
  #include "RemoteSharedResourceCache.h"
-@@ -43,6 +47,9 @@
+@@ -43,6 +50,9 @@
  #include <WebCore/PixelBuffer.h>
  #include <WebCore/ProcessIdentity.h>
  #include <WebCore/RenderingResourceIdentifier.h>
@@ -185944,7 +185951,7 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..6a58bef041a1f833b380014ba248e9ab
  #include <wtf/ThreadAssertions.h>
  #include <wtf/ThreadSafeWeakPtr.h>
  #include <wtf/WeakPtr.h>
-@@ -54,6 +61,10 @@
+@@ -54,6 +64,10 @@
  #include <WebCore/GraphicsContextGLGBM.h>
  #else
  #include <WebCore/GraphicsContextGLEGL.h>
@@ -185955,7 +185962,7 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..6a58bef041a1f833b380014ba248e9ab
  #endif
  
  #if PLATFORM(MAC)
-@@ -82,15 +93,41 @@ class RemoteVideoFrameObjectHeap;
+@@ -82,15 +96,41 @@ class RemoteVideoFrameObjectHeap;
  
  IPC::StreamConnectionWorkQueue& remoteGraphicsContextGLStreamWorkQueueSingleton();
  
@@ -185997,7 +186004,7 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..6a58bef041a1f833b380014ba248e9ab
  
      std::optional<SharedPreferencesForWebProcess> sharedPreferencesForWebProcess() const { return m_sharedPreferencesForWebProcess; }
  
-@@ -126,6 +163,19 @@ protected:
+@@ -126,6 +166,19 @@ protected:
      virtual void prepareForDisplay(CompletionHandler<void(std::optional<WCContentBufferIdentifier>)>&&) = 0;
  #elif USE(GBM)
      virtual void prepareForDisplay(Vector<uint64_t>&&, CompletionHandler<void(uint64_t, std::optional<WebCore::DMABufBuffer::Attributes>&&, UnixFileDescriptor&&, Vector<uint64_t>&&)>&&) = 0;
@@ -186017,7 +186024,7 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..6a58bef041a1f833b380014ba248e9ab
  #else
      void prepareForDisplay(CompletionHandler<void()>&&);
  #endif
-@@ -165,6 +215,8 @@ protected:
+@@ -165,6 +218,8 @@ protected:
      using GCGLContext = WebCore::GraphicsContextGLCocoa;
  #elif USE(GBM)
      using GCGLContext = WebCore::GraphicsContextGLGBM;
@@ -186026,7 +186033,7 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..6a58bef041a1f833b380014ba248e9ab
  #else
      using GCGLContext = WebCore::GraphicsContextGLEGL;
  #endif
-@@ -195,6 +247,24 @@ protected:
+@@ -195,6 +250,24 @@ protected:
      HashMap<uint32_t, PlatformGLObject> m_objectNames;
      std::optional<uint64_t> m_estimatedMemoryCost WTF_GUARDED_BY_CAPABILITY(workQueue());
      bool m_memoryCostUpdateScheduled WTF_GUARDED_BY_CAPABILITY(workQueue()) { false };
@@ -186052,7 +186059,7 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..6a58bef041a1f833b380014ba248e9ab
  
  
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.messages.in b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.messages.in
-index 87600333b868794ebeff986cd01a515f21ed3f15..a1e74fc7e43855dd65e2951f655e61692eac2371 100644
+index 87600333b868794ebeff986cd01a515f21ed3f15..365b572c0da76d140a62cd68b28f3c78226d86e7 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.messages.in
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.messages.in
 @@ -40,7 +40,18 @@ messages -> RemoteGraphicsContextGL Stream {
@@ -186075,6 +186082,80 @@ index 87600333b868794ebeff986cd01a515f21ed3f15..a1e74fc7e43855dd65e2951f655e6169
      void PrepareForDisplay() -> () Synchronous
  #endif
      void EnsureExtensionEnabled(WebCore::GCGLExtension extension) StreamBatched
+@@ -116,8 +127,18 @@ messages -> RemoteGraphicsContextGL Stream {
+     void DetachShader(uint32_t arg0, uint32_t arg1) StreamBatched
+     void Disable(uint32_t cap) StreamBatched
+     void DisableVertexAttribArray(uint32_t index) StreamBatched
++#if USE(SUMMIT)
++    void DrawArrays(uint32_t mode, int32_t first, int32_t count, std::span<const WebKit::WebGLFloatUniformSummit> uniforms) StreamBatched
++#endif
++#if !USE(SUMMIT)
+     void DrawArrays(uint32_t mode, int32_t first, int32_t count)
++#endif
++#if USE(SUMMIT)
++    void DrawElements(uint32_t mode, int32_t count, uint32_t type, uint64_t offset, std::span<const WebKit::WebGLFloatUniformSummit> uniforms) StreamBatched
++#endif
++#if !USE(SUMMIT)
+     void DrawElements(uint32_t mode, int32_t count, uint32_t type, uint64_t offset)
++#endif
+     void Enable(uint32_t cap) StreamBatched
+     void EnableVertexAttribArray(uint32_t index) StreamBatched
+     void Finish()
+diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGLFunctionsGenerated.cpp b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGLFunctionsGenerated.cpp
+index e45f0b66ccf9cc2dfea1a6677e2f15c0ec58dd39..28a7464c0f9ce111468f8f9ded26f13dd2c50382 100644
+--- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGLFunctionsGenerated.cpp
++++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGLFunctionsGenerated.cpp
+@@ -329,15 +329,29 @@ void RemoteGraphicsContextGL::disableVertexAttribArray(uint32_t index)
+     protect(m_context)->disableVertexAttribArray(index);
+ }
+ 
++#if USE(SUMMIT)
++void RemoteGraphicsContextGL::drawArrays(uint32_t mode, int32_t first, int32_t count, std::span<const WebGLFloatUniformSummit>&& uniforms)
++#else
+ void RemoteGraphicsContextGL::drawArrays(uint32_t mode, int32_t first, int32_t count)
++#endif
+ {
+     assertIsCurrent(workQueue());
++#if USE(SUMMIT)
++    MESSAGE_CHECK(WebGLFloatUniformSummit::apply(*protect(m_context), uniforms));
++#endif
+     protect(m_context)->drawArrays(mode, first, count);
+ }
+ 
++#if USE(SUMMIT)
++void RemoteGraphicsContextGL::drawElements(uint32_t mode, int32_t count, uint32_t type, uint64_t offset, std::span<const WebGLFloatUniformSummit>&& uniforms)
++#else
+ void RemoteGraphicsContextGL::drawElements(uint32_t mode, int32_t count, uint32_t type, uint64_t offset)
++#endif
+ {
+     assertIsCurrent(workQueue());
++#if USE(SUMMIT)
++    MESSAGE_CHECK(WebGLFloatUniformSummit::apply(*protect(m_context), uniforms));
++#endif
+     protect(m_context)->drawElements(mode, count, type, static_cast<GCGLintptr>(offset));
+ }
+ 
+diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGLFunctionsGenerated.h b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGLFunctionsGenerated.h
+index 963034f1463ff0da818a3591449e3e7c13fc8620..945be8ef84b5d338a5f7eb3b56c16a738913aea4 100644
+--- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGLFunctionsGenerated.h
++++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGLFunctionsGenerated.h
+@@ -65,8 +65,16 @@
+     void detachShader(uint32_t arg0, uint32_t arg1);
+     void disable(uint32_t cap);
+     void disableVertexAttribArray(uint32_t index);
++#if USE(SUMMIT)
++    void drawArrays(uint32_t mode, int32_t first, int32_t count, std::span<const WebGLFloatUniformSummit>&&);
++#else
+     void drawArrays(uint32_t mode, int32_t first, int32_t count);
++#endif
++#if USE(SUMMIT)
++    void drawElements(uint32_t mode, int32_t count, uint32_t type, uint64_t offset, std::span<const WebGLFloatUniformSummit>&&);
++#else
+     void drawElements(uint32_t mode, int32_t count, uint32_t type, uint64_t offset);
++#endif
+     void enable(uint32_t cap);
+     void enableVertexAttribArray(uint32_t index);
+     void finish();
 diff --git a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteAdapter.messages.in b/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteAdapter.messages.in
 index a79c06879dfc069397f208ce32b6d7657fbea08d..2959e9ceb269fa23e73d28e91c45cec66d911e8a 100644
 --- a/Source/WebKit/GPUProcess/graphics/WebGPU/RemoteAdapter.messages.in
@@ -224060,6 +224141,81 @@ index 151461814fc361b211acb3e0f34b11d1580116e8..e23e283bed3f41e461d242c5203d4b21
              if (!lastMouseClickEvent || (MonotonicTime::now() - lastMouseClickEvent->time) > WebCore::LocalDOMWindow::transientActivationDuration())
                  return false;
              return lastMouseClickEvent->modifiers.contains(modifier);
+diff --git a/Source/WebKit/Shared/WebGLFloatUniformSummit.h b/Source/WebKit/Shared/WebGLFloatUniformSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..0c77b3185810028ce2ca6c1859d269aa24a5b7f2
+--- /dev/null
++++ b/Source/WebKit/Shared/WebGLFloatUniformSummit.h
+@@ -0,0 +1,69 @@
++/* Copyright (C) 2027 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
++#pragma once
++
++#if USE(SUMMIT)
++
++#include <array>
++#include <cstddef>
++#include <cstdint>
++#include <span>
++#include <utility>
++
++namespace WebKit {
++
++// Sent as a span of fixed-size records, with no pointers or padding.
++// A vector of one element uses the same GL entry point as its scalar form.
++struct WebGLFloatUniformSummit {
++    int32_t location;
++    uint32_t width;
++    std::array<float, 4> values;
++
++    static constexpr size_t capacity = 8;
++
++    template<typename Context>
++    static bool apply(Context& context, std::span<const WebGLFloatUniformSummit> uniforms)
++    {
++        if (uniforms.size() > capacity)
++            return false;
++        // The stream is shared. Copy each record before checking its width.
++        for (auto uniform : uniforms) {
++            auto& v = uniform.values;
++            switch (uniform.width) {
++            case 1: context.uniform1f(uniform.location, v[0]); break;
++            case 2: context.uniform2f(uniform.location, v[0], v[1]); break;
++            case 3: context.uniform3f(uniform.location, v[0], v[1], v[2]); break;
++            case 4: context.uniform4f(uniform.location, v[0], v[1], v[2], v[3]); break;
++            default: return false;
++            }
++        }
++        return true;
++    }
++};
++static_assert(sizeof(WebGLFloatUniformSummit) == 24);
++
++// Own the values until the next draw or a command that forces a flush.
++// The returned span stays valid until the next append on this context.
++class WebGLFloatUniformBatchSummit {
++public:
++    void setEnabled(bool enabled) { m_enabled = enabled; }
++    bool isEmpty() const { return !m_count; }
++    bool append(WebGLFloatUniformSummit uniform)
++    {
++        if (!m_enabled || m_count == m_uniforms.size())
++            return false;
++        m_uniforms[m_count++] = uniform;
++        return true;
++    }
++    std::span<const WebGLFloatUniformSummit> take()
++    {
++        return std::span { m_uniforms }.first(std::exchange(m_count, 0));
++    }
++
++private:
++    std::array<WebGLFloatUniformSummit, WebGLFloatUniformSummit::capacity> m_uniforms;
++    size_t m_count { 0 };
++    bool m_enabled { true };
++};
++
++} // namespace WebKit
++#endif
 diff --git a/Source/WebKit/Shared/WebKit2Initialize.cpp b/Source/WebKit/Shared/WebKit2Initialize.cpp
 index ad4ee4d1f3bea2c98fcef952860df7df3bef47e4..55dd6e0986111bb934bd5049c0820c639f9d9d86 100644
 --- a/Source/WebKit/Shared/WebKit2Initialize.cpp
@@ -368403,7 +368559,7 @@ index 0f6d109600de050765f95e4d3398448d0d29ef0e..c8eb339f622b9639cb1fb2611e1514fb
      RefPtr<WebCore::Element> m_element;
      WeakPtr<WebCore::Element, WebCore::WeakPtrImplWithEventTargetData> m_elementToRestore;
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
-index 2541ced76c686d1b10ee6b2f9976385526d88186..4e08e9422491f05090fbe0e74b694e6c0747cc29 100644
+index 2541ced76c686d1b10ee6b2f9976385526d88186..7f9176a9a13c01bdd22b97bb75d8c2d097f8e3f4 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
 +++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.cpp
 @@ -29,7 +29,13 @@
@@ -368420,7 +368576,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..4e08e9422491f05090fbe0e74b694e6c
  #include "RemoteGraphicsContextGLInitializationState.h"
  #include "RemoteGraphicsContextGLMessages.h"
  #include "RemoteGraphicsContextGLProxyMessages.h"
-@@ -40,10 +46,36 @@
+@@ -40,10 +46,38 @@
  #include "WebPage.h"
  #include "WebProcess.h"
  #include <WebCore/BitmapImage.h>
@@ -368440,10 +368596,12 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..4e08e9422491f05090fbe0e74b694e6c
 +#endif
 +#include <WebCore/GraphicsLayerContentsDisplayDelegateCoordinated.h>
 +#include <WebCore/ShareableBitmap.h>
-+#include <cstdlib>
-+#include <cstring>
 +#include <mutex>
 +#include <wtf/MainThread.h>
++#endif
++#if USE(SUMMIT)
++#include <cstdlib>
++#include <cstring>
 +#endif
  #include <WebCore/GCGLSpan.h>
  #include <WebCore/ImageBuffer.h>
@@ -368457,7 +368615,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..4e08e9422491f05090fbe0e74b694e6c
  #include <wtf/StdLibExtras.h>
  #include <wtf/text/ParsingUtilities.h>
  
-@@ -83,6 +115,410 @@ std::optional<size_t> estimatedMemoryCostFromIPC(std::optional<uint64_t> memoryC
+@@ -83,6 +117,414 @@ std::optional<size_t> estimatedMemoryCostFromIPC(std::optional<uint64_t> memoryC
  
  }
  
@@ -368561,6 +368719,10 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..4e08e9422491f05090fbe0e74b694e6c
 +        waitForDisplayBuffer();
 +        if (isContextLost())
 +            return;
++        if (!m_floatUniformsSummit.isEmpty() && flushFloatUniformsSummit() != IPC::Error::NoError) {
++            markContextLost();
++            return;
++        }
 +        // Pipeline a page's GL work with rendering the previous frame, as
 +        // GraphicsContextGLThreadedSummit does. Worker placeholder layers
 +        // consume the buffer immediately and need the synchronous version.
@@ -368868,7 +369030,46 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..4e08e9422491f05090fbe0e74b694e6c
  RefPtr<RemoteGraphicsContextGLProxy> RemoteGraphicsContextGLProxy::create(const WebCore::GraphicsContextGLAttributes& attributes, WebPage& page)
  {
      return RemoteGraphicsContextGLProxy::create(attributes, protect(page.ensureRemoteRenderingBackendProxy()), RunLoop::mainSingleton());
-@@ -128,6 +564,9 @@ void RemoteGraphicsContextGLProxy::initializeIPC(Ref<IPC::StreamClientConnection
+@@ -112,8 +554,38 @@ RemoteGraphicsContextGLProxy::RemoteGraphicsContextGLProxy(const GraphicsContext
+     : GraphicsContextGL(attributes)
+     , m_renderingBackend(renderingBackend)
+ {
++#if USE(SUMMIT)
++    static const bool enabled = [] {
++        auto* value = std::getenv("SUMMIT_WEBGL_BATCH_UNIFORMS");
++        return !value || std::strcmp(value, "0");
++    }();
++    m_floatUniformsSummit.setEnabled(enabled);
++#endif
+ }
+ 
++#if USE(SUMMIT)
++// A query, state change or other command must see all preceding uniforms.
++// take() empties the queue before send(), so this cannot recurse.
++IPC::Error RemoteGraphicsContextGLProxy::flushFloatUniformsSummit()
++{
++    using namespace Messages::RemoteGraphicsContextGL;
++    for (auto& uniform : m_floatUniformsSummit.take()) {
++        auto& v = uniform.values;
++        IPC::Error result;
++        switch (uniform.width) {
++        case 1: result = send(Uniform1f(uniform.location, v[0])); break;
++        case 2: result = send(Uniform2f(uniform.location, v[0], v[1])); break;
++        case 3: result = send(Uniform3f(uniform.location, v[0], v[1], v[2])); break;
++        case 4: result = send(Uniform4f(uniform.location, v[0], v[1], v[2], v[3])); break;
++        default: RELEASE_ASSERT_NOT_REACHED();
++        }
++        if (result != IPC::Error::NoError)
++            return result;
++    }
++    return IPC::Error::NoError;
++}
++#endif
++
+ RemoteGraphicsContextGLProxy::~RemoteGraphicsContextGLProxy()
+ {
+     disconnectGpuProcessIfNeeded();
+@@ -128,6 +600,9 @@ void RemoteGraphicsContextGLProxy::initializeIPC(Ref<IPC::StreamClientConnection
          Ref gpuProcessConnection = WebProcess::singleton().ensureGPUProcessConnection();
          gpuProcessConnection->createGraphicsContextGL(m_identifier, contextAttributes(), renderingBackend, WTF::move(serverHandle));
          m_gpuProcessConnection = gpuProcessConnection.get();
@@ -368878,7 +369079,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..4e08e9422491f05090fbe0e74b694e6c
          lazyInitialize(m_sharedResourceCache, gpuProcessConnection->sharedResourceCache());
  #if ENABLE(VIDEO)
          lazyInitialize(m_videoFrameObjectHeapProxy, Ref { gpuProcessConnection->videoFrameObjectHeapProxy() });
-@@ -186,6 +625,17 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
+@@ -186,6 +661,17 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
          return;
      if (m_currentWidth == width && m_currentHeight == height)
          return;
@@ -368896,7 +369097,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..4e08e9422491f05090fbe0e74b694e6c
      m_hasPreparedForDisplay = false;
      m_currentWidth = width;
      m_currentHeight = height;
-@@ -196,6 +646,10 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
+@@ -196,6 +682,10 @@ void RemoteGraphicsContextGLProxy::reshape(int width, int height)
  
  RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer buffer)
  {
@@ -368907,7 +369108,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..4e08e9422491f05090fbe0e74b694e6c
      if (isContextLost()) [[unlikely]]
          return nullptr;
      RefPtr renderingBackend = m_renderingBackend.get();
-@@ -209,6 +663,28 @@ RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer
+@@ -209,6 +699,28 @@ RefPtr<NativeImage> RemoteGraphicsContextGLProxy::copyNativeImage(SurfaceBuffer
          return nullptr;
      if (buffer == SurfaceBuffer::DisplayBuffer && !m_hasPreparedForDisplay) [[unlikely]]
          return nullptr;
@@ -368936,7 +369137,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..4e08e9422491f05090fbe0e74b694e6c
      auto attributes = contextAttributes();
      // The image contents will be published in the shared resource cache by the GPU process. Adopt it
      // into this backend's cache right away, so that drawing it needs no further set up.
-@@ -242,6 +718,11 @@ RefPtr<WebCore::VideoFrame> RemoteGraphicsContextGLProxy::surfaceBufferToVideoFr
+@@ -242,6 +754,11 @@ RefPtr<WebCore::VideoFrame> RemoteGraphicsContextGLProxy::surfaceBufferToVideoFr
      if (!pixelBuffer)
          return nullptr;
      return VideoFrame::createFromPixelBuffer(pixelBuffer.releaseNonNull(), { });
@@ -368948,7 +369149,7 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..4e08e9422491f05090fbe0e74b694e6c
  #else
      auto reference = RemoteVideoFrameReference::generateForAdd();
      auto sendResult = sendSync(Messages::RemoteGraphicsContextGL::SurfaceBufferToVideoFrame(buffer, reference));
-@@ -662,6 +1143,9 @@ void RemoteGraphicsContextGLProxy::memoryCostChanged(std::optional<uint64_t> mem
+@@ -662,6 +1179,9 @@ void RemoteGraphicsContextGLProxy::memoryCostChanged(std::optional<uint64_t> mem
  
  void RemoteGraphicsContextGLProxy::markContextLost()
  {
@@ -368959,10 +369160,17 @@ index 2541ced76c686d1b10ee6b2f9976385526d88186..4e08e9422491f05090fbe0e74b694e6c
      forceContextLost();
  }
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.h b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.h
-index 7f0a51e1734229df218e6f9e5be7ad0d0149d34f..2e6a474e3674c97d05ab66c7f5c6fe8cac1bda60 100644
+index 7f0a51e1734229df218e6f9e5be7ad0d0149d34f..07169e4c3f79e24acfe353d477a2af9c2373e6a4 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.h
 +++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxy.h
-@@ -31,6 +31,10 @@
+@@ -27,10 +27,17 @@
+ 
+ #if ENABLE(GPU_PROCESS) && ENABLE(WEBGL)
+ 
++#if USE(SUMMIT)
++#include "WebGLFloatUniformSummit.h"
++#endif
+ #include "GPUProcessConnection.h"
  #include "IPCSemaphore.h"
  #include "MessageReceiver.h"
  #include "RemoteGraphicsContextGLIdentifier.h"
@@ -368973,7 +369181,36 @@ index 7f0a51e1734229df218e6f9e5be7ad0d0149d34f..2e6a474e3674c97d05ab66c7f5c6fe8c
  #include "RemoteGraphicsContextGLMessages.h"
  #include "RemoteRenderingBackendIdentifier.h"
  #include "RemoteResourceCacheProxy.h"
-@@ -411,7 +415,29 @@ protected:
+@@ -399,19 +406,58 @@ protected:
+     bool isContextLost() const { return !m_streamConnection; }
+     void markContextLost();
+ 
++#if USE(SUMMIT)
++    WebGLFloatUniformBatchSummit m_floatUniformsSummit;
++    IPC::Error flushFloatUniformsSummit();
++#endif
++
+     template<typename T>
+     [[nodiscard]] IPC::Error send(T&& message)
+     {
++#if USE(SUMMIT)
++        if (!m_floatUniformsSummit.isEmpty()) {
++            if (auto error = flushFloatUniformsSummit(); error != IPC::Error::NoError)
++                return error;
++        }
++#endif
+         return protect(m_streamConnection)->send(std::forward<T>(message), m_identifier);
+     }
+     template<typename T>
+     [[nodiscard]] IPC::Connection::SendSyncResult<T> sendSync(T&& message)
+     {
++#if USE(SUMMIT)
++        if (!m_floatUniformsSummit.isEmpty()) {
++            if (auto error = flushFloatUniformsSummit(); error != IPC::Error::NoError)
++                return error;
++        }
++#endif
+         return protect(m_streamConnection)->sendSync(std::forward<T>(message), m_identifier);
      }
  
      RemoteGraphicsContextGLIdentifier m_identifier { RemoteGraphicsContextGLIdentifier::generate() };
@@ -369003,6 +369240,122 @@ index 7f0a51e1734229df218e6f9e5be7ad0d0149d34f..2e6a474e3674c97d05ab66c7f5c6fe8c
  
  private:
      static Ref<RemoteGraphicsContextGLProxy> platformCreate(const WebCore::GraphicsContextGLAttributes&, RemoteRenderingBackendProxy&);
+diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxyFunctionsGenerated.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxyFunctionsGenerated.cpp
+index e27006f3076afedf441395871b95ee1b8b8c9753..538af96ad2589de96a1ef4fac88da0a0a1370f1b 100644
+--- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxyFunctionsGenerated.cpp
++++ b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextGLProxyFunctionsGenerated.cpp
+@@ -490,7 +490,11 @@ void RemoteGraphicsContextGLProxy::drawArrays(GCGLenum mode, GCGLint first, GCGL
+ {
+     if (isContextLost())
+         return;
++#if USE(SUMMIT)
++    auto sendResult = send(Messages::RemoteGraphicsContextGL::DrawArrays(mode, first, count, m_floatUniformsSummit.take()));
++#else
+     auto sendResult = send(Messages::RemoteGraphicsContextGL::DrawArrays(mode, first, count));
++#endif
+     if (sendResult != IPC::Error::NoError) {
+         markContextLost();
+         return;
+@@ -501,7 +505,11 @@ void RemoteGraphicsContextGLProxy::drawElements(GCGLenum mode, GCGLsizei count,
+ {
+     if (isContextLost())
+         return;
++#if USE(SUMMIT)
++    auto sendResult = send(Messages::RemoteGraphicsContextGL::DrawElements(mode, count, type, static_cast<uint64_t>(offset), m_floatUniformsSummit.take()));
++#else
+     auto sendResult = send(Messages::RemoteGraphicsContextGL::DrawElements(mode, count, type, static_cast<uint64_t>(offset)));
++#endif
+     if (sendResult != IPC::Error::NoError) {
+         markContextLost();
+         return;
+@@ -1179,6 +1187,10 @@ void RemoteGraphicsContextGLProxy::uniform1f(GCGLint location, GCGLfloat x)
+ {
+     if (isContextLost())
+         return;
++#if USE(SUMMIT)
++    if (m_floatUniformsSummit.append({ location, 1, { x } }))
++        return;
++#endif
+     auto sendResult = send(Messages::RemoteGraphicsContextGL::Uniform1f(location, x));
+     if (sendResult != IPC::Error::NoError) {
+         markContextLost();
+@@ -1190,6 +1202,10 @@ void RemoteGraphicsContextGLProxy::uniform1fv(GCGLint location, std::span<const
+ {
+     if (isContextLost())
+         return;
++#if USE(SUMMIT)
++    if (v.size() == 1 && m_floatUniformsSummit.append({ location, 1, { v[0] } }))
++        return;
++#endif
+     auto sendResult = send(Messages::RemoteGraphicsContextGL::Uniform1fv(location, v));
+     if (sendResult != IPC::Error::NoError) {
+         markContextLost();
+@@ -1223,6 +1239,10 @@ void RemoteGraphicsContextGLProxy::uniform2f(GCGLint location, GCGLfloat x, GCGL
+ {
+     if (isContextLost())
+         return;
++#if USE(SUMMIT)
++    if (m_floatUniformsSummit.append({ location, 2, { x, y } }))
++        return;
++#endif
+     auto sendResult = send(Messages::RemoteGraphicsContextGL::Uniform2f(location, x, y));
+     if (sendResult != IPC::Error::NoError) {
+         markContextLost();
+@@ -1234,6 +1254,10 @@ void RemoteGraphicsContextGLProxy::uniform2fv(GCGLint location, std::span<const
+ {
+     if (isContextLost())
+         return;
++#if USE(SUMMIT)
++    if (v.size() == 2 && m_floatUniformsSummit.append({ location, 2, { v[0], v[1] } }))
++        return;
++#endif
+     auto sendResult = send(Messages::RemoteGraphicsContextGL::Uniform2fv(location, v));
+     if (sendResult != IPC::Error::NoError) {
+         markContextLost();
+@@ -1267,6 +1291,10 @@ void RemoteGraphicsContextGLProxy::uniform3f(GCGLint location, GCGLfloat x, GCGL
+ {
+     if (isContextLost())
+         return;
++#if USE(SUMMIT)
++    if (m_floatUniformsSummit.append({ location, 3, { x, y, z } }))
++        return;
++#endif
+     auto sendResult = send(Messages::RemoteGraphicsContextGL::Uniform3f(location, x, y, z));
+     if (sendResult != IPC::Error::NoError) {
+         markContextLost();
+@@ -1278,6 +1306,10 @@ void RemoteGraphicsContextGLProxy::uniform3fv(GCGLint location, std::span<const
+ {
+     if (isContextLost())
+         return;
++#if USE(SUMMIT)
++    if (v.size() == 3 && m_floatUniformsSummit.append({ location, 3, { v[0], v[1], v[2] } }))
++        return;
++#endif
+     auto sendResult = send(Messages::RemoteGraphicsContextGL::Uniform3fv(location, v));
+     if (sendResult != IPC::Error::NoError) {
+         markContextLost();
+@@ -1311,6 +1343,10 @@ void RemoteGraphicsContextGLProxy::uniform4f(GCGLint location, GCGLfloat x, GCGL
+ {
+     if (isContextLost())
+         return;
++#if USE(SUMMIT)
++    if (m_floatUniformsSummit.append({ location, 4, { x, y, z, w } }))
++        return;
++#endif
+     auto sendResult = send(Messages::RemoteGraphicsContextGL::Uniform4f(location, x, y, z, w));
+     if (sendResult != IPC::Error::NoError) {
+         markContextLost();
+@@ -1322,6 +1358,10 @@ void RemoteGraphicsContextGLProxy::uniform4fv(GCGLint location, std::span<const
+ {
+     if (isContextLost())
+         return;
++#if USE(SUMMIT)
++    if (v.size() == 4 && m_floatUniformsSummit.append({ location, 4, { v[0], v[1], v[2], v[3] } }))
++        return;
++#endif
+     auto sendResult = send(Messages::RemoteGraphicsContextGL::Uniform4fv(location, v));
+     if (sendResult != IPC::Error::NoError) {
+         markContextLost();
 diff --git a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.cpp b/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.cpp
 index f4ace2deebf39510c97871b5209002f06e4d5fa0..f92c729f46536e81c3d4ac1a4d7d2c309174d3fd 100644
 --- a/Source/WebKit/WebProcess/GPU/graphics/RemoteGraphicsContextProxy.cpp
@@ -419404,28 +419757,123 @@ index 365e0270d017689a0db3e83c0e71d6c1b5508414..7f4ae629c5f58f461f355ac157a00c38
 +
  exit exitStatus($result);
 diff --git a/Tools/Scripts/generate-gpup-webgl b/Tools/Scripts/generate-gpup-webgl
-index e88beeb144f0ade0c39a2eb9b60482798d21b25b..1d76a6ae625f119c8a0050eab6c00863a14644c1 100755
+index e88beeb144f0ade0c39a2eb9b60482798d21b25b..d39a46abf2b186beff386ea7e260fb765287f476 100755
 --- a/Tools/Scripts/generate-gpup-webgl
 +++ b/Tools/Scripts/generate-gpup-webgl
-@@ -129,7 +129,17 @@ messages -> RemoteGraphicsContextGL Stream {{
+@@ -129,7 +129,18 @@ messages -> RemoteGraphicsContextGL Stream {{
  #if USE(GBM)
      void PrepareForDisplay(Vector<uint64_t> inUseBuffers) -> (uint64_t bufferID, std::optional<WebCore::DMABufBufferAttributes> dmabufAttributes, UnixFileDescriptor fenceFD, Vector<uint64_t> drawingBufferIDs) Synchronous NotStreamEncodableReply
  #endif
 -#if !PLATFORM(COCOA) && !USE(GRAPHICS_LAYER_WC) && !USE(GBM)
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM)
-+    void PrepareForDisplay(bool present) -> (std::optional<WebCore::ShareableBitmapHandle> image) Synchronous NotStreamEncodableReply
 +#if OS(ANDROID)
++    void PrepareForDisplay(bool present) -> (std::optional<WebCore::ShareableBitmapHandle> image) Synchronous NotStreamEncodableReply
 +    void PrepareForDisplayDirectSummit() -> (std::optional<WebCore::ShareableBitmapHandle> image, uint64_t version, bool isOpaque, UnixFileDescriptor fenceFD) ReplyCanDispatchOutOfOrder NotStreamEncodableReply
 +    void PrepareForDisplayAsync(uint8_t slot) -> (std::optional<WebCore::ShareableBitmapHandle> image, bool accelerated, std::optional<RefPtr<AHardwareBuffer>> buffer, UnixFileDescriptor fenceFD) ReplyCanDispatchOutOfOrder NotStreamEncodableReply
 +#endif
 +#if !OS(ANDROID)
-+    void PrepareForDisplayAsync(bool present) -> (std::optional<WebCore::ShareableBitmapHandle> image, uint64_t displayVersion) ReplyCanDispatchOutOfOrder NotStreamEncodableReply
++    void PrepareForDisplay(bool present, uint64_t releasedVersion) -> (std::optional<WebCore::ShareableBitmapHandle> image, uint64_t displayVersion, bool reusable) Synchronous NotStreamEncodableReply
++    void PrepareForDisplayAsync(bool present, uint64_t releasedVersion) -> (std::optional<WebCore::ShareableBitmapHandle> image, uint64_t displayVersion, bool reusable) ReplyCanDispatchOutOfOrder NotStreamEncodableReply
 +#endif
 +#endif
 +#if !PLATFORM(COCOA) && !USE(GRAPHICS_LAYER_WC) && !USE(GBM) && !(USE(SUMMIT) && USE(COORDINATED_GRAPHICS))
      void PrepareForDisplay() -> () Synchronous
  #endif
      void EnsureExtensionEnabled(WebCore::GCGLExtension extension) StreamBatched
+@@ -848,6 +859,14 @@ class webkit_ipc_msg(object):
+     def __str__(self):
+         tags = f" {' '.join(self.tags)}" if self.tags else ""
+         enabled_by = f"[EnabledBy={self.enabled_by}] " if self.enabled_by else ""
++        if self.name in ("DrawArrays", "DrawElements"):
++            return f"""
++#if USE(SUMMIT)
++    void {self.name}({self.in_args}, std::span<const WebKit::WebGLFloatUniformSummit> uniforms) StreamBatched
++#endif
++#if !USE(SUMMIT)
++    void {self.name}({self.in_args})
++#endif"""
+         if len(self.out_args.args):
+             return f"\n    {enabled_by}void {self.name}({str(self.in_args)}) -> ({str(self.out_args)}) Synchronous{tags}"
+         return f"\n    {enabled_by}void {self.name}({str(self.in_args)}){tags}"
+@@ -899,10 +918,31 @@ class webkit_ipc_cpp_proxy_impl(object):
+         if self.is_create:
+             self.call_stmts += [f"auto name = createObjectName();"]
+         if is_async:
+-            self.call_stmts += [
+-                f"auto sendResult = send(Messages::RemoteGraphicsContextGL::{self.msg_name}({in_exprs}));",
+-                "if (sendResult != IPC::Error::NoError) {",
+-            ]
++            send = f"auto sendResult = send(Messages::RemoteGraphicsContextGL::{self.msg_name}({in_exprs}));"
++            # Only one vector fits a record. Arrays use their normal message,
++            # which drains the queue just like any other intervening command.
++            uniform = re.fullmatch(r"Uniform([1-4])f(v?)", self.msg_name)
++            if uniform:
++                width = int(uniform[1])
++                values = ", ".join("xyzw"[:width])
++                if uniform[2]:
++                    values = ", ".join(f"v[{i}]" for i in range(width))
++                check = f"v.size() == {width} && " if uniform[2] else ""
++                self.call_stmts += [
++                    "#if USE(SUMMIT)",
++                    f"if ({check}m_floatUniformsSummit.append({{ location, {width}, {{ {values} }} }}))",
++                    "    return;",
++                    "#endif",
++                ]
++            if self.msg_name in ("DrawArrays", "DrawElements"):
++                self.call_stmts += [
++                    "#if USE(SUMMIT)",
++                    f"auto sendResult = send(Messages::RemoteGraphicsContextGL::{self.msg_name}({in_exprs}, m_floatUniformsSummit.take()));",
++                    "#else", send, "#endif",
++                ]
++            else:
++                self.call_stmts += [send]
++            self.call_stmts += ["if (sendResult != IPC::Error::NoError) {"]
+         else:
+             self.call_stmts += [
+                 f"auto sendResult = sendSync(Messages::RemoteGraphicsContextGL::{self.msg_name}({in_exprs}));",
+@@ -983,7 +1023,7 @@ class webkit_ipc_cpp_proxy_impl(object):
+ 
+     def __str__(self):
+         nolint = " // NOLINT" if "_" in self.name else ""
+-        body = "".join(f"\n    {b}" for b in self.pre_call_stmts + self.call_stmts + self.post_call_stmts + self.return_stmts)
++        body = "".join(f"\n{b}" if b.startswith("#") else f"\n    {b}" for b in self.pre_call_stmts + self.call_stmts + self.post_call_stmts + self.return_stmts)
+         return f"""\n{str(self.return_type)} RemoteGraphicsContextGLProxy::{self.name}({str(self.args)}){nolint}
+ {{{body}
+ }}"""
+@@ -1184,11 +1224,33 @@ class webkit_ipc_cpp_impl(object):
+ 
+     def get_declaration(self):
+         nolint = " // NOLINT" if "_" in self.name else ""
++        if self.name in ("drawArrays", "drawElements"):
++            return f"""#if USE(SUMMIT)
++    void {self.name}({self.args.get_declaration()}, std::span<const WebGLFloatUniformSummit>&&);
++#else
++    void {self.name}({self.args.get_declaration()});
++#endif"""
+         return f"""    void {self.name}{self.overload_suffix}({self.args.get_declaration()});{nolint}"""
+ 
+     def get_definition(self):
+         nolint = " // NOLINT" if "_" in self.name else ""
+         body = "".join(f"\n    {b}" for b in self.pre_call_stmts + self.call_stmts + self.post_call_stmts)
++        if self.name in ("drawArrays", "drawElements"):
++            before = "\n    ".join(self.pre_call_stmts)
++            calls = "\n    ".join(self.call_stmts + self.post_call_stmts)
++            return f"""#if USE(SUMMIT)
++void RemoteGraphicsContextGL::{self.name}({self.args}, std::span<const WebGLFloatUniformSummit>&& uniforms)
++#else
++void RemoteGraphicsContextGL::{self.name}({self.args})
++#endif
++{{
++    {before}
++#if USE(SUMMIT)
++    MESSAGE_CHECK(WebGLFloatUniformSummit::apply(*protect(m_context), uniforms));
++#endif
++    {calls}
++}}
++"""
+         return f"""void RemoteGraphicsContextGL::{self.name}{self.overload_suffix}({str(self.args)}){nolint}
+ {{{body}
+ }}
 diff --git a/Tools/Scripts/generate-media-controls-images-haiku.py b/Tools/Scripts/generate-media-controls-images-haiku.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..32dd71b3f12ace35a2ee81531ebb0a035a5bb0a5
