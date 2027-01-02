@@ -65,8 +65,11 @@ if [ -z "$ENGINE_SOURCE_GIVEN" ]; then
             git -C "$SUMMIT_ENGINE_SOURCE" reset -q --hard
             git -C "$SUMMIT_ENGINE_SOURCE" clean -qfd
         else
-            echo "== engine source: new upstream pin, cloning again"
-            rm -rf "$SUMMIT_ENGINE_SOURCE"
+            echo "== engine source: new upstream pin, cloning again and building the engines anew"
+            # Headers generated from the other revision would stay in their
+            # builds and be found beside this one's. ccache keeps the objects.
+            rm -rf "$SUMMIT_ANDROID_ROOT/build/engine-arm64" "$SUMMIT_ANDROID_ROOT/build/engine-x86_64" \
+                "$SUMMIT_ENGINE_SOURCE"
         fi
         python3 "$ROOT/tools/prepare-webkit.py" --destination "$SUMMIT_ENGINE_SOURCE"
     fi
