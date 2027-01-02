@@ -120,6 +120,8 @@ jobs:
           tools=$ANDROID_HOME/cmdline-tools/latest/bin
           image="system-images;android-33;google_apis;x86_64"
           (yes || true) | "$tools/sdkmanager" --install emulator "$image" > /dev/null
+          # avdmanager would follow the runner's XDG_CONFIG_HOME, the emulator does not.
+          export ANDROID_AVD_HOME="$HOME/.android/avd" && mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$tools/avdmanager" create avd -n browser -k "$image" -d pixel_6
           nohup "$ANDROID_HOME/emulator/emulator" -avd browser -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -partition-size 8192 > emulator.log 2>&1 &
           timeout 300 adb -s emulator-5554 wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { tail -40 emulator.log; exit 1; }
