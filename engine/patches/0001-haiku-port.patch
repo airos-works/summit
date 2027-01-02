@@ -36135,7 +36135,7 @@ index 85d8caf8925e45109af6f1fb74f47896d30f68c2..ac9da6c9626beafc673b7f5f966d906b
          return makeUnique<TextCodecSingleByte>(Encoding::Windows_874);
      });
 diff --git a/Source/WebCore/PlatformHaiku.cmake b/Source/WebCore/PlatformHaiku.cmake
-index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..d8646e50a29567e61c286c73eced6faeffa3b489 100644
+index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..f2f2cc6d27f7a2f91d2d57d817223ac4cb97675e 100644
 --- a/Source/WebCore/PlatformHaiku.cmake
 +++ b/Source/WebCore/PlatformHaiku.cmake
 @@ -1,26 +1,260 @@
@@ -36608,7 +36608,7 @@ index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..d8646e50a29567e61c286c73eced6fae
    textencoding
    translation
    ${WEBP_LIBRARIES}
-@@ -63,6 +472,262 @@ list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
+@@ -63,6 +472,270 @@ list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
    ${SQLITE_INCLUDE_DIR}
    ${WEBP_INCLUDE_DIRS}
    ${ZLIB_INCLUDE_DIRS}
@@ -36833,17 +36833,25 @@ index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..d8646e50a29567e61c286c73eced6fae
 +    )
 +endif ()
 +
-+# GCC crashes in branch_prob with the image decoder counters from the
-+# 20 December air/OS x86_64 profile. Keep using all other counters and
-+# automatically enable this file again with the next training run.
++# GCC crashes in branch_prob with these counters from the 20 December
++# air/OS x86_64 profile. Only skip the affected files while the counters
++# still match that training run.
 +if (SUMMIT_PROFILE_USE AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-+    set(decoderProfile "${SUMMIT_PROFILE_USE}/Source#WebCore#CMakeFiles#WebCore.dir#platform#image-decoders#ScalableImageDecoderFrame.cpp.gcda")
-+    if (EXISTS "${decoderProfile}")
-+        file(SHA256 "${decoderProfile}" decoderProfileHash)
-+        if (decoderProfileHash STREQUAL "e6907c2da259b24d6a4a216d267b4704dad2be35b50334501b8d1964b3278c32")
-+            set_property(SOURCE platform/image-decoders/ScalableImageDecoderFrame.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-profile-use)
++    function(haiku_skip_stale_profile source objectPath staleHash)
++        string(REPLACE "/" "#" counter "Source/WebCore/CMakeFiles/WebCore.dir/${objectPath}.gcda")
++        if (EXISTS "${SUMMIT_PROFILE_USE}/${counter}")
++            file(SHA256 "${SUMMIT_PROFILE_USE}/${counter}" counterHash)
++            if (counterHash STREQUAL staleHash)
++                set_property(SOURCE "${source}" APPEND PROPERTY COMPILE_OPTIONS -fno-profile-use)
++            endif ()
 +        endif ()
-+    endif ()
++    endfunction()
++    set(decoderSource platform/image-decoders/ScalableImageDecoderFrame.cpp)
++    haiku_skip_stale_profile("${decoderSource}" "${decoderSource}"
++        e6907c2da259b24d6a4a216d267b4704dad2be35b50334501b8d1964b3278c32)
++    haiku_skip_stale_profile("${WebCore_DERIVED_SOURCES_DIR}/unified-sources/UnifiedSource-platform-10.cpp"
++        __/__/WebCore/DerivedSources/unified-sources/UnifiedSource-platform-10.cpp
++        8ded4811c20a3351ee727662c282a0b98eb94fb5104dfcadd8fbda14e6144dc4)
 +endif ()
 +
 +# Reads BMediaTrack's private members (its extractor), so MediaTrack.h must be
@@ -175910,27 +175918,32 @@ index cde13d2b07011ead0fe108ed6ae12cdc3751d25b..5976dbc77b527c97b414ffbc620698cf
      mathOperator->m_mathOperator.paint(mathOperator->usedStyle(), info, operatorTopLeft, mathOperator->documentState().deviceScaleFactor);
  }
 diff --git a/Source/WebCore/rendering/paint/TextBoxPainter.cpp b/Source/WebCore/rendering/paint/TextBoxPainter.cpp
-index 8b3077e49e136aa93ee802a5a44027066b7a5b78..4f72d9e5fa1ed5e1464b6491be85ac7804284ea4 100644
+index 8b3077e49e136aa93ee802a5a44027066b7a5b78..d878540c8c6696337e8f5b664df697588bb90259 100644
 --- a/Source/WebCore/rendering/paint/TextBoxPainter.cpp
 +++ b/Source/WebCore/rendering/paint/TextBoxPainter.cpp
-@@ -60,6 +60,7 @@
+@@ -60,6 +60,9 @@
  #include "StyleTextDecorationLine.h"
  #include "StyleTextDecorationThickness.h"
  #include "StyledMarkedText.h"
++#if USE(SUMMIT)
 +#include "Text.h"
++#endif
  #include "TextPainter.h"
  #include "TextUtil.h"
  #include <numeric>
-@@ -311,7 +312,11 @@ void TextBoxPainter::paint()
+@@ -311,7 +314,15 @@ void TextBoxPainter::paint()
              return content.lines.size() == 1 && content.boxes.size() == 2;
          }();
  
--        m_document->didPaintText(protect(textBox().formattingContextRoot()), textBox().blockStartRelativePhysicalRect(), isOnlyTextBoxForElement);
++#if USE(SUMMIT)
 +        // Paint Timing excludes text nodes containing only document whitespace.
 +        RefPtr textNode = m_renderer->textNode();
-+        bool isWhitespace = textNode ? textNode->containsOnlyASCIIWhitespace() : m_renderer->containsOnlyCSSWhitespace(0, m_renderer->text().length());
++        bool isWhitespace = textNode ? textNode->containsOnlyASCIIWhitespace() : m_renderer->text().containsOnly<isASCIIWhitespace>();
 +        if (!isWhitespace)
 +            m_document->didPaintText(protect(textBox().formattingContextRoot()), textBox().blockStartRelativePhysicalRect(), isOnlyTextBoxForElement);
++#else
+         m_document->didPaintText(protect(textBox().formattingContextRoot()), textBox().blockStartRelativePhysicalRect(), isOnlyTextBoxForElement);
++#endif
      }
  
      if (glyphRotation) {
