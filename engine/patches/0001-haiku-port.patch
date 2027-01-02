@@ -36135,7 +36135,7 @@ index 85d8caf8925e45109af6f1fb74f47896d30f68c2..ac9da6c9626beafc673b7f5f966d906b
          return makeUnique<TextCodecSingleByte>(Encoding::Windows_874);
      });
 diff --git a/Source/WebCore/PlatformHaiku.cmake b/Source/WebCore/PlatformHaiku.cmake
-index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..c4316745c288c6caaf5ac070b8aacc4ec7c26b73 100644
+index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..d8646e50a29567e61c286c73eced6faeffa3b489 100644
 --- a/Source/WebCore/PlatformHaiku.cmake
 +++ b/Source/WebCore/PlatformHaiku.cmake
 @@ -1,26 +1,260 @@
@@ -36608,7 +36608,7 @@ index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..c4316745c288c6caaf5ac070b8aacc4e
    textencoding
    translation
    ${WEBP_LIBRARIES}
-@@ -63,6 +472,249 @@ list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
+@@ -63,6 +472,262 @@ list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
    ${SQLITE_INCLUDE_DIR}
    ${WEBP_INCLUDE_DIRS}
    ${ZLIB_INCLUDE_DIRS}
@@ -36831,6 +36831,19 @@ index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..c4316745c288c6caaf5ac070b8aacc4e
 +        Modules/webserial/Serial.cpp
 +        Modules/webserial/WebSerialPort.cpp
 +    )
++endif ()
++
++# GCC crashes in branch_prob with the image decoder counters from the
++# 20 December air/OS x86_64 profile. Keep using all other counters and
++# automatically enable this file again with the next training run.
++if (SUMMIT_PROFILE_USE AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
++    set(decoderProfile "${SUMMIT_PROFILE_USE}/Source#WebCore#CMakeFiles#WebCore.dir#platform#image-decoders#ScalableImageDecoderFrame.cpp.gcda")
++    if (EXISTS "${decoderProfile}")
++        file(SHA256 "${decoderProfile}" decoderProfileHash)
++        if (decoderProfileHash STREQUAL "e6907c2da259b24d6a4a216d267b4704dad2be35b50334501b8d1964b3278c32")
++            set_property(SOURCE platform/image-decoders/ScalableImageDecoderFrame.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-profile-use)
++        endif ()
++    endif ()
 +endif ()
 +
 +# Reads BMediaTrack's private members (its extractor), so MediaTrack.h must be
