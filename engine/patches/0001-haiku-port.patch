@@ -206972,7 +206972,7 @@ index 0000000000000000000000000000000000000000..152331816ebc1a1f390e03ccee3d59a5
 +
 +#endif // USE(LIBWEBRTC) && USE(SUMMIT) && !PLATFORM(COCOA)
 diff --git a/Source/WebKit/NetworkProcess/webtransport/NetworkTransportSession.cpp b/Source/WebKit/NetworkProcess/webtransport/NetworkTransportSession.cpp
-index f1ace8d6534c28350968f586c8858b87f69679a3..ef80d2d6d085504df48016576a986afddc426a3b 100644
+index f1ace8d6534c28350968f586c8858b87f69679a3..adfaa25842d296c16868e3dda8f70efc908ac288 100644
 --- a/Source/WebKit/NetworkProcess/webtransport/NetworkTransportSession.cpp
 +++ b/Source/WebKit/NetworkProcess/webtransport/NetworkTransportSession.cpp
 @@ -29,6 +29,9 @@
@@ -206985,18 +206985,7 @@ index f1ace8d6534c28350968f586c8858b87f69679a3..ef80d2d6d085504df48016576a986afd
  #include "WebTransportSessionMessages.h"
  #include <WebCore/Exception.h>
  #include <WebCore/ExceptionCode.h>
-@@ -44,6 +47,10 @@ WTF_MAKE_TZONE_ALLOCATED_IMPL(NetworkTransportSession);
- 
- NetworkTransportSession::~NetworkTransportSession()
- {
-+#if USE(SUMMIT_WEBTRANSPORT)
-+    if (m_quicConnection)
-+        m_quicConnection->shutdown();
-+#endif
-     for (auto&& statsRequest : std::exchange(m_statsRequestsBeforeInitialization, { }))
-         statsRequest(std::nullopt);
-     for (auto&& streamRequest : std::exchange(m_streamRequestsBeforeInitialization, { }))
-@@ -228,7 +235,7 @@ void NetworkTransportSession::completeRequestsAfterInitialization(std::optional<
+@@ -228,7 +231,7 @@ void NetworkTransportSession::completeRequestsAfterInitialization(std::optional<
          exportKeyingMaterial(borrow(request.label)->span(), borrow(request.context)->span(), request.outputLength, WTF::move(request.completionHandler));
  }
  
@@ -207126,10 +207115,10 @@ index 625f2791d7014fc1c48cb8895e07380191ecc07d..7a856e69de93bf5b1c4c76c67e9b809e
  #endif
 diff --git a/Source/WebKit/NetworkProcess/webtransport/haiku/NetworkTransportSessionHaiku.cpp b/Source/WebKit/NetworkProcess/webtransport/haiku/NetworkTransportSessionHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..45d7ea16b859d4e8f3dba580ef323906e01899b2
+index 0000000000000000000000000000000000000000..741d250dfcbd70e76601a82a1614b3d2940ad5e5
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/webtransport/haiku/NetworkTransportSessionHaiku.cpp
-@@ -0,0 +1,437 @@
+@@ -0,0 +1,443 @@
 +/*
 + * Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -207540,6 +207529,12 @@ index 0000000000000000000000000000000000000000..45d7ea16b859d4e8f3dba580ef323906
 +        protectedThis->m_streamsByQuicID.set(*quicStreamID, identifier);
 +        completionHandler(identifier);
 +    });
++}
++
++void NetworkTransportSession::cancelConnections()
++{
++    if (m_quicConnection)
++        m_quicConnection->shutdown();
 +}
 +
 +void NetworkTransportSession::terminate(WebCore::WebTransportSessionErrorCode code, UTF8CString&& reason)
