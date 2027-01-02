@@ -48226,7 +48226,7 @@ index 3525a2b4e265ab30f7d46641f46abe525dbf78df..1660542174a57442a77d587638ea1e0e
      virtual ScriptType scriptType() const = 0;
      bool isClassicScript() const { return scriptType() == ScriptType::Classic; }
 diff --git a/Source/WebCore/dom/ScriptExecutionContext.cpp b/Source/WebCore/dom/ScriptExecutionContext.cpp
-index eeb0dfb86ce8cb553a121072ce938dcdb11a2b90..e0e01f9e63a05725b6b1323e22dbc29c10895671 100644
+index eeb0dfb86ce8cb553a121072ce938dcdb11a2b90..e33a759454ca32d86ab72656e134d92b0ee56aba 100644
 --- a/Source/WebCore/dom/ScriptExecutionContext.cpp
 +++ b/Source/WebCore/dom/ScriptExecutionContext.cpp
 @@ -28,6 +28,8 @@
@@ -48293,8 +48293,8 @@ index eeb0dfb86ce8cb553a121072ce938dcdb11a2b90..e0e01f9e63a05725b6b1323e22dbc29c
 +    URL scriptURL;
 +    if (auto* globalObject = document->globalObject(); globalObject && globalObject->vm().topCallFrame) {
 +        Ref stack = Inspector::createScriptCallStack(globalObject, 4);
-+        if (auto* frame = stack->firstNonNativeCallFrame(); frame && !frame->sourceURL().isEmpty())
-+            scriptURL = URL { frame->sourceURL().impl() };
++        if (auto* frame = stack->firstNonNativeCallFrame(); frame && frame->sourceURL() && !frame->sourceURL()->isEmpty())
++            scriptURL = URL { frame->sourceURL() };
 +    }
 +    // Inline and evaluated code: the document's own.
 +    if (!scriptURL.isValid() || !scriptURL.protocolIsInHTTPFamily())
