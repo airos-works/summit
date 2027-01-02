@@ -36135,7 +36135,7 @@ index 85d8caf8925e45109af6f1fb74f47896d30f68c2..ac9da6c9626beafc673b7f5f966d906b
          return makeUnique<TextCodecSingleByte>(Encoding::Windows_874);
      });
 diff --git a/Source/WebCore/PlatformHaiku.cmake b/Source/WebCore/PlatformHaiku.cmake
-index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..f2f2cc6d27f7a2f91d2d57d817223ac4cb97675e 100644
+index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..37dbbb48d8ce23c07ef567a41c0858bf174d02e1 100644
 --- a/Source/WebCore/PlatformHaiku.cmake
 +++ b/Source/WebCore/PlatformHaiku.cmake
 @@ -1,26 +1,260 @@
@@ -36608,7 +36608,7 @@ index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..f2f2cc6d27f7a2f91d2d57d817223ac4
    textencoding
    translation
    ${WEBP_LIBRARIES}
-@@ -63,6 +472,270 @@ list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
+@@ -63,6 +472,272 @@ list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
    ${SQLITE_INCLUDE_DIR}
    ${WEBP_INCLUDE_DIRS}
    ${ZLIB_INCLUDE_DIRS}
@@ -36833,21 +36833,23 @@ index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..f2f2cc6d27f7a2f91d2d57d817223ac4
 +    )
 +endif ()
 +
-+# GCC crashes in branch_prob with these counters from the 20 December
-+# air/OS x86_64 profile. Only skip the affected files while the counters
-+# still match that training run.
++# GCC crashes in branch_prob with these counters from the December 2026
++# profiles. Only skip the affected files while their counters match one
++# of those training runs. Newly trained profiles need no exception.
 +if (SUMMIT_PROFILE_USE AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-+    function(haiku_skip_stale_profile source objectPath staleHash)
++    function(haiku_skip_stale_profile source objectPath)
 +        string(REPLACE "/" "#" counter "Source/WebCore/CMakeFiles/WebCore.dir/${objectPath}.gcda")
 +        if (EXISTS "${SUMMIT_PROFILE_USE}/${counter}")
 +            file(SHA256 "${SUMMIT_PROFILE_USE}/${counter}" counterHash)
-+            if (counterHash STREQUAL staleHash)
++            if (counterHash IN_LIST ARGN)
 +                set_property(SOURCE "${source}" APPEND PROPERTY COMPILE_OPTIONS -fno-profile-use)
 +            endif ()
 +        endif ()
 +    endfunction()
 +    set(decoderSource platform/image-decoders/ScalableImageDecoderFrame.cpp)
 +    haiku_skip_stale_profile("${decoderSource}" "${decoderSource}"
++        b0c5ad65a2968856e0d42e0e6a3d611925f2db37742d4688fb197202599cfd58
++        3b1798b284451dd273e1d25dc612262ac1fea0d7dcbc801e8a476cef25c013a3
 +        e6907c2da259b24d6a4a216d267b4704dad2be35b50334501b8d1964b3278c32)
 +    haiku_skip_stale_profile("${WebCore_DERIVED_SOURCES_DIR}/unified-sources/UnifiedSource-platform-10.cpp"
 +        __/__/WebCore/DerivedSources/unified-sources/UnifiedSource-platform-10.cpp
