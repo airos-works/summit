@@ -1,5 +1,8 @@
 # Summit on Apple platforms
 
+Start with the [port handoff](apple-handoff.md) for the last tested builds,
+remaining work and the next verification steps.
+
 The Mac port requires Summit’s patched WebKit. iPhone and iPad use Apple’s
 built-in WebKit with Summit’s SwiftUI interface and shared C++ browser
 logic. tvOS is deferred until a full engine can run there.
