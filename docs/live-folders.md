@@ -13,10 +13,10 @@ On air/OS the folders are below the vertical tabs (`src/ui/LiveFoldersView`):
 opens a row's page or goes to its tab; the right-click menu refreshes, edits
 and removes a folder. The collapsed sidebar and private windows show none.
 
-On Mac and wide iPad windows, see [live folders in the Apple sidebar and
-Tabs panel](apple.md#live-folders). The same panel is on iPhone.
-
 On Windows they are in the same place; see [windows.md](windows.md#live-folders).
+
+On Mac and wide iPad windows, [GitHub and GitLab folders](apple.md#live-folders)
+appear in the sidebar and the Tabs panel. On iPhone, open the Tabs panel.
 
 ## What a folder lists
 
