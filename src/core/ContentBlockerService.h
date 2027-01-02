@@ -29,6 +29,7 @@ public:
     // Whether the engine has Summit's content blocker; Start() does nothing
     // without it.
     virtual bool Supported() const = 0;
+    virtual bool UsesSystemWebKit() const { return false; }
     // Asynchronous, each answered with ContentBlockerService::EngineAnswered
     // (request), from any thread. sourcePath: the list's JSON.
     virtual void Compile(const std::string& store, const std::string& identifier, const std::string& sourcePath, uint64_t request) = 0;

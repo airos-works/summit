@@ -65,6 +65,12 @@ with #640); either ends the page's process.
   `TakeTaskSnapshot()` for the MCP tool): windows answer
   `kTaskManagerTabs`, `BWebKitDiagnostics()` names the engine's other
   pages, `McpSummitTeams()` the processes.
+- Mac: [Window → Task Manager](apple.md) and Shift-Escape.
+  `apple/SummitTasks.mm` reads the bundled WebKit's processes and macOS
+  resident memory and CPU counters. `TaskManager.swift` shows the shared
+  rows and rechecks the process and tabs before an action. `BusyTabs.swift`
+  monitors background processes across windows. The Mac app does not
+  implement the MCP tool.
 - Windows: `windows/TaskManager.cpp` (rows and window, **⋯ → More tools → Task manager**, #948) and `windows/Processes.cpp`: Summit and
   every process it and they started.
 - Linux: `linux/common/TaskManager.cpp` (rows, actions, the MCP tool) and

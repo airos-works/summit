@@ -817,6 +817,13 @@ public:
         : fOptions(options)
         , fWritten(written)
     {
+        if (options.systemWebKit) {
+            fOptions.hostTable = false;
+            fOptions.tokenTable = false;
+            fOptions.aggressiveByLookup = false;
+            fOptions.resources = nullptr;
+            fOptions.partBlocks = std::min<size_t>(options.partBlocks, 25000);
+        }
     }
     void CollectBadfilters(std::string_view text);
     void AddList(std::string_view text, bool trusted);
@@ -1444,7 +1451,7 @@ void Converter::AddNetwork(std::string_view line)
     if (rule.csp) {
         // A Content-Security-Policy header for the documents it matches,
         // in a list of its own (summit-csp).
-        if (rule.page || rule.hidePage || rule.genericHidePage || rule.genericBlockPage || !rule.redirect.empty()) {
+        if (fOptions.systemWebKit || rule.page || rule.hidePage || rule.genericHidePage || rule.genericBlockPage || !rule.redirect.empty()) {
             Unsupported("csp");
             return;
         }
@@ -1525,6 +1532,15 @@ void Converter::AddNetwork(std::string_view line)
         return;
     }
 
+    if (fOptions.systemWebKit) {
+        if (rule.noRedirect)
+            return; // No stand-ins to cancel.
+        if (!rule.exception && fOptions.level == Level::Standard) {
+            if (rule.thirdParty == false)
+                return;
+            rule.thirdParty = true;
+        }
+    }
     if (rule.noRedirect) {
         // Cancels what came before (stand-ins and blocks) for these
         // requests, then blocks them again: after the stand-ins.
@@ -1703,6 +1719,10 @@ void Converter::AddProcedural(std::string_view domains, std::string_view selecto
     }
     if (selector.size() > kMaxSelector) {
         Invalid();
+        return;
+    }
+    if (fOptions.systemWebKit) {
+        Unsupported("procedural");
         return;
     }
     if (auto style = PlainStyle(selector)) {
@@ -2033,7 +2053,8 @@ Converted Converter::Finish(bool keepAlone)
             if (!rule.everywhere)
                 exclude = rule.exclude;
             exclude.insert(unhidden.begin(), unhidden.end());
-            const std::string_view token = LeadingToken(selector);
+            const bool hideAll = fOptions.systemWebKit && (fOptions.genericHiding || fOptions.level == Level::Aggressive);
+            const std::string_view token = hideAll ? std::string_view() : LeadingToken(selector);
             auto& sameEverywhere = token.empty() ? universal : keyedUniversal;
             auto& someSites = token.empty() ? genericExcept : keyedExcept;
             // Class and id selectors are only looked up (the "summit:generic"
@@ -2043,7 +2064,7 @@ Converted Converter::Finish(bool keepAlone)
             // of a page (a style sheet added or removed) a few milliseconds
             // slower (#337), and Aggressive's 13 000 cost the POCO three
             // times Standard's style work.
-            if (token.empty() || (!fOptions.genericHiding && !fOptions.aggressiveByLookup)) {
+            if (token.empty() || (!fOptions.systemWebKit && !fOptions.genericHiding && !fOptions.aggressiveByLookup)) {
                 if (exclude.empty())
                     sameEverywhere.push_back("{\"trigger\":{\"url-filter\":\".*\"}" + action);
                 else {
@@ -2052,7 +2073,7 @@ Converted Converter::Finish(bool keepAlone)
                     someSites.push_back(trigger + "}" + action);
                 }
             }
-            if (!token.empty()) {
+            if (!fOptions.systemWebKit && !token.empty()) {
                 if (!keyed.empty())
                     keyed += '\n';
                 keyed += token;

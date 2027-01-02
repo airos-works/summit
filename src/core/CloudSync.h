@@ -141,7 +141,7 @@ struct Stores {
     // call the service. The category is offered only with this set.
     std::function<std::vector<SyncedTab>()> openTabs;
     // What other devices call this one until the user renames it, and
-    // "airos", "haiku", "linux", "windows" or "android".
+    // "airos", "haiku", "linux", "windows", "android", "macos", "ios" or "ipados".
     std::string deviceName, platform;
 };
 

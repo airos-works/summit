@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Waiting for video</title>
+<video muted playsinline loop></video>
+<script>
+// Only our silent red test pattern. Exercise WebKit's legacy HLS Clear Key
+// integration, including a local license exchange and an actual decoded frame.
+const video = document.querySelector("video");
+const fail = e => { document.title = String(e); };
+window.onerror = fail;
+window.onunhandledrejection = e => fail(e.reason);
+video.onerror = () => fail(video.error.message || "Media error " + video.error.code);
+let session, added = false, frames = 0;
+function observeFrame() {
+    video.loop = false;
+    ++frames;
+    video.requestVideoFrameCallback(observeFrame);
+}
+video.requestVideoFrameCallback(observeFrame);
+video.addEventListener("webkitneedkey", event => {
+    document.title = "Requesting test key";
+    video.webkitSetMediaKeys(new WebKitMediaKeys("org.w3c.clearkey"));
+    session = video.webkitKeys.createSession("application/x-mpegurl", event.initData);
+    session.addEventListener("webkitkeyadded", () => { added = true; video.play().catch(fail); });
+    session.addEventListener("webkitkeyerror", () => fail("Key error"));
+    session.addEventListener("webkitkeymessage", async message => {
+        const id = new TextDecoder().decode(message.message);
+        const license = await fetch("/license/" + encodeURIComponent(id));
+        if (!license.ok) throw Error("License request failed");
+        session.update(new Uint8Array(await license.arrayBuffer()));
+        document.title = "Test key supplied";
+    });
+});
+video.onended = () => {
+    if (added && frames > 0 && video.videoWidth === 160 && video.videoHeight === 90 && video.currentTime > 0.8)
+        document.title = "Encrypted playback verified";
+    else fail(`Incomplete video, key added ${added}, ${frames} frames, time ${video.currentTime}`);
+};
+video.src = "/red.m3u8";
+video.play().catch(fail);
+</script>

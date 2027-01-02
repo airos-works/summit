@@ -1352,6 +1352,13 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 std::erase_if(profile.containerRules, [&](const ContainerRule& rule) { return rule.host == host; });
                 profile.containerRules.push_back({ host, static_cast<uint32_t>(container), std::move(name) });
             }
+        if (auto sources = j.find("spaceContainerSources"); sources != j.end() && sources->is_object()) {
+            SpaceContainerSources choices;
+            for (const auto& [id, source] : sources->items())
+                if (profile.spaces.contains(id) && source.is_string() && source.get_ref<const std::string&>().size() <= kMaxSpaceID)
+                    choices[id] = source.get<std::string>();
+            profile.spaceContainerSources = ValidSpaceContainerSources(profile.spaces, profile.spaceContainers, choices);
+        }
         if (auto temporary = j.find("temporaryContainers"); temporary != j.end() && temporary->is_array() && temporary->size() <= 1000)
             for (const auto& item : *temporary)
                 if (item.is_number_unsigned() && item.get<uint64_t>() && item.get<uint64_t>() <= UINT32_MAX)
@@ -2850,6 +2857,7 @@ std::string Profile::Serialize(uint64_t count) const
                 }
                 return rules;
             }()},
+            {"spaceContainerSources", ValidSpaceContainerSources(spaces, spaceContainers, spaceContainerSources)},
             {"temporaryContainers", temporaryContainers}, {"newTabContainer", newTabContainer},
             // Only what a site has chosen: a site without choices is not listed.
             {"siteShields", [&] {

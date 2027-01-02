@@ -55,6 +55,33 @@ bool ValidSpaceColor(const std::string& color)
     return std::find(std::begin(kColors), std::end(kColors), color) != std::end(kColors);
 }
 
+SpaceContainerSources ValidSpaceContainerSources(const SpaceMap& spaces, const SpaceContainers& owners,
+    const SpaceContainerSources& sources)
+{
+    SpaceContainerSources valid;
+    for (const auto& [id, source] : sources) {
+        if (!spaces.contains(id) || id == source) continue;
+        if (source.empty()) {
+            if (owners.contains(id)) valid[id] = {};
+        } else if (spaces.contains(source) && owners.contains(source) && owners.at(source))
+            valid[id] = source;
+    }
+    return valid;
+}
+
+SpaceContainers NewTabContainers(const SpaceMap& spaces, const SpaceContainers& owners, const SpaceContainerSources& sources)
+{
+    SpaceContainers result;
+    for (const auto& [id, container] : owners)
+        if (spaces.contains(id) && container) result[id] = container;
+    // Always look up the actual owner. Reciprocal choices never form a loop.
+    for (const auto& [id, source] : ValidSpaceContainerSources(spaces, owners, sources)) {
+        if (source.empty()) result.erase(id);
+        else result[id] = owners.at(source);
+    }
+    return result;
+}
+
 std::vector<SpaceEntry> OrderedSpaces(const SpaceMap& spaces, const SpaceContainers& containers)
 {
     std::vector<SpaceEntry> list;
@@ -107,6 +134,25 @@ std::string NeighbourSpace(const std::vector<SpaceEntry>& spaces, const std::str
     while (index < spaces.size() && spaces[index].id != current.id) ++index;
     const size_t count = spaces.size();
     return spaces[(index + count + (direction < 0 ? count - 1 : 1)) % count].id;
+}
+
+int64_t PreferredSpaceTab(const std::vector<SpaceCandidate>& tabs)
+{
+    const SpaceCandidate* best = nullptr;
+    for (const auto& tab : tabs) {
+        if (!best || (best->shared && !tab.shared)
+            || (best->shared == tab.shared && tab.selectionOrder > best->selectionOrder))
+            best = &tab;
+    }
+    return best ? best->id : 0;
+}
+
+std::string UnusedSpaceColor(const SpaceMap& spaces)
+{
+    for (const char* name : {"blue", "green", "purple", "orange", "red", "cyan", "pink", "yellow", "grey"})
+        if (std::none_of(spaces.begin(), spaces.end(), [&](const auto& entry) { return entry.second.color == name; }))
+            return name;
+    return {};
 }
 
 std::string AddSpace(SpaceMap& spaces, const std::string& name, const std::string& color, const std::string& icon,

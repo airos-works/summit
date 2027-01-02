@@ -8,7 +8,7 @@ namespace summit::pageselection {
 
 // Where: the frame, then the field or the range that is selected in it.
 #define SUMMIT_FIND_SELECTION R"js(
-const find = () => {
+const find = (reading = false) => {
   let win = window;
   for (;;) {
     let at = win.document.activeElement;
@@ -17,9 +17,11 @@ const find = () => {
       let inner = null;
       try { inner = at.contentDocument && at.contentWindow; } catch (error) { }
       if (inner) { win = inner; continue; }
+      if (reading) return { blocked: true };
     }
     if (at && /^(input|textarea)$/i.test(at.localName)) {
-      if (at.type === 'password' || /(current|new)-password|one-time-code/i.test(at.getAttribute('autocomplete') || '')) return null;
+      if (at.type === 'password' || /(current|new)-password|one-time-code/i.test(at.getAttribute('autocomplete') || ''))
+        return reading ? { blocked: true } : null;
       let start = null, end = null;
       try { start = at.selectionStart; end = at.selectionEnd; } catch (error) { }
       if (typeof start === 'number' && end > start) return { win, field: at, text: at.value.slice(start, end) };
@@ -42,6 +44,46 @@ const find = () => {
 const char* const kSelectionForFindScript = "(() => {" SUMMIT_FIND_SELECTION R"js(
 const found = find();
 return found ? found.text.slice(0, 4000) : '';
+})())js";
+
+const char* const kReadAloudScript = "(() => {" SUMMIT_FIND_SELECTION R"js(
+const found = find(true);
+const empty = { text: '', language: '', selected: false };
+if (found?.blocked) return empty;
+const doc = (found?.win || window).document;
+const result = (text, at, selected) => {
+  // Keep the air/OS limit without handing the speaker half a surrogate pair.
+  text = text.slice(0, 100000).replace(/[\uD800-\uDBFF]$/, '');
+  const language = at?.closest('[lang]')?.getAttribute('lang') || doc.documentElement?.lang || '';
+  return { text, language: language.slice(0, 100), selected };
+};
+if (found) {
+  const node = found.field || found.selection?.anchorNode;
+  const at = node?.nodeType === 1 ? node : node?.parentElement;
+  const security = at && found.win.getComputedStyle(at).webkitTextSecurity;
+  if (security && security !== 'none') return empty;
+  const text = found.text.trim();
+  if (text) return result(text, at, true);
+  if (found.field) return empty;
+}
+// Avoid falling back to hidden text (innerText on a hidden root returns
+// textContent) and never read form values as part of the page.
+const visible = el => el.getClientRects().length && window.getComputedStyle(el).visibility === 'visible';
+const root = Array.from(doc.querySelectorAll('article,main,[role=main]')).find(visible) || doc.body;
+if (!root || !visible(root)) return empty;
+const walker = doc.createTreeWalker(root, 4);
+let text = '', previous = null;
+for (let node, n = 0; n < 50000 && text.length < 100000 && (node = walker.nextNode()); ++n) {
+  const at = node.parentElement;
+  if (!at || at.closest('script,style,noscript,template,input,textarea,select,[contenteditable],[hidden],[aria-hidden=true]')) continue;
+  const style = window.getComputedStyle(at);
+  if (style.visibility !== 'visible' || (style.webkitTextSecurity && style.webkitTextSecurity !== 'none')) continue;
+  if (!at.getClientRects().length && style.display !== 'contents') continue;
+  if (previous && previous !== at) text += ' ';
+  text += node.data.slice(0, 100000 - text.length);
+  previous = at;
+}
+return result(text.trim(), root, false);
 })())js";
 
 const char* const kJumpToSelectionScript = "(() => {" SUMMIT_FIND_SELECTION R"js(

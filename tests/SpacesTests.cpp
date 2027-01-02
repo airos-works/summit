@@ -25,6 +25,17 @@ int main()
     Check(list.size() == 1 && list[0].id.empty() && list[0].space.name == kDefaultSpaceName, "default space");
     Check(TabInSpace(list, "", "", false, 0) && TabInSpace(list, "gone", "other", false, 7), "everything in the only space");
     Check(NeighbourSpace(list, "", 1).empty(), "one space: no neighbour");
+    Check(!PreferredSpaceTab({}), "empty space needs a new tab");
+    Check(PreferredSpaceTab({{7, 0, false}, {2, 0, false}}) == 7, "first when no tab has been selected");
+    Check(PreferredSpaceTab({{7, 5, false}, {2, 9, false}, {3, 10, true}}) == 2, "last selected local tab before favourites");
+    Check(PreferredSpaceTab({{7, 5, true}, {2, 9, true}}) == 2, "most recent shared tab as fallback");
+    SpaceMap palette;
+    for (unsigned i = 0; i < 9; ++i) {
+        auto color = UnusedSpaceColor(palette);
+        Check(ValidSpaceColor(color) && !palette.contains(color), "a different colour on creation");
+        palette[color].color = color;
+    }
+    Check(UnusedSpaceColor(palette).empty(), "no tint when all colours are in use");
 
     // The first space added makes Home real first, so open tabs stay in it.
     std::string home;
@@ -103,6 +114,13 @@ int main()
     const auto office = AddSpace(profile.spaces, "Office", "cyan", "", &first);
     profile.spaceContainers[office] = 4;
     profile.spaceContainers["gone"] = 2;
+    profile.spaceContainerSources = {{first, office}, {office, ""}, {"gone", office}};
+    const auto targets = NewTabContainers(profile.spaces, profile.spaceContainers, profile.spaceContainerSources);
+    Check(targets == SpaceContainers{{first, 4}}, "choose another store while its own space opts out");
+    Check(NewTabContainers(profile.spaces, {{first, 1}, {office, 4}}, {{first, office}, {office, first}})
+        == SpaceContainers{{first, 4}, {office, 1}}, "choices are direct, never chained");
+    Check(NewTabContainers(profile.spaces, profile.spaceContainers, {{first, "gone"}})
+        == SpaceContainers{{office, 4}}, "removed stores cannot receive new tabs");
     profile.compactMode = true;
     WindowSession window;
     window.tabs = { { "https://a.test/", "A" }, { "https://b.test/", "B" } };
@@ -119,6 +137,10 @@ int main()
     auto read = Profile::FromJSON(json, error);
     Check(error.empty(), "profile reads");
     Check(read.spaces == profile.spaces && read.spaceContainers.size() == 1 && read.spaceContainers.at(office) == 4, "spaces kept, bad ids dropped");
+    Check(read.spaceContainerSources == SpaceContainerSources{{first, office}, {office, ""}}, "local container choices kept");
+    auto damaged = json;
+    damaged["spaceContainerSources"] = {{first, 23}, {office, "gone"}};
+    Check(Profile::FromJSON(damaged, error).spaceContainerSources.empty(), "invalid container choices ignored");
     Check(read.compactMode, "compact mode kept");
     Check(read.windows.size() == 1 && read.windows[0].tabSpaces == window.tabSpaces && read.windows[0].space == office, "session spaces kept");
     Check(read.windows[0].focus && !read.windows[0].compact, "session modes kept");

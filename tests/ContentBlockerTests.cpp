@@ -208,6 +208,23 @@ int main(int argc, char** argv)
     Expect(!ParseLevel("strong"), "unknown level");
     Expect(std::string(LevelName(Level::Aggressive)) == "aggressive", "level name");
 
+    {
+        Options options = WithResources();
+        options.systemWebKit = true;
+        const auto converted = Convert({ "||ads.test^\n||first.test^$first-party\n@@||ads.test/allow\n"
+            "example.org##.ad\n##.generic\nexample.org##+js(set, a, b)\nexample.org##.ad:style(color:red)" }, options);
+        Expect(converted.network.size() == 1, "system WebKit network list");
+        const auto network = json::parse(converted.network.front().json);
+        Expect(network.size() == 2 && Matches(network[0], "https://ads.test/path")
+            && network[0]["trigger"]["load-type"] == json::array({ "third-party" })
+            && network[1]["action"]["type"] == "ignore-previous-rules", "ordinary third-party block and exception");
+        Expect(converted.hiding.rules == 1 && converted.hiding.json.find("css-display-none") != std::string::npos
+            && !converted.aggressive.rules, "system WebKit site selectors without Summit notifications");
+        options.genericHiding = true;
+        Expect(Convert({ "##.generic" }, options).hiding.json.find("css-display-none") != std::string::npos,
+            "system WebKit cookie notice rules");
+    }
+
     // ||host^: the host and its subdomains, any scheme and port.
     ExpectMatch("||doubleclick.net^", "https://doubleclick.net/x", true);
     ExpectMatch("||doubleclick.net^", "https://ad.doubleclick.net/x", true);

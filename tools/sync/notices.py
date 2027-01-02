@@ -5,8 +5,14 @@ from pathlib import Path
 import subprocess
 import sys
 
-go, helper, destination, commit = sys.argv[1:]
-modules = subprocess.check_output([go, "version", "-m", helper], text=True)
+go, helper, destination, commit, *sources = sys.argv[1:]
+if sources:
+    deps = subprocess.check_output([go, "list", "-mod=vendor", "-tags", "noselfupdate", "-deps",
+                                    "-f", "{{with .Module}}{{.Path}}\t{{.Version}}{{end}}", *sources], text=True)
+    version = subprocess.check_output([go, "env", "GOVERSION"], text=True).strip()
+    modules = version + "\n" + "\n".join("\tdep\t" + s for s in sorted(set(deps.splitlines())) if s)
+else:
+    modules = subprocess.check_output([go, "version", "-m", helper], text=True)
 notices = {}
 
 

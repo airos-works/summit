@@ -1,0 +1,1923 @@
+diff --git a/Configurations/CommonBase.xcconfig b/Configurations/CommonBase.xcconfig
+index 56acac116..80e4684b4 100644
+--- a/Configurations/CommonBase.xcconfig
++++ b/Configurations/CommonBase.xcconfig
+@@ -55,7 +55,7 @@ WK_ENGINEERING_BUILD_Debug = 1;
+ WK_ENGINEERING_BUILD_Release = 1;
+ WK_ENGINEERING_BUILD_Production = 0;
+ 
+-WK_GCC_PREPROCESSOR_DEFINITIONS = $(WK_GCC_PREPROCESSOR_DEFINITIONS_$(USE_INTERNAL_SDK)) ENGINEERING_BUILD=$(WK_ENGINEERING_BUILD) $(WK_PRESERVE_MOST_DEFINES) PAS_BMALLOC=1;
++WK_GCC_PREPROCESSOR_DEFINITIONS = $(WK_GCC_PREPROCESSOR_DEFINITIONS_$(USE_INTERNAL_SDK)) ENGINEERING_BUILD=$(WK_ENGINEERING_BUILD) $(WK_PRESERVE_MOST_DEFINES) PAS_BMALLOC=1 USE_SUMMIT=1;
+ WK_GCC_PREPROCESSOR_DEFINITIONS_YES = $(WK_OS_UNFAIR_LOCK_INLINE_CFLAGS) __ASSERT_MACROS_DEFINE_VERSIONS_WITHOUT_UNDERSCORES=0;
+ GCC_PREPROCESSOR_DEFINITIONS = $(inherited) $(WK_GCC_PREPROCESSOR_DEFINITIONS);
+ 
+diff --git a/Source/WebKit/UIProcess/API/Cocoa/WKWebView.mm b/Source/WebKit/UIProcess/API/Cocoa/WKWebView.mm
+index 62da57f50..119044349 100644
+--- a/Source/WebKit/UIProcess/API/Cocoa/WKWebView.mm
++++ b/Source/WebKit/UIProcess/API/Cocoa/WKWebView.mm
+@@ -374,6 +374,13 @@ RetainPtr<NSError> nsErrorFromExceptionDetails(const std::optional<WebCore::Exce
+ 
+ @implementation WKWebView
+ 
++#if USE(SUMMIT)
+++ (NSString *)summitEngineIdentity
++{
++    return @"SUMMIT_ENGINE_ID";
++}
++#endif
++
+ WK_OBJECT_DISABLE_DISABLE_KVC_IVAR_ACCESS;
+ 
+ #if ENABLE(WEB_AUTHN)
+diff --git a/Source/WTF/Scripts/generate-unified-source-bundles.py b/Source/WTF/Scripts/generate-unified-source-bundles.py
+--- a/Source/WTF/Scripts/generate-unified-source-bundles.py
++++ b/Source/WTF/Scripts/generate-unified-source-bundles.py
+@@ -170,7 +170,9 @@
+         return "{}UnifiedSource{}{}".format(self._args.bundle_filename_prefix, id_str, self.suffix)
+ 
+     def flush(self) -> None:
+-        if self.empty_count != self.file_count:
++        # Xcode has a fixed set of translation units. Emit its empty padding
++        # files too, so flush_to_max always advances the bundle count.
++        if self.max_count is not None or self.empty_count != self.file_count:
+             self.bundle_count += 1
+             bundle_file = self.bundle_file_name()
+             self._generated_sources.append(str(self._args.unified_source_output_path / bundle_file))
+@@ -229,7 +231,7 @@
+     if not bundle:
+         log(args, "No bundle for {} files, building {} standalone".format(source_file.bundle_manager_key, source_file.path))
+         generated_sources.append(str(source_file))
+-    elif not (source_file.unifiable or source_file.derived):
++    elif not source_file.unifiable and (not source_file.derived or bundle.max_count is not None):
+         log(args, "Not allowed to unify {}, building standalone".format(source_file.path))
+         generated_sources.append(str(source_file))
+     else:
+diff --git a/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp b/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp
+--- a/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp
++++ b/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp
+@@ -6006,7 +6006,7 @@
+ // Resolve a non-local name after evaluation of the key, but before GetV,
+ // IteratorStepValue or copying rest properties. A getter or default value
+ // can change which environment owns the name (for example under "with").
+-static RegisterID* resolveDestructuringBinding(BytecodeGenerator& generator, DestructuringPatternNode* pattern, RegisterID* destination = nullptr)
++static RefPtr<RegisterID> resolveDestructuringBinding(BytecodeGenerator& generator, DestructuringPatternNode* pattern, RegisterID* destination = nullptr)
+ {
+     if (!pattern)
+         return nullptr;
+@@ -6028,7 +6028,7 @@
+     RefPtr<RegisterID> scope = generator.emitResolveScope(destination, variable);
+     if (generator.ecmaMode().isStrict() && pattern->isAssignmentElementNode())
+         preserveStrictAssignmentReference(generator, scope.get(), name);
+-    return scope.get();
++    return scope;
+ }
+ 
+ static void bindResolvedTarget(BytecodeGenerator& generator, DestructuringPatternNode* pattern, RegisterID* value, RegisterID* scope)
+diff --git a/Source/JavaScriptCore/wasm/WasmStreamingCompiler.cpp b/Source/JavaScriptCore/wasm/WasmStreamingCompiler.cpp
+--- a/Source/JavaScriptCore/wasm/WasmStreamingCompiler.cpp
++++ b/Source/JavaScriptCore/wasm/WasmStreamingCompiler.cpp
+@@ -39,7 +39,7 @@
+ #include "WebAssemblyCompileOptions.h"
+ #if USE(SUMMIT)
+ #include <cstdlib>
+-#include <cstring>
++#include <string_view>
+ #endif
+ 
+ #if ENABLE(WEBASSEMBLY)
+@@ -114,7 +114,7 @@
+     // plan per function.
+     static const bool batching = [] {
+         const char* value = getenv("SUMMIT_WASM_STREAMING_BATCH");
+-        return !value || strcmp(value, "0");
++        return !value || std::string_view(value) != "0";
+     }();
+     if (batching) {
+         static constexpr unsigned maximumFunctions = 256;
+diff --git a/Source/JavaScriptCore/runtime/JSModuleLoader.cpp b/Source/JavaScriptCore/runtime/JSModuleLoader.cpp
+--- a/Source/JavaScriptCore/runtime/JSModuleLoader.cpp
++++ b/Source/JavaScriptCore/runtime/JSModuleLoader.cpp
+@@ -53,7 +53,7 @@
+ #if USE(SUMMIT)
+ #include "CodeCache.h"
+ #include <cstdlib>
+-#include <cstring>
++#include <string_view>
+ #endif
+ 
+ namespace JSC {
+@@ -1122,7 +1122,7 @@
+ {
+     static const bool enabled = [] {
+         const char* value = getenv("SUMMIT_MODULE_ANALYSIS_CACHE");
+-        return !value || strcmp(value, "0");
++        return !value || std::string_view(value) != "0";
+     }();
+     if (!enabled || sourceCode.provider()->sourceType() != SourceProviderSourceType::Module)
+         return nullptr;
+diff --git a/Source/JavaScriptCore/runtime/IntlObject.cpp b/Source/JavaScriptCore/runtime/IntlObject.cpp
+--- a/Source/JavaScriptCore/runtime/IntlObject.cpp
++++ b/Source/JavaScriptCore/runtime/IntlObject.cpp
+@@ -28,6 +28,9 @@
+ 
+ #include "config.h"
+ #include "IntlObject.h"
++#if USE(SUMMIT)
++#include <string_view>
++#endif
+ 
+ #include "Error.h"
+ #include "FunctionPrototype.h"
+@@ -339,7 +342,7 @@
+     if (!equalLettersIgnoringASCIICase(StringView { std::span { value }.first<3>() }, "yes"_s))
+         return false;
+     auto* mapped = uloc_toUnicodeLocaleType(legacyKey, "yes");
+-    return !mapped || strcmp(mapped, "true");
++    return !mapped || std::string_view(mapped) != "true";
+ }
+ #endif
+ 
+diff --git a/Source/WebCore/Configurations/Base.xcconfig b/Source/WebCore/Configurations/Base.xcconfig
+--- a/Source/WebCore/Configurations/Base.xcconfig
++++ b/Source/WebCore/Configurations/Base.xcconfig
+@@ -87,7 +87,7 @@
+ GCC_WARN_UNINITIALIZED_AUTOS = YES;
+ GCC_WARN_UNUSED_FUNCTION = YES;
+ GCC_WARN_UNUSED_VARIABLE = YES;
+-WARNING_CFLAGS = $(inherited) -Wcast-qual -Wchar-subscripts -Wextra-tokens -Winit-self -Wmissing-noreturn -Wpacked -Wpointer-arith -Wredundant-decls -Wwrite-strings -Wexit-time-destructors -Wglobal-constructors -Wtautological-compare -Wimplicit-fallthrough -Wvla -Wno-unknown-warning-option -Wliteral-conversion -Wno-profile-instr-out-of-date -Wno-profile-instr-unprofiled -Wno-backend-plugin -Wunsafe-buffer-usage;
++WARNING_CFLAGS = $(inherited) -Wcast-qual -Wchar-subscripts -Wextra-tokens -Winit-self -Wmissing-noreturn -Wpacked -Wpointer-arith -Wredundant-decls -Wwrite-strings -Wexit-time-destructors -Wglobal-constructors -Wtautological-compare -Wimplicit-fallthrough -Wvla -Wno-unknown-warning-option -Wliteral-conversion -Wno-profile-instr-out-of-date -Wno-profile-instr-unprofiled -Wno-backend-plugin -Wunsafe-buffer-usage -Wno-error=unsafe-buffer-usage -Wno-error=unsafe-buffer-usage-in-libc-call -Wno-error=missing-prototypes;
+ 
+ SUPPORTED_PLATFORMS = iphoneos iphonesimulator macosx appletvos appletvsimulator watchos watchsimulator xros xrsimulator;
+ SUPPORTS_MACCATALYST = YES;
+diff --git a/Source/WebKit/Configurations/Base.xcconfig b/Source/WebKit/Configurations/Base.xcconfig
+--- a/Source/WebKit/Configurations/Base.xcconfig
++++ b/Source/WebKit/Configurations/Base.xcconfig
+@@ -91,7 +91,7 @@
+ GCC_WARN_UNUSED_VARIABLE = YES;
+ OTHER_MIGFLAGS = -F$(BUILT_PRODUCTS_DIR);
+ PREBINDING = NO;
+-WARNING_CFLAGS = $(inherited) $(WK_FIXME_WARNING_CFLAGS) -Wcast-qual -Wchar-subscripts -Wextra-tokens -Winit-self -Wmissing-noreturn -Wpacked -Wpointer-arith -Wredundant-decls -Wwrite-strings -Wexit-time-destructors -Wglobal-constructors -Wtautological-compare -Wimplicit-fallthrough -Wvla -Wliteral-conversion -Wno-profile-instr-out-of-date -Wno-profile-instr-unprofiled -Wno-backend-plugin -Wunsafe-buffer-usage -Wno-unknown-warning-option -Wno-missing-field-initializers -Wno-nullability-completeness;
++WARNING_CFLAGS = $(inherited) $(WK_FIXME_WARNING_CFLAGS) -Wcast-qual -Wchar-subscripts -Wextra-tokens -Winit-self -Wmissing-noreturn -Wpacked -Wpointer-arith -Wredundant-decls -Wwrite-strings -Wexit-time-destructors -Wglobal-constructors -Wtautological-compare -Wimplicit-fallthrough -Wvla -Wliteral-conversion -Wno-profile-instr-out-of-date -Wno-profile-instr-unprofiled -Wno-backend-plugin -Wunsafe-buffer-usage -Wno-error=unsafe-buffer-usage -Wno-error=unsafe-buffer-usage-in-libc-call -Wno-error=missing-prototypes -Wno-unknown-warning-option -Wno-missing-field-initializers -Wno-nullability-completeness;
+ 
+ // Remove WK_FIXME_WARNING_CFLAGS once all warnings are fixed.
+ WK_FIXME_WARNING_CFLAGS = -Wno-unused-parameter;
+diff --git a/Source/JavaScriptCore/Configurations/Base.xcconfig b/Source/JavaScriptCore/Configurations/Base.xcconfig
+--- a/Source/JavaScriptCore/Configurations/Base.xcconfig
++++ b/Source/JavaScriptCore/Configurations/Base.xcconfig
+@@ -92,7 +92,7 @@
+ GCC_WARN_UNUSED_VARIABLE = YES;
+ CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+ PREBINDING = NO;
+-WARNING_CFLAGS = $(inherited) -Wcast-qual -Wchar-subscripts -Wextra-tokens -Winit-self -Wmissing-noreturn -Wpacked -Wpointer-arith -Wredundant-decls -Wwrite-strings -Wexit-time-destructors -Wglobal-constructors -Wtautological-compare -Wimplicit-fallthrough -Wvla -Wliteral-conversion -Wno-profile-instr-out-of-date -Wno-profile-instr-unprofiled -Wno-backend-plugin -Wunsafe-buffer-usage -Wno-unknown-warning-option -Wunused-template;
++WARNING_CFLAGS = $(inherited) -Wcast-qual -Wchar-subscripts -Wextra-tokens -Winit-self -Wmissing-noreturn -Wpacked -Wpointer-arith -Wredundant-decls -Wwrite-strings -Wexit-time-destructors -Wglobal-constructors -Wtautological-compare -Wimplicit-fallthrough -Wvla -Wliteral-conversion -Wno-profile-instr-out-of-date -Wno-profile-instr-unprofiled -Wno-backend-plugin -Wunsafe-buffer-usage -Wno-error=unsafe-buffer-usage-in-libc-call -Wno-unknown-warning-option -Wunused-template;
+ 
+ HEADER_SEARCH_PATHS = $(SRCROOT) "$(BUILT_PRODUCTS_DIR)$(WK_LIBRARY_HEADERS_FOLDER_PATH)" $(HEADER_SEARCH_PATHS);
+ LIBRARY_SEARCH_PATHS = $(SDK_DIR)$(WK_LIBRARY_INSTALL_PATH) $(inherited);
+diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
+--- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
++++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
+@@ -501,7 +501,7 @@
+     void mayReachCallServerSummit(const URL&, WebPageProxyIdentifier, WebCore::FrameIdentifier, IPC::Untrusted<WebCore::ClientOrigin>&&, WebCore::IPAddressSpace, bool localNetworkAllowed, bool loopbackNetworkAllowed, CompletionHandler<void(bool)>&&);
+ #endif
+     void createSocketChannel(const WebCore::ResourceRequest&, const String& protocol, WebCore::WebSocketIdentifier, WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, IPC::Untrusted<WebCore::ClientOrigin>&&, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker, const WebCore::FetchingWorkerIdentifier&, WebCore::IPAddressSpace clientAddressSpace, bool localNetworkAllowedByPermissionsPolicy, bool loopbackNetworkAllowedByPermissionsPolicy);
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && USE(UNIX_DOMAIN_SOCKETS)
+     void openBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain>&&, const String& name, CompletionHandler<void(UnixFileDescriptor&&)>&&);
+     void writeBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain>&&, const String& name, uint64_t replacing, WebCore::SharedMemory::Handle&&);
+     bool bytecodeCacheSiteAllowedSummit(const WebCore::RegistrableDomain&) const;
+diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
+--- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
++++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
+@@ -212,7 +212,7 @@
+ #endif
+ #endif
+ 
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && USE(UNIX_DOMAIN_SOCKETS)
+     // Compiled scripts kept between visits (SummitBytecodeCache.cpp, summit#461).
+     OpenBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain> site, String name) -> (UnixFileDescriptor file) Synchronous
+     WriteBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain> site, String name, uint64_t replacing, WebCore::SharedMemory::Handle data)
+diff --git a/Source/WebKit/WebProcess/WebProcess.cpp b/Source/WebKit/WebProcess/WebProcess.cpp
+--- a/Source/WebKit/WebProcess/WebProcess.cpp
++++ b/Source/WebKit/WebProcess/WebProcess.cpp
+@@ -26,7 +26,7 @@
+ #include "config.h"
+ #include "WebProcess.h"
+ 
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && USE(UNIX_DOMAIN_SOCKETS)
+ #include "SummitBytecodeCache.h"
+ #endif
+ #if USE(SUMMIT_DIAGNOSTICS)
+@@ -904,7 +904,7 @@
+ 
+     m_isPrintProcess = parameters.isPrintProcess;
+ 
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && USE(UNIX_DOMAIN_SOCKETS)
+     SummitBytecodeCache::installInWebProcess();
+ #endif
+ 
+diff --git a/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewPrototypeFunctions.h b/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewPrototypeFunctions.h
+--- a/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewPrototypeFunctions.h
++++ b/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewPrototypeFunctions.h
+@@ -1120,7 +1120,7 @@
+                 value = ViewClass::Adaptor::toJSValue(globalObject, from[index]);
+                 RETURN_IF_EXCEPTION(scope, { });
+             }
+-            result->putByIndexInline(globalObject, index, value, true);
++            result->putByIndexInline(globalObject, static_cast<uint64_t>(index), value, true);
+             RETURN_IF_EXCEPTION(scope, { });
+         }
+         return JSValue::encode(result);
+diff --git a/Source/JavaScriptCore/runtime/IntlLocaleCanonicalizer.cpp b/Source/JavaScriptCore/runtime/IntlLocaleCanonicalizer.cpp
+--- a/Source/JavaScriptCore/runtime/IntlLocaleCanonicalizer.cpp
++++ b/Source/JavaScriptCore/runtime/IntlLocaleCanonicalizer.cpp
+@@ -2,24 +2,31 @@
+ 
+ #if USE(SUMMIT)
+ 
+-// ICU only exposes CLDR alias replacement via its C++ Locale API. Keep
+-// these headers out of the unified sources and WebKit's prefix header.
+-#undef U_SHOW_CPLUSPLUS_API
+-#define U_SHOW_CPLUSPLUS_API 1
+-#undef U_SHOW_CPLUSPLUS_HEADER_API
+-#define U_SHOW_CPLUSPLUS_HEADER_API 1
+-#include <unicode/locid.h>
++// WebKit's vendored ICU headers and the system ICU can have different
++// Locale layouts. Keep construction and field access inside libicucore.
++#include <unicode/uloc.h>
+ #include <wtf/Vector.h>
++#include <wtf/unicode/icu/ICUHelpers.h>
++
++#if !USE(APPLE_INTERNAL_SDK)
++U_CAPI int32_t U_EXPORT2 ualoc_canonicalForm(const char*, char*, int32_t, UErrorCode*) __attribute__((weak_import));
++#endif
+ 
+ namespace JSC {
+ 
++std::optional<Vector<char, 32>> canonicalizeLocaleIDWithAliases(const char*);
++
+ std::optional<Vector<char, 32>> canonicalizeLocaleIDWithAliases(const char* localeID)
+ {
+-    auto canonical = icu::Locale::createCanonical(localeID);
+-    if (canonical.isBogus())
++#if !USE(APPLE_INTERNAL_SDK)
++    // The caller falls back to uloc_canonicalize on older systems.
++    if (!ualoc_canonicalForm)
+         return std::nullopt;
+-    auto name = std::string_view { canonical.getName() };
+-    return Vector<char, 32> { std::span { name } };
++#endif
++    Vector<char, 32> name;
++    if (U_FAILURE(callBufferProducingFunction(ualoc_canonicalForm, localeID, name)))
++        return std::nullopt;
++    return name;
+ }
+ 
+ } // namespace JSC
+diff --git a/Source/WebCore/Modules/push-api/PushCrypto.cpp b/Source/WebCore/Modules/push-api/PushCrypto.cpp
+--- a/Source/WebCore/Modules/push-api/PushCrypto.cpp
++++ b/Source/WebCore/Modules/push-api/PushCrypto.cpp
+@@ -28,7 +28,7 @@
+ 
+ #include <wtf/Scope.h>
+ 
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && !PLATFORM(COCOA)
+ #include <memory>
+ #include <openssl/bn.h>
+ #include <openssl/ec.h>
+@@ -40,7 +40,7 @@
+ 
+ namespace WebCore::PushCrypto {
+ 
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && !PLATFORM(COCOA)
+ 
+ // Haiku: OpenSSL's libcrypto, which the port's Web Crypto uses too. The EC_KEY
+ // interface is deprecated in OpenSSL 3 but is what CryptoKeyECOpenSSL uses,
+diff --git a/Source/WebCore/bindings/js/CachedScriptSourceProvider.h b/Source/WebCore/bindings/js/CachedScriptSourceProvider.h
+--- a/Source/WebCore/bindings/js/CachedScriptSourceProvider.h
++++ b/Source/WebCore/bindings/js/CachedScriptSourceProvider.h
+@@ -30,7 +30,7 @@
+ #include "CachedScript.h"
+ #include "CachedScriptFetcher.h"
+ #include <JavaScriptCore/SourceProvider.h>
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && USE(UNIX_DOMAIN_SOCKETS)
+ #include "RegistrableDomain.h"
+ #endif
+ 
+@@ -43,7 +43,7 @@
+ 
+     virtual ~CachedScriptSourceProvider()
+     {
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && USE(UNIX_DOMAIN_SOCKETS)
+         discardPendingBytecodeHaiku();
+ #endif
+         protect(m_cachedScript)->removeClient(*this);
+@@ -62,7 +62,7 @@
+         SUPPRESS_UNCOUNTED_ARG m_cachedScript->withScriptConcurrently(isModuleType() ? CachedScript::ShouldDecodeAsUTF8Only::Yes : CachedScript::ShouldDecodeAsUTF8Only::No, function);
+     }
+ 
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && USE(UNIX_DOMAIN_SOCKETS)
+     // Compiled code kept on disk between visits (CachedScriptSourceProviderHaiku.cpp).
+     RefPtr<JSC::CachedBytecode> cachedBytecode() const final;
+     void cacheBytecode(const JSC::BytecodeCacheGenerator&) const final;
+@@ -71,7 +71,7 @@
+ #endif
+ 
+ private:
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && USE(UNIX_DOMAIN_SOCKETS)
+     struct PendingFunctionsHaiku;
+     struct BytecodeCacheKeyHaiku {
+         RegistrableDomain site;
+diff --git a/Source/WebCore/style/StyleScope.cpp b/Source/WebCore/style/StyleScope.cpp
+--- a/Source/WebCore/style/StyleScope.cpp
++++ b/Source/WebCore/style/StyleScope.cpp
+@@ -411,7 +411,8 @@
+ {
+     // Retain the loaded sheet, CSSOM edits and any in-flight load. Only its
+     // position in the cascade and the scope tracking the load can change.
+-    CheckedRef destination = forNode(element);
++    Scope& newScope = forNode(element);
++    CheckedRef destination = newScope;
+     removeStyleSheetCandidateNode(element);
+     destination->addStyleSheetCandidateNode(element, false);
+     if (destination.ptr() != this)
+@@ -422,7 +423,7 @@
+         if (destination.ptr() != this)
+             didRemovePendingStylesheet();
+     }
+-    return destination.get();
++    return newScope;
+ }
+ #endif
+ 
+diff --git a/Source/WebCore/workers/service/ServiceWorkerContextData.h b/Source/WebCore/workers/service/ServiceWorkerContextData.h
+--- a/Source/WebCore/workers/service/ServiceWorkerContextData.h
++++ b/Source/WebCore/workers/service/ServiceWorkerContextData.h
+@@ -68,7 +68,7 @@
+     // Fingerprinting protection (Summit #538): the noise salt of the
+     // worker's clients (their top-level site's), set by SWServer when it
+     // starts the worker, so the worker reads what its pages read.
+-    std::optional<uint64_t> noiseInjectionHashSalt;
++    std::optional<uint64_t> noiseInjectionHashSalt { std::nullopt };
+ #endif
+ 
+     using ImportedScript = ServiceWorkerImportedScript;
+diff --git a/Source/WebCore/rendering/RenderLayerBacking.cpp b/Source/WebCore/rendering/RenderLayerBacking.cpp
+--- a/Source/WebCore/rendering/RenderLayerBacking.cpp
++++ b/Source/WebCore/rendering/RenderLayerBacking.cpp
+@@ -143,7 +143,9 @@
+ #endif
+ 
+ #if USE(SUMMIT)
++#if USE(COORDINATED_GRAPHICS)
+ #include "GraphicsLayerCoordinated.h"
++#endif
+ #include "KeyframeEffectStack.h"
+ #include <cstdio>
+ #include <cstdlib>
+@@ -4341,7 +4343,7 @@
+         return value && *value && std::strcmp(value, "0");
+     }();
+     if (trace)
+-        fprintf(stderr, "summit-image composited %s %dx%d image=%p %.120s\n", *state == CompositedImageDecodeHaiku::Done ? "ready" : "wait", static_cast<int>(bitmapImage->size().width()), static_cast<int>(bitmapImage->size().height()), bitmapImage.get(), bitmapImage->sourceUTF8().data());
++        fprintf(stderr, "summit-image composited %s %dx%d image=%p %.120s\n", *state == CompositedImageDecodeHaiku::Done ? "ready" : "wait", static_cast<int>(bitmapImage->size().width()), static_cast<int>(bitmapImage->size().height()), bitmapImage.get(), bitmapImage->sourceUTF8().legacyCStringPointer());
+     if (*state == CompositedImageDecodeHaiku::Done)
+         return false;
+     *state = CompositedImageDecodeHaiku::Waiting;
+diff --git a/Source/WebCore/loader/images/bitmap/BitmapImageSource.cpp b/Source/WebCore/loader/images/bitmap/BitmapImageSource.cpp
+--- a/Source/WebCore/loader/images/bitmap/BitmapImageSource.cpp
++++ b/Source/WebCore/loader/images/bitmap/BitmapImageSource.cpp
+@@ -184,7 +184,7 @@
+         auto& counts = imageDecodeCountsHaiku().add(this, ImageDecodeCountsHaiku { }).iterator->value;
+         ++counts.releases;
+         auto imageSize = size(ImageOrientation::Orientation::None);
+-        fprintf(stderr, "summit-image release %dx%d %u KB all=%d releases=%u decodes=%u %.120s\n", imageSize.width(), imageSize.height(), decodedSize / 1024, destroyAll, counts.releases, counts.synchronousDecodes, sourceUTF8().data());
++        fprintf(stderr, "summit-image release %dx%d %u KB all=%d releases=%u decodes=%u %.120s\n", imageSize.width(), imageSize.height(), decodedSize / 1024, destroyAll, counts.releases, counts.synchronousDecodes, sourceUTF8().legacyCStringPointer());
+     }
+ #endif
+ 
+@@ -728,7 +728,7 @@
+             ++counts.synchronousDecodes;
+             auto imageSize = size(ImageOrientation::Orientation::None);
+             auto sizeForDrawing = options.sizeForDrawing().value_or(IntSize { });
+-            fprintf(stderr, "summit-image decode %dx%d %.2f ms decodes=%u releases=%u image=%p for=%dx%d sub=%d %.120s\n", imageSize.width(), imageSize.height(), (MonotonicTime::now() - decodeStart).milliseconds(), counts.synchronousDecodes, counts.releases, m_bitmapImage.get(), sizeForDrawing.width(), sizeForDrawing.height(), static_cast<int>(subsamplingLevel), sourceUTF8().data());
++            fprintf(stderr, "summit-image decode %dx%d %.2f ms decodes=%u releases=%u image=%p for=%dx%d sub=%d %.120s\n", imageSize.width(), imageSize.height(), (MonotonicTime::now() - decodeStart).milliseconds(), counts.synchronousDecodes, counts.releases, m_bitmapImage.get(), sizeForDrawing.width(), sizeForDrawing.height(), static_cast<int>(subsamplingLevel), sourceUTF8().legacyCStringPointer());
+         }
+ #endif
+         if (!result)
+diff --git a/Source/WebCore/rendering/RenderBox.cpp b/Source/WebCore/rendering/RenderBox.cpp
+--- a/Source/WebCore/rendering/RenderBox.cpp
++++ b/Source/WebCore/rendering/RenderBox.cpp
+@@ -394,7 +394,7 @@
+     static constexpr ASCIILiteral names[] = { "equal"_s, "recomposite-layer"_s, "repaint"_s, "repaint-if-text"_s, "repaint-layer"_s, "layout-out-of-flow-movement"_s, "overflow"_s, "overflow-and-out-of-flow-movement"_s, "layout"_s, "new-style"_s };
+     auto index = static_cast<unsigned>(diff.result);
+     fprintf(stderr, "Summit root style: %s %s, %s;%s\n", box.isBody() ? "body" : "html", index < std::size(names) ? names[index].characters() : "?",
+-        repaints ? "repaints the root" : "root not repainted", makeUTF8CString(changed.toString()).data());
++        repaints ? "repaints the root" : "root not repainted", makeUTF8CString(changed.toString()).legacyCStringPointer());
+ }
+ 
+ // Called by StyleChangeInvalidation before a style change of <html> or <body> that needs
+diff --git a/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp b/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
+--- a/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
++++ b/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
+@@ -333,7 +333,7 @@
+         Locker locker { summitTraceLock };
+         if (!(++summitTraceRequests % 200)) {
+             for (auto& [identifier, traced] : summitTraceEntries.get())
+-                SUMMIT_TRACE_LOG("SummitBlk %s: %u requests, %.1f us each, %u DFAs", makeUTF8CString(identifier).data(), traced.requests, traced.time.microseconds() / std::max(traced.requests, 1u), traced.dfas);
++                SUMMIT_TRACE_LOG("SummitBlk %s: %u requests, %.1f us each, %u DFAs", makeUTF8CString(identifier).legacyCStringPointer(), traced.requests, traced.time.microseconds() / std::max(traced.requests, 1u), traced.dfas);
+             summitTraceEntries->clear();
+         }
+     }
+diff --git a/Source/WebCore/platform/mediastream/RealtimeMediaSourceCenter.cpp b/Source/WebCore/platform/mediastream/RealtimeMediaSourceCenter.cpp
+--- a/Source/WebCore/platform/mediastream/RealtimeMediaSourceCenter.cpp
++++ b/Source/WebCore/platform/mediastream/RealtimeMediaSourceCenter.cpp
+@@ -87,7 +87,7 @@
+         // it cannot be recorded (no sound card any more, another program
+         // records it), the screen is shared without it, as in Chrome.
+         if (!source && isSystemAudio)
+-            WTFLogAlways("getDisplayMedia: the screen is shared without its sound: %s", makeUTF8CString(source.error.errorMessage).data());
++            WTFLogAlways("getDisplayMedia: the screen is shared without its sound: %s", makeUTF8CString(source.error.errorMessage).legacyCStringPointer());
+         else
+ #endif
+         if (!source) {
+diff --git a/Source/WebCore/rendering/RenderBlock.cpp b/Source/WebCore/rendering/RenderBlock.cpp
+--- a/Source/WebCore/rendering/RenderBlock.cpp
++++ b/Source/WebCore/rendering/RenderBlock.cpp
+@@ -800,7 +800,11 @@
+ }
+ 
+ // How the last item asked about came to keep its layout, for the verification's report.
+-static String summitLayoutReuseContext;
++static String& summitLayoutReuseContext()
++{
++    static NeverDestroyed<String> context;
++    return context.get();
++}
+ 
+ static void summitReportLayoutReuseMismatch(const RenderBlock& item, const Vector<LayoutRect>& before)
+ {
+@@ -819,7 +823,7 @@
+             auto was = index < before.size() ? before[index] : LayoutRect { };
+             WTFLogAlways("Summit layout reuse MISMATCH: item %s in %s (%s; %u boxes): box %u %s was %.2f,%.2f %.2fx%.2f is %.2f,%.2f %.2fx%.2f\n",
+                 makeUTF8CString(summitLayoutWhyDescription(item)).legacyCStringPointer(), makeUTF8CString(summitLayoutWhyDescription(*item.parent())).legacyCStringPointer(),
+-                makeUTF8CString(summitLayoutReuseContext).legacyCStringPointer(), static_cast<unsigned>(before.size()),
++                makeUTF8CString(summitLayoutReuseContext()).legacyCStringPointer(), static_cast<unsigned>(before.size()),
+                 static_cast<unsigned>(index), makeUTF8CString(summitLayoutWhyDescription(*box)).legacyCStringPointer(),
+                 was.x().toFloat(), was.y().toFloat(), was.width().toFloat(), was.height().toFloat(),
+                 rect.x().toFloat(), rect.y().toFloat(), rect.width().toFloat(), rect.height().toFloat());
+@@ -1158,7 +1162,7 @@
+     bool equivalent = summitItemLayoutInputsAreEquivalent(item, last, now);
+     if (equivalent && summitLayoutReuseVerifies()) {
+         auto size = [](std::optional<LayoutUnit> value) { return value ? value->toFloat() : -1.f; };
+-        summitLayoutReuseContext = makeString(item.selfNeedsLayout() ? "self "_s : ""_s, item.normalChildNeedsLayout() ? "child "_s : ""_s,
++        summitLayoutReuseContext() = makeString(item.selfNeedsLayout() ? "self "_s : ""_s, item.normalChildNeedsLayout() ? "child "_s : ""_s,
+             markedByContainer ? "marked "_s : ""_s, last.inputs == now ? "same"_s : "equivalent"_s,
+             " override "_s, size(last.inputs.overridingBorderBoxLogicalWidth), 'x', size(last.inputs.overridingBorderBoxLogicalHeight),
+             " -> "_s, size(now.overridingBorderBoxLogicalWidth), 'x', size(now.overridingBorderBoxLogicalHeight),
+@@ -1452,7 +1456,7 @@
+             return;
+         }
+         summitFrameRectsToVerify = summitFrameRectsInItem(*this);
+-        summitContextToVerify = summitLayoutReuseContext;
++        summitContextToVerify = summitLayoutReuseContext();
+     }
+     SummitLayoutWhyTraceScope summitLayoutWhyTraceScope(*this, summitLayoutReuseRefusal);
+ #endif
+@@ -1503,7 +1507,7 @@
+ 
+ #if USE(SUMMIT)
+     if (!summitFrameRectsToVerify.isEmpty()) {
+-        summitLayoutReuseContext = summitContextToVerify;
++        summitLayoutReuseContext() = summitContextToVerify;
+         summitReportLayoutReuseMismatch(*this, summitFrameRectsToVerify);
+     }
+     if (!summitStretchedItemsToVerify().isEmpty())
+diff --git a/Source/WebCore/platform/mediastream/cocoa/DisplayCaptureManagerCocoa.cpp b/Source/WebCore/platform/mediastream/cocoa/DisplayCaptureManagerCocoa.cpp
+--- a/Source/WebCore/platform/mediastream/cocoa/DisplayCaptureManagerCocoa.cpp
++++ b/Source/WebCore/platform/mediastream/cocoa/DisplayCaptureManagerCocoa.cpp
+@@ -78,6 +78,10 @@
+ std::optional<CaptureDevice> DisplayCaptureManagerCocoa::captureDeviceWithPersistentID(CaptureDevice::DeviceType type, const String& id)
+ {
+     switch (type) {
++#if USE(SUMMIT)
++    case CaptureDevice::DeviceType::BrowserTabAudio:
++        return std::nullopt;
++#endif
+     case CaptureDevice::DeviceType::Screen:
+         return screenCaptureDeviceWithPersistentID(id);
+         break;
+diff --git a/Source/WebCore/platform/mediastream/cocoa/DisplayCaptureSourceCocoa.cpp b/Source/WebCore/platform/mediastream/cocoa/DisplayCaptureSourceCocoa.cpp
+--- a/Source/WebCore/platform/mediastream/cocoa/DisplayCaptureSourceCocoa.cpp
++++ b/Source/WebCore/platform/mediastream/cocoa/DisplayCaptureSourceCocoa.cpp
+@@ -64,6 +64,10 @@
+ CaptureSourceOrError DisplayCaptureSourceCocoa::create(const CaptureDevice& device, MediaDeviceHashSalts&& hashSalts, const MediaConstraints* constraints, std::optional<PageIdentifier> pageIdentifier)
+ {
+     switch (device.type()) {
++#if USE(SUMMIT)
++    case CaptureDevice::DeviceType::BrowserTabAudio:
++        return CaptureSourceOrError { CaptureSourceError { "Tab audio is not a display device"_s, MediaAccessDenialReason::PermissionDenied } };
++#endif
+     case CaptureDevice::DeviceType::Screen:
+ #if HAVE(SCREEN_CAPTURE_KIT)
+         [[fallthrough]];
+diff --git a/Source/WebCore/platform/graphics/ShadowBlur.cpp b/Source/WebCore/platform/graphics/ShadowBlur.cpp
+--- a/Source/WebCore/platform/graphics/ShadowBlur.cpp
++++ b/Source/WebCore/platform/graphics/ShadowBlur.cpp
+@@ -771,7 +771,7 @@
+ #if USE_SHADOW_SCRATCH_BUFFER
+     if (shadowScratchBufferEnabled() && ScratchBuffer::lock().tryLock()) {
+         Locker locker { AdoptLock, ScratchBuffer::lock() };
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && !USE(CG)
+         // Only the template goes into the scratch buffer, and what it contains
+         // does not depend on the size of the element being shadowed. Comparing
+         // that size redrew and blurred the template again for every card of a
+diff --git a/Source/WebCore/page/LocalDOMWindow.cpp b/Source/WebCore/page/LocalDOMWindow.cpp
+--- a/Source/WebCore/page/LocalDOMWindow.cpp
++++ b/Source/WebCore/page/LocalDOMWindow.cpp
+@@ -72,6 +72,9 @@
+ #include "DocumentWindow.h"
+ #include "Editor.h"
+ #include "Element.h"
++#if USE(SUMMIT)
++#include "ElementInlines.h"
++#endif
+ #include "EventCounts.h"
+ #include "EventHandler.h"
+ #include "EventListener.h"
+diff --git a/Source/WebCore/layout/integration/flex/FlexIntegrationUtils.cpp b/Source/WebCore/layout/integration/flex/FlexIntegrationUtils.cpp
+--- a/Source/WebCore/layout/integration/flex/FlexIntegrationUtils.cpp
++++ b/Source/WebCore/layout/integration/flex/FlexIntegrationUtils.cpp
+@@ -60,7 +60,7 @@
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(FlexItemContentCache);
+ 
+ #if USE(SUMMIT)
+-static bool traceFlexWidth()
++[[maybe_unused]] static bool traceFlexWidth()
+ {
+     static bool enabled = [] {
+         const char* value = std::getenv("SUMMIT_FLEX_WIDTH_TRACE");
+diff --git a/Source/WebCore/loader/DocumentLoader.cpp b/Source/WebCore/loader/DocumentLoader.cpp
+--- a/Source/WebCore/loader/DocumentLoader.cpp
++++ b/Source/WebCore/loader/DocumentLoader.cpp
+@@ -1999,7 +1999,7 @@
+ 
+ #if ENABLE(WEB_ARCHIVE) || ENABLE(MHTML)
+ 
+-static DocumentLoader* loaderOfParentFrame(const LocalFrame* frame)
++static RefPtr<DocumentLoader> loaderOfParentFrame(const LocalFrame* frame)
+ {
+     RefPtr parent = frame ? dynamicDowncast<LocalFrame>(frame->tree().parent()) : nullptr;
+     return parent ? parent->loader().documentLoader() : nullptr;
+diff --git a/Source/WebCore/loader/FrameLoader.cpp b/Source/WebCore/loader/FrameLoader.cpp
+--- a/Source/WebCore/loader/FrameLoader.cpp
++++ b/Source/WebCore/loader/FrameLoader.cpp
+@@ -3928,19 +3928,23 @@
+ // A Tor session's web process (Summit #556): Tor Browser's Accept-Language,
+ // whatever the page's languages. Set once, before the process's first page
+ // (WebKit's WebProcess::setTorProcessSoup).
+-static NeverDestroyed<String> fingerprintingAcceptLanguageOverrideSummit;
++static String& fingerprintingAcceptLanguageOverrideSummit()
++{
++    static NeverDestroyed<String> value;
++    return value.get();
++}
+ 
+ WEBCORE_EXPORT void setFingerprintingAcceptLanguageOverrideSummit(const String&);
+ void setFingerprintingAcceptLanguageOverrideSummit(const String& value)
+ {
+     ASSERT(isMainThread());
+-    fingerprintingAcceptLanguageOverrideSummit.get() = value;
++    fingerprintingAcceptLanguageOverrideSummit() = value;
+ }
+ 
+ const String& FrameLoader::fingerprintingProtectionAcceptLanguage()
+ {
+-    if (!fingerprintingAcceptLanguageOverrideSummit.get().isEmpty())
+-        return fingerprintingAcceptLanguageOverrideSummit.get();
++    if (!fingerprintingAcceptLanguageOverrideSummit().isEmpty())
++        return fingerprintingAcceptLanguageOverrideSummit();
+     // The first of the user's languages and its base language, as
+     // navigator.languages has it: "en-AU,en;q=0.9", not the whole list.
+     // Made again when the language changes (Blend in, summit#472, makes
+diff --git a/Source/WebCore/html/parser/HTMLDocumentParserFastPath.cpp b/Source/WebCore/html/parser/HTMLDocumentParserFastPath.cpp
+--- a/Source/WebCore/html/parser/HTMLDocumentParserFastPath.cpp
++++ b/Source/WebCore/html/parser/HTMLDocumentParserFastPath.cpp
+@@ -233,11 +233,10 @@
+ template<typename CharacterType>
+ static std::span<const CharacterType> cachedSourceSpan(const String& source)
+ {
+-    StringView view(source);
+     if constexpr (std::is_same_v<CharacterType, Latin1Character>)
+-        return view.is8Bit() ? view.span8() : std::span<const CharacterType> { };
++        return source.is8Bit() ? source.span8() : std::span<const CharacterType> { };
+     else
+-        return view.is8Bit() ? std::span<const CharacterType> { } : view.span16();
++        return source.is8Bit() ? std::span<const CharacterType> { } : source.span16();
+ }
+ 
+ static unsigned NODELETE childCount(const ContainerNode& container)
+diff --git a/Source/WebCore/css/CSSFontSelector.cpp b/Source/WebCore/css/CSSFontSelector.cpp
+--- a/Source/WebCore/css/CSSFontSelector.cpp
++++ b/Source/WebCore/css/CSSFontSelector.cpp
+@@ -203,7 +203,7 @@
+     unsigned removed { 0 };
+     // Faces made for a rule whose text a removed face had (a new rule object
+     // for the same @font-face): those still load and renew all fonts.
+-    HashSet<String> removedTexts;
++    HashSet<String> removedTexts { };
+     unsigned sameTextAsRemoved { 0 };
+ };
+ 
+@@ -692,7 +692,7 @@
+         return value && value[0] == '1' && !value[1];
+     }();
+     if (trace)
+-        fprintf(stderr, "Summit font %s: '%s' (version %u)\n", what.characters(), makeUTF8CString(family.string()).data(), version);
++        fprintf(stderr, "Summit font %s: '%s' (version %u)\n", what.characters(), makeUTF8CString(family.string()).legacyCStringPointer(), version);
+     if (family.isEmpty())
+         return;
+     auto& records = fontLoadRecordsHaiku().add(selectorID, Vector<FontLoadRecordHaiku> { }).iterator->value;
+diff --git a/Source/WebCore/dom/ViewTransition.cpp b/Source/WebCore/dom/ViewTransition.cpp
+--- a/Source/WebCore/dom/ViewTransition.cpp
++++ b/Source/WebCore/dom/ViewTransition.cpp
+@@ -79,7 +79,9 @@
+ #include <wtf/text/TextStream.h>
+ 
+ #if USE(SUMMIT)
++#if USE(SKIA)
+ #include "SkiaPaintingEngine.h"
++#endif
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+diff --git a/Source/WTF/wtf/WorkerPool.h b/Source/WTF/wtf/WorkerPool.h
+--- a/Source/WTF/wtf/WorkerPool.h
++++ b/Source/WTF/wtf/WorkerPool.h
+@@ -37,7 +37,11 @@
+ namespace WTF {
+ 
+ class WorkerPool final : public ThreadSafeRefCounted<WorkerPool>, public CanMakeThreadSafeCheckedPtr<WorkerPool> {
++#if USE(SUMMIT)
++    WTF_MAKE_TZONE_ALLOCATED_EXPORT(WorkerPool, WTF_EXPORT_PRIVATE);
++#else
+     WTF_MAKE_TZONE_ALLOCATED(WorkerPool);
++#endif
+     WTF_OVERRIDE_DELETE_FOR_CHECKED_PTR(WorkerPool);
+ public:
+     WTF_EXPORT_PRIVATE void postTask(Function<void()>&&);
+diff --git a/Source/WebKitLegacy/WebKitLegacy.xcodeproj/project.pbxproj b/Source/WebKitLegacy/WebKitLegacy.xcodeproj/project.pbxproj
+--- a/Source/WebKitLegacy/WebKitLegacy.xcodeproj/project.pbxproj
++++ b/Source/WebKitLegacy/WebKitLegacy.xcodeproj/project.pbxproj
+@@ -39,7 +39,7 @@
+ 		072E5F451ABF88750003B164 /* WebMediaPlaybackTargetPicker.h in Headers */ = {isa = PBXBuildFile; fileRef = 072E5F431ABF88750003B164 /* WebMediaPlaybackTargetPicker.h */; };
+ 		072E5F461ABF88750003B164 /* WebMediaPlaybackTargetPicker.mm in Sources */ = {isa = PBXBuildFile; fileRef = 072E5F441ABF88750003B164 /* WebMediaPlaybackTargetPicker.mm */; };
+ 		0FBE258429551487009DA69F /* WebViewRenderingUpdateScheduler.h in Headers */ = {isa = PBXBuildFile; fileRef = 0FBE258229551487009DA69F /* WebViewRenderingUpdateScheduler.h */; };
+-		1430C12C1B2C5DF700DEA01D /* WebViewGroup.mm in Sources */ = {isa = PBXBuildFile; fileRef = 1430C12A1B2C5DF700DEA01D /* WebViewGroup.mm */; };
++		1430C12C1B2C5DF700DEA01D /* WebViewGroup.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1430C12A1B2C5DF700DEA01D /* WebViewGroup.cpp */; };
+ 		1430C12D1B2C5DF700DEA01D /* WebViewGroup.h in Headers */ = {isa = PBXBuildFile; fileRef = 1430C12B1B2C5DF700DEA01D /* WebViewGroup.h */; };
+ 		14D8252F0AF955090004F057 /* WebChromeClient.h in Headers */ = {isa = PBXBuildFile; fileRef = 14D8252D0AF955090004F057 /* WebChromeClient.h */; };
+ 		14D825300AF955090004F057 /* WebChromeClient.mm in Sources */ = {isa = PBXBuildFile; fileRef = 14D8252E0AF955090004F057 /* WebChromeClient.mm */; };
+@@ -711,7 +711,7 @@
+ 		072E5F441ABF88750003B164 /* WebMediaPlaybackTargetPicker.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = WebMediaPlaybackTargetPicker.mm; sourceTree = "<group>"; };
+ 		0FBE258129551486009DA69F /* WebViewRenderingUpdateScheduler.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = WebViewRenderingUpdateScheduler.mm; sourceTree = "<group>"; };
+ 		0FBE258229551487009DA69F /* WebViewRenderingUpdateScheduler.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = WebViewRenderingUpdateScheduler.h; sourceTree = "<group>"; };
+-		1430C12A1B2C5DF700DEA01D /* WebViewGroup.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; fileEncoding = 4; name = WebViewGroup.mm; path = WebCoreSupport/WebViewGroup.mm; sourceTree = SOURCE_ROOT; };
++		1430C12A1B2C5DF700DEA01D /* WebViewGroup.cpp */ = {isa = PBXFileReference; explicitFileType = sourcecode.cpp.objcpp; fileEncoding = 4; name = WebViewGroup.cpp; path = WebCoreSupport/WebViewGroup.cpp; sourceTree = SOURCE_ROOT; };
+ 		1430C12B1B2C5DF700DEA01D /* WebViewGroup.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = WebViewGroup.h; path = WebCoreSupport/WebViewGroup.h; sourceTree = SOURCE_ROOT; };
+ 		14D8252D0AF955090004F057 /* WebChromeClient.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = WebChromeClient.h; sourceTree = "<group>"; };
+ 		14D8252E0AF955090004F057 /* WebChromeClient.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = WebChromeClient.mm; sourceTree = "<group>"; };
+@@ -2616,7 +2616,7 @@
+ 				4618DFF61DEF760A0033C3AA /* WebValidationMessageClient.h */,
+ 				4618DFF71DEF760A0033C3AA /* WebValidationMessageClient.mm */,
+ 				1430C12B1B2C5DF700DEA01D /* WebViewGroup.h */,
+-				1430C12A1B2C5DF700DEA01D /* WebViewGroup.mm */,
++				1430C12A1B2C5DF700DEA01D /* WebViewGroup.cpp */,
+ 				1AC7176D1A26568A002E3115 /* WebVisitedLinkStore.h */,
+ 				1AC7176C1A26568A002E3115 /* WebVisitedLinkStore.mm */,
+ 			);
+@@ -3656,7 +3656,7 @@
+ 				4618DFF91DEF760A0033C3AA /* WebValidationMessageClient.mm in Sources */,
+ 				C1D81128202CD80000EE74F9 /* WebVideoFullscreenController.mm in Sources */,
+ 				BC2E464E0FD8A96800A9D9DE /* WebViewData.mm in Sources */,
+-				1430C12C1B2C5DF700DEA01D /* WebViewGroup.mm in Sources */,
++				1430C12C1B2C5DF700DEA01D /* WebViewGroup.cpp in Sources */,
+ 				7C023A27251BAF5100BA7BB6 /* WebViewPreferencesChangedGenerated.mm in Sources */,
+ 				A10C1D771820300E0036883A /* WebVisiblePosition.mm in Sources */,
+ 				1AC7176E1A26568A002E3115 /* WebVisitedLinkStore.mm in Sources */,
+diff --git a/Source/WebKitLegacy/mac/WebView/WebPreferences.mm b/Source/WebKitLegacy/mac/WebView/WebPreferences.mm
+--- a/Source/WebKitLegacy/mac/WebView/WebPreferences.mm
++++ b/Source/WebKitLegacy/mac/WebView/WebPreferences.mm
+@@ -313,6 +313,9 @@
+ #endif
+     using WebCore::TextDirection;
+     using WebCore::UserInterfaceDirectionPolicy;
++#if USE(SUMMIT)
++    using WebCore::ForcedAccessibilityValue;
++#endif
+ 
+     RetainPtr dict = [NSDictionary dictionaryWithObjectsAndKeys:
+         INITIALIZE_DEFAULT_PREFERENCES_DICTIONARY_FROM_GENERATED_PREFERENCES
+diff --git a/Source/WebCore/Modules/pictureinpicture/HTMLVideoElementPictureInPicture.cpp b/Source/WebCore/Modules/pictureinpicture/HTMLVideoElementPictureInPicture.cpp
+--- a/Source/WebCore/Modules/pictureinpicture/HTMLVideoElementPictureInPicture.cpp
++++ b/Source/WebCore/Modules/pictureinpicture/HTMLVideoElementPictureInPicture.cpp
+@@ -166,7 +166,8 @@
+         return;
+     }
+ 
+-#if USE(SUMMIT)
++// Cocoa uses the system video presentation controller to enter and leave PiP.
++#if USE(SUMMIT) && !PLATFORM(COCOA)
+     RefPtr page = document->page();
+     if (!page || !videoElement.isConnected()) {
+         promise->reject(ExceptionCode::InvalidStateError, "The video element is not in a page."_s);
+@@ -202,7 +203,7 @@
+     }
+ 
+     m_exitPictureInPicturePromise = WTF::move(promise);
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && !PLATFORM(COCOA)
+     if (RefPtr page = videoElement->document().page())
+         page->chrome().client().exitPictureInPictureSummit(*videoElement);
+ #else
+diff --git a/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.h b/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.h
+--- a/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.h
++++ b/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.h
+@@ -318,7 +318,7 @@
+ 
+     // Port
+     void dispatchPortMessageEvent(WebExtensionContentWorldType sourceContentWorldType, WebExtensionContentWorldType targetContentWorldType, std::optional<WebPageProxyIdentifier>, WebExtensionPortChannelIdentifier, const WebExtensionMessage&, bool userGesture);
+-#if USE(SUMMIT_EXTENSIONS)
++#if USE(SUMMIT_EXTENSIONS) || USE(SUMMIT)
+     void dispatchPortDisconnectEvent(WebExtensionPortChannelIdentifier, const std::optional<String>& errorMessage);
+ #else
+     void dispatchPortDisconnectEvent(WebExtensionPortChannelIdentifier);
+diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIPort.h b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIPort.h
+--- a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIPort.h
++++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIPort.h
+@@ -55,7 +55,7 @@
+ 
+     void postMessage(WebFrame&, const WebExtensionMessage&, String& outExceptionString);
+     void disconnect();
+-#if USE(SUMMIT_EXTENSIONS)
++#if USE(SUMMIT_EXTENSIONS) || USE(SUMMIT)
+     // The UI process's reason, if any, becomes the port's error (runtime.lastError).
+     void fireDisconnectEventIfNeeded(const std::optional<String>& errorMessage = std::nullopt);
+ #else
+diff --git a/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.messages.in b/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.messages.in
+--- a/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.messages.in
++++ b/Source/WebKit/WebProcess/Extensions/WebExtensionContextProxy.messages.in
+@@ -112,10 +112,10 @@
+ 
+     // Ports
+     DispatchPortMessageEvent(WebKit::WebExtensionContentWorldType sourceContentWorldType, WebKit::WebExtensionContentWorldType targetContentWorldType, std::optional<WebKit::WebPageProxyIdentifier> sendingPageProxyIdentifier, WebKit::WebExtensionPortChannelIdentifier channelIdentifier, struct WebKit::WebExtensionMessage message, bool userGesture)
+-#if USE(SUMMIT_EXTENSIONS)
++#if USE(SUMMIT_EXTENSIONS) || USE(SUMMIT)
+     DispatchPortDisconnectEvent(WebKit::WebExtensionPortChannelIdentifier channelIdentifier, std::optional<String> errorMessage)
+ #endif
+-#if !USE(SUMMIT_EXTENSIONS)
++#if !USE(SUMMIT_EXTENSIONS) && !USE(SUMMIT)
+     DispatchPortDisconnectEvent(WebKit::WebExtensionPortChannelIdentifier channelIdentifier)
+ #endif
+ 
+diff --git a/Source/WebKit/WebProcess/Extensions/WebExtensionNavigationURLFilter.cpp b/Source/WebKit/WebProcess/Extensions/WebExtensionNavigationURLFilter.cpp
+--- a/Source/WebKit/WebProcess/Extensions/WebExtensionNavigationURLFilter.cpp
++++ b/Source/WebKit/WebProcess/Extensions/WebExtensionNavigationURLFilter.cpp
+@@ -182,7 +182,7 @@
+     }
+     while (start <= text.length()) {
+         auto end = text.find(':', start);
+-        auto group = text.substring(start, end == notFound ? notFound : end - start);
++        auto group = end == notFound ? text.substring(start) : text.substring(start, end - start);
+         if (group.contains('.')) {
+             // A trailing IPv4 address is two groups.
+             if (end != notFound)
+diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
+--- a/Source/WebKit/UIProcess/WebPageProxy.cpp
++++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
+@@ -3391,7 +3391,11 @@
+     RefPtr fromItem = navigation.fromItem();
+     RefPtr targetItem = navigation.targetItem();
+     if (fromItem && targetItem && fromItem != targetItem && page.backForwardList().currentItem() == targetItem)
++#if ENABLE(BACK_FORWARD_LIST_SWIFT)
++        page.backForwardList().goToItem(&*fromItem);
++#else
+         page.backForwardList().goToItem(*fromItem);
++#endif
+ 
+     if (pageLoadState.uncommittedPendingAPIRequest().navigationID != navigation.navigationID())
+         return;
+@@ -12302,7 +12306,7 @@
+         responseSandboxFlags.add(SandboxFlag::Origin);
+         provisionalURLIsRejected = ProvisionalURLIsRejected::Yes;
+     }
+-#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++#if USE(SUMMIT) || (ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS))
+     frame->setCommittedDocumentIdentifier(frameInfo.documentID ? Markable<WTF::UUID> { frameInfo.documentID->object() } : Markable<WTF::UUID> { });
+ #endif
+     frame->didCommitLoad(mimeType, containsPluginDocument, WTF::move(documentSecurityPolicy), WTF::move(cspOriginsThatUpgradeInsecureNavigations), WTF::move(webArchiveMainFrameOrigin), WTF::move(reportedOpaqueOriginIdentifier), responseSandboxFlags);
+diff --git a/Source/WebKit/UIProcess/WebFrameProxy.h b/Source/WebKit/UIProcess/WebFrameProxy.h
+--- a/Source/WebKit/UIProcess/WebFrameProxy.h
++++ b/Source/WebKit/UIProcess/WebFrameProxy.h
+@@ -185,9 +185,9 @@
+ 
+     NODELETE bool isMainFrame() const;
+ 
+-#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++#if USE(SUMMIT) || (ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS))
+     Markable<WTF::UUID> committedDocumentIdentifier() const { return m_committedDocumentIdentifier; }
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
+     void setCommittedDocumentIdentifier(Markable<WTF::UUID>);
+     void endLegacyUserScriptsInTree();
+     void onLegacyUserScriptDocumentEnd(const String& id, Function<void()>&& callback) { m_legacyUserScriptCleanup.set(id, WTF::move(callback)); }
+@@ -448,9 +448,9 @@
+     WeakPtr<WebFrameProxy> m_disownedOpener;
+ 
+     FrameLoadState m_frameLoadState;
+-#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
++#if USE(SUMMIT) || (ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS))
+     Markable<WTF::UUID> m_committedDocumentIdentifier;
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
+     void endLegacyUserScripts();
+     HashMap<String, Function<void()>> m_legacyUserScriptCleanup;
+ #endif
+diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
+--- a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
++++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.h
+@@ -1741,7 +1741,7 @@
+     std::optional<WebExtensionFrameParameters> webNavigationFindFrameIdentifierInFrameTree(_WKFrameTreeNode *, _WKFrameTreeNode *parentFrame, WebExtensionTab*, WebExtensionFrameIdentifier);
+ 
+     // Windows APIs
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
+     void windowsCreate(IPC::Connection&, std::optional<WebCore::FrameIdentifier>, const WebExtensionWindowParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionWindowParameters>, WebExtensionError>&&)>&&);
+ #else
+     void windowsCreate(const WebExtensionWindowParameters&, CompletionHandler<void(std::expected<std::optional<WebExtensionWindowParameters>, WebExtensionError>&&)>&&);
+@@ -1754,7 +1754,7 @@
+     void fireWindowsEventIfNeeded(WebExtensionEventListenerType, std::optional<WebExtensionWindowParameters>);
+ 
+     // webRequest support.
+-#if USE(SUMMIT_EXTENSIONS)
++#if USE(SUMMIT_EXTENSIONS) || USE(SUMMIT)
+     // Requests without a tab (extension pages, workers) are decided by canSeeTablessWebRequestHaiku() (WebExtensionContextWebRequest.cpp).
+     bool hasPermissionToSendWebRequestEvent(WebExtensionTab*, const URL& resourceURL, const ResourceLoadInfo&);
+ #else
+diff --git a/Source/WebKit/WebProcess/WebPage/DrawingArea.cpp b/Source/WebKit/WebProcess/WebPage/DrawingArea.cpp
+--- a/Source/WebKit/WebProcess/WebPage/DrawingArea.cpp
++++ b/Source/WebKit/WebProcess/WebPage/DrawingArea.cpp
+@@ -41,7 +41,7 @@
+ #include <wtf/TZoneMallocInlines.h>
+ 
+ // Subclasses
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && !PLATFORM(COCOA)
+ #if USE(COORDINATED_GRAPHICS)
+ #include "DrawingAreaCoordinatedGraphicsGLib.h"
+ #else
+@@ -67,7 +67,7 @@
+ 
+ RefPtr<DrawingArea> DrawingArea::create(WebPage& webPage, const WebPageCreationParameters& parameters)
+ {
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && !PLATFORM(COCOA)
+ #if USE(COORDINATED_GRAPHICS)
+     // Tiles, painted on a worker pool and composited, rather than one bitmap
+     // painted by the web process thread.
+diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
+--- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
++++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
+@@ -26,7 +26,7 @@
+ #include "config.h"
+ #include "NetworkConnectionToWebProcess.h"
+ 
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && USE(UNIX_DOMAIN_SOCKETS)
+ #include "SummitBytecodeCache.h"
+ #endif
+ 
+@@ -758,7 +758,7 @@
+ }
+ #endif
+ 
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && USE(UNIX_DOMAIN_SOCKETS)
+ // The compiled-script cache (SummitBytecodeCache.cpp, summit#461): only the
+ // folders of sites this web process has loaded pages of, as for cookies.
+ bool NetworkConnectionToWebProcess::bytecodeCacheSiteAllowedSummit(const RegistrableDomain& site) const
+@@ -1254,12 +1254,17 @@
+     auto access = localNetworkAccessSummit(ResourceRequest { URL { url } }, url, space, frameID, { }, origin, documentSpace, localNetworkAllowed, loopbackNetworkAllowed);
+     if (!access)
+         return completionHandler(false);
++#if PLATFORM(COCOA)
++    // The Cocoa RTC provider uses the system route, without RTCRouteSummit.
++    auto answer = WTF::move(completionHandler);
++#else
+     auto answer = [weakThis = WeakPtr { *this }, url, completionHandler = WTF::move(completionHandler)](bool mayReach) mutable {
+         RefPtr protectedThis = weakThis.get();
+         if (mayReach && protectedThis)
+             protect(protectedThis->rtcProvider())->allowServerSummit(url);
+         completionHandler(mayReach);
+     };
++#endif
+     if (!*access)
+         return answer(true);
+     session->requestLocalNetworkAccessPermission(page, **access, space, [answer = WTF::move(answer), url](PermissionState state) mutable {
+diff --git a/Source/WebKit/NetworkProcess/Cookies/WebCookieManager.messages.in b/Source/WebKit/NetworkProcess/Cookies/WebCookieManager.messages.in
+--- a/Source/WebKit/NetworkProcess/Cookies/WebCookieManager.messages.in
++++ b/Source/WebKit/NetworkProcess/Cookies/WebCookieManager.messages.in
+@@ -39,7 +39,7 @@
+     void GetCookies(PAL::SessionID sessionID, URL url) -> (Vector<WebCore::Cookie> cookies)
+     void DeleteCookie(PAL::SessionID sessionID, struct WebCore::Cookie cookie) -> ()
+ #if PLATFORM(HAIKU) && USE(CURL)
+-    void SetCookieWithResult(PAL::SessionID sessionID, struct WebCore::Cookie cookie, uint64_t cookiesVersion) -> (bool success, std::optional<WebCore::Cookie> storedCookie)
++    void SetCookieWithResult(PAL::SessionID sessionID, struct WebCore::Cookie cookie, uint64_t cookiesVersion) -> (bool success, struct std::optional<WebCore::Cookie> storedCookie)
+     void DeleteCookieWithResult(PAL::SessionID sessionID, struct WebCore::Cookie cookie) -> (bool success)
+ #endif
+     void DeleteAllCookiesModifiedSince(PAL::SessionID sessionID, WallTime time) -> ()
+diff --git a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
+--- a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
++++ b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
+@@ -336,6 +336,7 @@
+             database.close();
+     } else if (!topOrigins.isEmpty()) {
+         forEachClientOriginDirectoryUnderTopOrigin(topOrigins.takeLast(), [this, &databases](const String& directory) {
++            assertIsCurrent(workQueue());
+             if (auto origin = WebCore::StorageUtilities::readOriginFromFile(originFilePath(directory)); origin && !m_originStorageManagers.contains(*origin)) {
+                 originStorageManager(*origin, ShouldWriteOriginFile::No, ShouldUpdateOriginAccessTime::No);
+                 removeOriginStorageManagerIfPossible(*origin);
+diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
+--- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
++++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
+@@ -349,7 +349,9 @@
+ #include <WebCore/RunJavaScriptParameters.h>
+ #include <WebCore/SWClientConnection.h>
+ #include <WebCore/ScriptController.h>
++#if ENABLE(GENERIC_SENSORS)
+ #include <WebCore/SensorController.h>
++#endif
+ #include <WebCore/ScriptDisallowedScope.h>
+ #include <WebCore/ScriptExecutionContext.h>
+ #include <WebCore/SecurityPolicy.h>
+@@ -561,7 +563,7 @@
+ #include <WebKitAdditions/WebPreferencesDefaultValuesAdditions.h>
+ #endif
+ 
+-#if USE(SUMMIT)
++#if USE(SUMMIT) && PLATFORM(HAIKU)
+ #include "StartupTraceHaiku.h"
+ #endif
+ #if USE(SUMMIT) && PLATFORM(HAIKU)
+diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h
+--- a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h
++++ b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h
+@@ -271,7 +271,7 @@
+     bool shouldTriggerRenderingUpdate(unsigned rescheduledRenderingUpdateCount) const final;
+     void triggerRenderingUpdate() final;
+     bool scheduleRenderingUpdate() final;
+-#if USE(SUMMIT) && !PLATFORM(WIN)
++#if USE(SUMMIT) && (PLATFORM(HAIKU) || PLATFORM(WPE))
+     void pageNoticeSummit(PageNoticeSummit, const URL& page, const String& detail, const String& name) final;
+     void requestPictureInPictureSummit(WebCore::HTMLVideoElement&) final;
+     void exitPictureInPictureSummit(WebCore::HTMLVideoElement&) final;
+diff --git a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
+--- a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
++++ b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
+@@ -1590,7 +1590,7 @@
+     return false;
+ }
+ 
+-#if USE(SUMMIT) && !PLATFORM(WIN)
++#if USE(SUMMIT) && (PLATFORM(HAIKU) || PLATFORM(WPE))
+ void WebChromeClient::pageNoticeSummit(PageNoticeSummit notice, const URL& url, const String& detail, const String& name)
+ {
+     if (RefPtr page = m_page.get())
+diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
+--- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
++++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
+@@ -1021,6 +1021,7 @@
+         completion(std::nullopt);
+         return;
+     }
++#if USE(SUMMIT_EXTENSIONS)
+     RefPtr controller = page->webExtensionController();
+     if (controller) {
+         for (Ref context : controller->extensionContexts()) {
+@@ -1038,6 +1039,10 @@
+             return;
+         }
+     }
++#else
++    // Native Cocoa extensions have no Firefox package host privilege.
++    UNUSED_PARAM(world);
++#endif
+     completion(std::nullopt);
+ }
+ #endif
+diff --git a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIWebNavigationCocoa.mm b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIWebNavigationCocoa.mm
+--- a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIWebNavigationCocoa.mm
++++ b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIWebNavigationCocoa.mm
+@@ -39,7 +39,8 @@
+ #import "WebProcess.h"
+ #import <wtf/cocoa/VectorCocoa.h>
+ 
+-#if ENABLE(WK_WEB_EXTENSIONS)
++// Sources.txt builds the shared C++ implementation for Summit.
++#if ENABLE(WK_WEB_EXTENSIONS) && !USE(SUMMIT)
+ 
+ namespace WebKit {
+ 
+diff --git a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIWebRequestEventCocoa.mm b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIWebRequestEventCocoa.mm
+--- a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIWebRequestEventCocoa.mm
++++ b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIWebRequestEventCocoa.mm
+@@ -40,7 +40,8 @@
+ #import "_WKWebExtensionWebRequestFilter.h"
+ #import <wtf/cocoa/VectorCocoa.h>
+ 
+-#if ENABLE(WK_WEB_EXTENSIONS)
++// Sources.txt builds the shared C++ implementation for Summit.
++#if ENABLE(WK_WEB_EXTENSIONS) && !USE(SUMMIT)
+ 
+ namespace WebKit {
+ 
+diff --git a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIWebNavigationEventCocoa.mm b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIWebNavigationEventCocoa.mm
+--- a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIWebNavigationEventCocoa.mm
++++ b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIWebNavigationEventCocoa.mm
+@@ -35,7 +35,8 @@
+ #import "WebProcess.h"
+ #import "_WKWebExtensionWebNavigationURLFilter.h"
+ 
+-#if ENABLE(WK_WEB_EXTENSIONS)
++// Sources.txt builds the shared C++ implementation for Summit.
++#if ENABLE(WK_WEB_EXTENSIONS) && !USE(SUMMIT)
+ 
+ namespace WebKit {
+ 
+diff --git a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIWindowsEventCocoa.mm b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIWindowsEventCocoa.mm
+--- a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIWindowsEventCocoa.mm
++++ b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIWindowsEventCocoa.mm
+@@ -45,7 +45,7 @@
+ // C++ bindings retain the existing Cocoa implementations.
+ void WebExtensionAPIWindowsEvent::addListener(WebCore::FrameIdentifier frame, RefPtr<WebExtensionCallbackHandler> listener, RefPtr<JSON::Value> info, String& exception)
+ {
+-    auto infoValue = info ? parseJSON(info->toJSONString().createNSString().get(), JSONOptions::FragmentsAllowed) : nil;
++    id infoValue = info ? parseJSON(info->toJSONString().createNSString().get(), JSONOptions::FragmentsAllowed) : nil;
+     auto infoObject = dynamic_objc_cast<NSDictionary>(infoValue);
+     if (infoValue && !infoObject) {
+         exception = "options must be an object"_s;
+diff --git a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIActionCocoa.mm b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIActionCocoa.mm
+--- a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIActionCocoa.mm
++++ b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIActionCocoa.mm
+@@ -180,7 +180,7 @@
+         exception = tab.error();
+         return;
+     }
+-    double tabID = *tab ? toWebAPI(**tab) : std::numeric_limits<double>::quiet_NaN();
++    NSNumber *tabID = *tab ? @(toWebAPI(**tab)) : nil;
+     NSString *nativeException = nil;
+     enable(tabID, WTF::move(callback), &nativeException);
+     if (nativeException)
+@@ -194,7 +194,7 @@
+         exception = tab.error();
+         return;
+     }
+-    double tabID = *tab ? toWebAPI(**tab) : std::numeric_limits<double>::quiet_NaN();
++    NSNumber *tabID = *tab ? @(toWebAPI(**tab)) : nil;
+     NSString *nativeException = nil;
+     disable(tabID, WTF::move(callback), &nativeException);
+     if (nativeException)
+diff --git a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIOffscreenCocoa.mm b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIOffscreenCocoa.mm
+--- a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIOffscreenCocoa.mm
++++ b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIOffscreenCocoa.mm
+@@ -32,6 +32,7 @@
+ 
+ #if ENABLE(WK_WEB_EXTENSIONS_OFFSCREEN)
+ 
++#import "CocoaHelpers.h"
+ #import "MessageSenderInlines.h"
+ #import "WebExtensionAPIKeys.h"
+ #import "WebExtensionContextMessages.h"
+diff --git a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIMenusCocoa.mm b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIMenusCocoa.mm
+--- a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIMenusCocoa.mm
++++ b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIMenusCocoa.mm
+@@ -321,7 +321,7 @@
+ JSValueRef WebExtensionAPIMenus::createMenu(WebPage& page, WebFrame& frame, JSContextRef context, JSValueRef value, Ref<WebExtensionCallbackHandler>&& callback, String& exception)
+ {
+     NSString *nativeException = nil;
+-    auto result = createMenu(page, frame, toNSDictionary(context, value, NullValuePolicy::Allowed), WTF::move(callback), &nativeException);
++    id result = createMenu(page, frame, toNSDictionary(context, value, NullValuePolicy::Allowed), WTF::move(callback), &nativeException);
+     exception = nativeException;
+     return toJSValueRef(context, result);
+ }
+diff --git a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIPortCocoa.mm b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIPortCocoa.mm
+--- a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIPortCocoa.mm
++++ b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIPortCocoa.mm
+@@ -31,7 +31,7 @@
+ #import "WebExtensionAPIPort.h"
+ #import <wtf/Borrow.h>
+ 
+-#if ENABLE(WK_WEB_EXTENSIONS)
++#if ENABLE(WK_WEB_EXTENSIONS) && !USE(SUMMIT)
+ 
+ #import "CocoaHelpers.h"
+ #import "Logging.h"
+diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIPort.cpp b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIPort.cpp
+--- a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIPort.cpp
++++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIPort.cpp
+@@ -65,6 +65,26 @@
+     return result;
+ }
+ 
++#if USE(SUMMIT)
++void WebExtensionAPIPort::disconnectPortsForPage(WebPageProxyIdentifier pageProxyIdentifier)
++{
++    // Disconnecting removes the port from the map, so collect them first.
++    Vector<Ref<WebExtensionAPIPort>> portsToDisconnect;
++
++    for (auto& ports : webExtensionPorts().values()) {
++        for (auto& weakPort : ports) {
++            Ref port = weakPort;
++            if (port->owningPageProxyIdentifier() == pageProxyIdentifier)
++                portsToDisconnect.append(WTF::move(port));
++        }
++    }
++
++    for (Ref port : portsToDisconnect)
++        port->disconnect();
++}
++
++#endif
++
+ void WebExtensionAPIPort::add()
+ {
+     ASSERT(!isQuarantined());
+diff --git a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPITabsCocoa.mm b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPITabsCocoa.mm
+--- a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPITabsCocoa.mm
++++ b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPITabsCocoa.mm
+@@ -68,7 +68,7 @@
+ 
+ void WebExtensionAPITabs::createTab(WebPageProxyIdentifier page, RefPtr<JSON::Value> properties, Ref<WebExtensionCallbackHandler>&& callback, String& exception)
+ {
+-    auto propertiesValue = tabJSONValue(properties);
++    id propertiesValue = tabJSONValue(properties);
+     auto propertiesObject = dynamic_objc_cast<NSDictionary>(propertiesValue);
+     if (propertiesValue && !propertiesObject) {
+         exception = "properties must be an object"_s;
+@@ -82,7 +82,7 @@
+ 
+ void WebExtensionAPITabs::query(WebPageProxyIdentifier page, RefPtr<JSON::Value> info, Ref<WebExtensionCallbackHandler>&& callback, String& exception)
+ {
+-    auto infoValue = tabJSONValue(info);
++    id infoValue = tabJSONValue(info);
+     auto infoObject = dynamic_objc_cast<NSDictionary>(infoValue);
+     if (infoValue && !infoObject) {
+         exception = "info must be an object"_s;
+@@ -112,7 +112,7 @@
+ 
+ void WebExtensionAPITabs::duplicate(double tabID, RefPtr<JSON::Value> properties, Ref<WebExtensionCallbackHandler>&& callback, String& exception)
+ {
+-    auto propertiesValue = tabJSONValue(properties);
++    id propertiesValue = tabJSONValue(properties);
+     auto propertiesObject = dynamic_objc_cast<NSDictionary>(propertiesValue);
+     if (propertiesValue && !propertiesObject) {
+         exception = "properties must be an object"_s;
+@@ -126,7 +126,7 @@
+ 
+ void WebExtensionAPITabs::update(WebPageProxyIdentifier page, double tabID, RefPtr<JSON::Value> properties, Ref<WebExtensionCallbackHandler>&& callback, String& exception)
+ {
+-    auto propertiesValue = tabJSONValue(properties);
++    id propertiesValue = tabJSONValue(properties);
+     auto propertiesObject = dynamic_objc_cast<NSDictionary>(propertiesValue);
+     if (propertiesValue && !propertiesObject) {
+         exception = "properties must be an object"_s;
+@@ -138,11 +138,10 @@
+         exception = nativeException;
+ }
+ 
+-void WebExtensionAPITabs::move(RefPtr<JSON::Value> tabIDs, RefPtr<JSON::Value> properties, Ref<WebExtensionCallbackHandler>&& callback, String& exception)
+-{
+-    auto tabIDsValue = tabJSONValue(tabIDs);
+-    auto tabIDsObject = tabIDsValue;
+-    auto propertiesValue = tabJSONValue(properties);
++void WebExtensionAPITabs::move(JSContextRef context, JSValueRef tabIDs, RefPtr<JSON::Value> properties, Ref<WebExtensionCallbackHandler>&& callback, String& exception)
++{
++    NSObject *tabIDsObject = toNSObject(context, tabIDs);
++    id propertiesValue = tabJSONValue(properties);
+     auto propertiesObject = dynamic_objc_cast<NSDictionary>(propertiesValue);
+     if (propertiesValue && !propertiesObject) {
+         exception = "properties must be an object"_s;
+@@ -166,7 +165,7 @@
+ 
+ void WebExtensionAPITabs::reload(WebPageProxyIdentifier page, double tabID, RefPtr<JSON::Value> properties, Ref<WebExtensionCallbackHandler>&& callback, String& exception)
+ {
+-    auto propertiesValue = tabJSONValue(properties);
++    id propertiesValue = tabJSONValue(properties);
+     auto propertiesObject = dynamic_objc_cast<NSDictionary>(propertiesValue);
+     if (propertiesValue && !propertiesObject) {
+         exception = "properties must be an object"_s;
+@@ -228,7 +227,7 @@
+ 
+ void WebExtensionAPITabs::captureVisibleTab(WebPageProxyIdentifier page, double windowID, RefPtr<JSON::Value> options, Ref<WebExtensionCallbackHandler>&& callback, String& exception)
+ {
+-    auto optionsValue = tabJSONValue(options);
++    id optionsValue = tabJSONValue(options);
+     auto optionsObject = dynamic_objc_cast<NSDictionary>(optionsValue);
+     if (optionsValue && !optionsObject) {
+         exception = "options must be an object"_s;
+@@ -240,23 +239,23 @@
+         exception = nativeException;
+ }
+ 
+-void WebExtensionAPITabs::sendMessage(WebFrame& frame, double tabID, const String& message, RefPtr<JSON::Value> options, Ref<WebExtensionCallbackHandler>&& callback, String& exception)
+-{
+-    auto optionsValue = tabJSONValue(options);
++void WebExtensionAPITabs::sendMessage(WebFrame& frame, JSContextRef context, double tabID, JSValueRef message, RefPtr<JSON::Value> options, Ref<WebExtensionCallbackHandler>&& callback, String& exception)
++{
++    id optionsValue = tabJSONValue(options);
+     auto optionsObject = dynamic_objc_cast<NSDictionary>(optionsValue);
+     if (optionsValue && !optionsObject) {
+         exception = "options must be an object"_s;
+         return;
+     }
+     NSString *nativeException = nil;
+-    sendMessage(frame, tabID, message, optionsObject, WTF::move(callback), &nativeException);
++    sendMessage(frame, context, tabID, toJSValue(context, message), optionsObject, WTF::move(callback), &nativeException);
+     if (nativeException)
+         exception = nativeException;
+ }
+ 
+ RefPtr<WebExtensionAPIPort> WebExtensionAPITabs::connect(WebFrame& frame, JSContextRef context, double tabID, RefPtr<JSON::Value> options, String& exception)
+ {
+-    auto optionsValue = tabJSONValue(options);
++    id optionsValue = tabJSONValue(options);
+     auto optionsObject = dynamic_objc_cast<NSDictionary>(optionsValue);
+     if (optionsValue && !optionsObject) {
+         exception = "options must be an object"_s;
+@@ -271,7 +270,7 @@
+ 
+ void WebExtensionAPITabs::executeScript(WebPageProxyIdentifier page, double tabID, RefPtr<JSON::Value> options, Ref<WebExtensionCallbackHandler>&& callback, String& exception)
+ {
+-    auto optionsValue = tabJSONValue(options);
++    id optionsValue = tabJSONValue(options);
+     auto optionsObject = dynamic_objc_cast<NSDictionary>(optionsValue);
+     if (optionsValue && !optionsObject) {
+         exception = "options must be an object"_s;
+@@ -285,7 +284,7 @@
+ 
+ void WebExtensionAPITabs::insertCSS(WebPageProxyIdentifier page, double tabID, RefPtr<JSON::Value> options, Ref<WebExtensionCallbackHandler>&& callback, String& exception)
+ {
+-    auto optionsValue = tabJSONValue(options);
++    id optionsValue = tabJSONValue(options);
+     auto optionsObject = dynamic_objc_cast<NSDictionary>(optionsValue);
+     if (optionsValue && !optionsObject) {
+         exception = "options must be an object"_s;
+@@ -299,7 +298,7 @@
+ 
+ void WebExtensionAPITabs::removeCSS(WebPageProxyIdentifier page, double tabID, RefPtr<JSON::Value> options, Ref<WebExtensionCallbackHandler>&& callback, String& exception)
+ {
+-    auto optionsValue = tabJSONValue(options);
++    id optionsValue = tabJSONValue(options);
+     auto optionsObject = dynamic_objc_cast<NSDictionary>(optionsValue);
+     if (optionsValue && !optionsObject) {
+         exception = "options must be an object"_s;
+diff --git a/Source/WebKit/UIProcess/API/Cocoa/WKWebpagePreferences.mm b/Source/WebKit/UIProcess/API/Cocoa/WKWebpagePreferences.mm
+--- a/Source/WebKit/UIProcess/API/Cocoa/WKWebpagePreferences.mm
++++ b/Source/WebKit/UIProcess/API/Cocoa/WKWebpagePreferences.mm
+@@ -195,6 +195,15 @@
+     return self;
+ }
+ 
++#if USE(SUMMIT)
++// Disable just the browser's bundled lists for this navigation. Other
++// content rules, including those installed by extensions, stay enabled.
++- (void)summitExcludeRuleLists:(NSSet<NSString *> *)identifiers
++{
++    [self _setContentRuleListsEnabled:YES exceptions:identifiers];
++}
++#endif
++
+ - (void)_setContentBlockersEnabled:(BOOL)contentBlockersEnabled
+ {
+     auto defaultEnablement = contentBlockersEnabled ? WebCore::ContentExtensionDefaultEnablement::Enabled : WebCore::ContentExtensionDefaultEnablement::Disabled;
+diff --git a/Source/WebKit/UIProcess/API/Cocoa/WKPreferences.mm b/Source/WebKit/UIProcess/API/Cocoa/WKPreferences.mm
+--- a/Source/WebKit/UIProcess/API/Cocoa/WKPreferences.mm
++++ b/Source/WebKit/UIProcess/API/Cocoa/WKPreferences.mm
+@@ -32,6 +32,9 @@
+ #import "WKNSArray.h"
+ #import "WKTextExtractionUtilities.h"
+ #import "WebPreferences.h"
++#if USE(SUMMIT)
++#import "SummitWebPagePreferences.h"
++#endif
+ #import "_WKFeatureInternal.h"
+ #import <WebCore/SecurityOrigin.h>
+ #import <WebCore/Settings.h>
+@@ -50,6 +53,13 @@
+     API::Object::constructInWrapper<WebKit::WebPreferences>(self, String(), "WebKit"_s, "WebKitDebug"_s);
+     return self;
+ }
++
++#if USE(SUMMIT)
++- (void)summitApplyPreferences
++{
++    WebKit::applySummitWebPagePreferences(*_preferences);
++}
++#endif
+ 
+ - (void)dealloc
+ {
+diff --git a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPITestCocoa.mm b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPITestCocoa.mm
+--- a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPITestCocoa.mm
++++ b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPITestCocoa.mm
+@@ -39,7 +39,7 @@
+ #import "WebPage.h"
+ #import "WebProcess.h"
+ 
+-#if ENABLE(WK_WEB_EXTENSIONS)
++#if ENABLE(WK_WEB_EXTENSIONS) && !USE(SUMMIT)
+ 
+ namespace WebKit {
+ 
+diff --git a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIRuntimeCocoa.mm b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIRuntimeCocoa.mm
+--- a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIRuntimeCocoa.mm
++++ b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIRuntimeCocoa.mm
+@@ -97,6 +97,7 @@
+ 
+ namespace WebKit {
+ 
++#if !USE(SUMMIT)
+ JSValueRef toWebAPI(JSContextRef context, const WebExtensionMessageSenderParameters& parameters)
+ {
+     JSObjectRef result = JSObjectMake(context, 0, 0);
+@@ -125,6 +126,7 @@
+ 
+     return result;
+ }
++#endif
+ 
+ bool WebExtensionContextProxy::isBackgroundServiceWorkerStillActivating()
+ {
+diff --git a/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIDeclarativeNetRequest.idl b/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIDeclarativeNetRequest.idl
+--- a/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIDeclarativeNetRequest.idl
++++ b/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIDeclarativeNetRequest.idl
+@@ -47,66 +47,32 @@
+     Conditional=WK_WEB_EXTENSIONS,
+     MainWorldOnly,
+     ReturnsPromiseWhenCallbackIsOmitted,
+-    UseCPPAPI,
+ ] interface WebExtensionAPIDeclarativeNetRequest {
+ 
+-    // Enum objects and constants of Chrome's types and Firefox's schemas (WebExtensionAPIEnumsSummit.cpp).
+-    [Platform=SUMMIT, ImplementedAs=enumRuleConditionKeys] readonly attribute any RuleConditionKeys;
+-    [Platform=SUMMIT, ImplementedAs=constantMaxNumberOfUnsafeDynamicRules] readonly attribute double MAX_NUMBER_OF_UNSAFE_DYNAMIC_RULES;
+-    [Platform=SUMMIT, ImplementedAs=constantMaxNumberOfUnsafeSessionRules] readonly attribute double MAX_NUMBER_OF_UNSAFE_SESSION_RULES;
+-    [Platform=SUMMIT, ImplementedAs=constantGetmatchedrulesQuotaInterval] readonly attribute double GETMATCHEDRULES_QUOTA_INTERVAL;
+-    [Platform=SUMMIT, ImplementedAs=constantMaxGetmatchedrulesCallsPerInterval] readonly attribute double MAX_GETMATCHEDRULES_CALLS_PER_INTERVAL;
+-    [Platform=SUMMIT, ImplementedAs=constantMaxNumberOfDisabledStaticRules] readonly attribute double MAX_NUMBER_OF_DISABLED_STATIC_RULES;
+-
+-    // Argument types are validated here; rule contents are validated by the UI process, which rejects the promise.
+-    [RaisesStringException] void updateEnabledRulesets([JSONValue] any options, [Optional, CallbackHandler] function callback);
++    [RaisesException] void updateEnabledRulesets([NSDictionary] any options, [Optional, CallbackHandler] function callback);
+     void getEnabledRulesets([Optional, CallbackHandler] function callback);
+ 
+-    [RaisesStringException] void updateDynamicRules([JSONValue] any options, [Optional, CallbackHandler] function callback);
+-    [RaisesStringException] void getDynamicRules([Optional, JSONValue] any filter, [Optional, CallbackHandler] function callback);
++    [RaisesException] void updateDynamicRules([NSDictionary] any options, [Optional, CallbackHandler] function callback);
++    void getDynamicRules([Optional, NSDictionary] any filter, [Optional, CallbackHandler] function callback);
+     void getDynamicRuleIds([Optional, CallbackHandler] function callback);
+ 
+-    [RaisesStringException] void updateSessionRules([JSONValue] any options, [Optional, CallbackHandler] function callback);
+-    [RaisesStringException] void getSessionRules([Optional, JSONValue] any filter, [Optional, CallbackHandler] function callback);
++    [RaisesException] void updateSessionRules([NSDictionary] any options, [Optional, CallbackHandler] function callback);
++    void getSessionRules([Optional, NSDictionary] any filter, [Optional, CallbackHandler] function callback);
+     void getSessionRuleIds([Optional, CallbackHandler] function callback);
+ 
+-    [RaisesStringException] void getMatchedRules([Optional, JSONValue] any filter, [Optional, CallbackHandler] function callback);
+-    // Firefox's second argument, {includeOtherExtensions} (#367).
+-    [RaisesStringException] void testMatchOutcome([JSONValue] any request, [Optional, JSONValue] any options, [Optional, CallbackHandler] function callback);
++    [RaisesException] void getMatchedRules([Optional, NSDictionary] any filter, [Optional, CallbackHandler] function callback);
+ 
+-    [RaisesStringException] void isRegexSupported([JSONValue] any regexOptions, [Optional, CallbackHandler] function callback);
+-    [RaisesStringException] void setExtensionActionOptions([JSONValue] any options, [Optional, CallbackHandler] function callback);
++    [RaisesException] void isRegexSupported([NSDictionary] any regexOptions, [Optional, CallbackHandler] function callback);
++    [RaisesException] void setExtensionActionOptions([NSDictionary] any options, [Optional, CallbackHandler] function callback);
+ 
+-    [Platform=SUMMIT] void getAvailableStaticRuleCount([Optional, CallbackHandler] function callback);
+-    [Platform=SUMMIT, RaisesStringException] void updateStaticRules([JSONValue] any options, [Optional, CallbackHandler] function callback);
+-    [Platform=SUMMIT, RaisesStringException] void getDisabledRuleIds([JSONValue] any options, [Optional, CallbackHandler] function callback);
+-
+-    [Dynamic, Platform=COCOA, Conditional=DNR_ON_RULE_MATCHED_DEBUG] readonly attribute WebExtensionAPIEvent onRuleMatchedDebug;
+-    // Only with declarativeNetRequestFeedback, as in Chrome.
+-    [Dynamic, Platform=SUMMIT] readonly attribute WebExtensionAPIEvent onRuleMatchedDebug;
++    [Dynamic, Conditional=DNR_ON_RULE_MATCHED_DEBUG] readonly attribute WebExtensionAPIEvent onRuleMatchedDebug;
+ 
+     [ImplementedAs=maxNumberOfStaticRulesets] readonly attribute double MAX_NUMBER_OF_STATIC_RULESETS;
+     [ImplementedAs=maxNumberOfEnabledRulesets] readonly attribute double MAX_NUMBER_OF_ENABLED_STATIC_RULESETS;
+     [ImplementedAs=maxNumberOfDynamicAndSessionRules] readonly attribute double MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES;
+ 
+-    // Dynamic and session rules share MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES; the per-kind values report that shared limit.
+-    [Platform=SUMMIT, ImplementedAs=maxNumberOfDynamicRules] readonly attribute double MAX_NUMBER_OF_DYNAMIC_RULES;
+-    [Platform=SUMMIT, ImplementedAs=maxNumberOfSessionRules] readonly attribute double MAX_NUMBER_OF_SESSION_RULES;
+-    [Platform=SUMMIT, ImplementedAs=maxNumberOfRegexRules] readonly attribute double MAX_NUMBER_OF_REGEX_RULES;
+-    [Platform=SUMMIT, ImplementedAs=guaranteedMinimumStaticRules] readonly attribute double GUARANTEED_MINIMUM_STATIC_RULES;
+-    [Platform=SUMMIT, ImplementedAs=dynamicRulesetIdentifier] readonly attribute DOMString DYNAMIC_RULESET_ID;
+-    [Platform=SUMMIT, ImplementedAs=sessionRulesetIdentifier] readonly attribute DOMString SESSION_RULESET_ID;
+-
+-    // Chrome's enum objects (rule.action.type === chrome.declarativeNetRequest.RuleActionType.MODIFY_HEADERS).
+-    [Platform=SUMMIT, ImplementedAs=ruleActionTypes] readonly attribute any RuleActionType;
+-    [Platform=SUMMIT, ImplementedAs=headerOperations] readonly attribute any HeaderOperation;
+-    [Platform=SUMMIT, ImplementedAs=resourceTypes] readonly attribute any ResourceType;
+-    [Platform=SUMMIT, ImplementedAs=requestMethods] readonly attribute any RequestMethod;
+-    [Platform=SUMMIT, ImplementedAs=domainTypes] readonly attribute any DomainType;
+-    [Platform=SUMMIT, ImplementedAs=unsupportedRegexReasons] readonly attribute any UnsupportedRegexReason;
+-
+-    [Platform=COCOA, ImplementedAs=resourceType] readonly attribute any ResourceType;
+-    [Platform=COCOA, ImplementedAs=unsupportedRegexReason] readonly attribute any UnsupportedRegexReason;
++    [ImplementedAs=resourceType] readonly attribute any ResourceType;
++    [ImplementedAs=unsupportedRegexReason] readonly attribute any UnsupportedRegexReason;
+ 
+     // FIXME: <rdar://71865986> Define MAX_NUMBER_OF_RULES.
+     // FIXME: <rdar://71868241> Define other constants.
+diff --git a/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIWindows.idl b/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIWindows.idl
+--- a/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIWindows.idl
++++ b/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIWindows.idl
+@@ -79,35 +79,28 @@
+ [
+     Conditional=WK_WEB_EXTENSIONS,
+     MainWorldOnly,
+-    UseCPPAPI,
+     ReturnsPromiseWhenCallbackIsOmitted,
+ ] interface WebExtensionAPIWindows {
+ 
+-    // Enum objects and constants of Chrome's types and Firefox's schemas (WebExtensionAPIEnumsSummit.cpp).
+-    [Platform=SUMMIT, ImplementedAs=enumWindowType] readonly attribute any WindowType;
+-    [Platform=SUMMIT, ImplementedAs=enumWindowState] readonly attribute any WindowState;
+-    [Platform=SUMMIT, ImplementedAs=enumCreateType] readonly attribute any CreateType;
++    [RaisesException, Dynamic, ImplementedAs=createWindow] void create([Optional, NSDictionary] any info, [Optional, CallbackHandler] function callback);
+ 
+-    [RaisesStringException, Dynamic, ImplementedAs=createWindow] void create([Optional, JSONValue] any info, [Optional, CallbackHandler] function callback);
++    [RaisesException, NeedsPageIdentifier] void get(double windowID, [Optional, NSDictionary] any properties, [Optional, CallbackHandler] function callback);
++    [RaisesException, NeedsPageIdentifier] void getCurrent([Optional, NSDictionary] any info, [Optional, CallbackHandler] function callback);
++    [RaisesException] void getLastFocused([Optional, NSDictionary] any info, [Optional, CallbackHandler] function callback);
++    [RaisesException] void getAll([Optional, NSDictionary] any info, [Optional, CallbackHandler] function callback);
+ 
+-    [RaisesStringException, NeedsPageIdentifier] void get(double windowID, [Optional, JSONValue] any properties, [Optional, CallbackHandler] function callback);
+-    [RaisesStringException, NeedsPageIdentifier] void getCurrent([Optional, JSONValue] any info, [Optional, CallbackHandler] function callback);
+-    [RaisesStringException] void getLastFocused([Optional, JSONValue] any info, [Optional, CallbackHandler] function callback);
+-    [RaisesStringException] void getAll([Optional, JSONValue] any info, [Optional, CallbackHandler] function callback);
+-
+-    [RaisesStringException, Dynamic] void update(double windowID, [JSONValue] any properties, [Optional, CallbackHandler] function callback);
+-    [RaisesStringException, Dynamic] void remove(double windowID, [Optional, CallbackHandler] function callback);
++    [RaisesException, Dynamic] void update(double windowID, [NSDictionary] any properties, [Optional, CallbackHandler] function callback);
++    [RaisesException, Dynamic] void remove(double windowID, [Optional, CallbackHandler] function callback);
+ 
+     [ImplementedAs=windowIdentifierNone] readonly attribute double WINDOW_ID_NONE;
+     [ImplementedAs=windowIdentifierCurrent] readonly attribute double WINDOW_ID_CURRENT;
+ 
+-    [Platform=COCOA, ImplementedAs=createType] readonly attribute any CreateType;
+-    [Platform=COCOA, ImplementedAs=windowState] readonly attribute any WindowState;
+-    [Platform=COCOA, ImplementedAs=windowType] readonly attribute any WindowType;
++    [ImplementedAs=createType] readonly attribute any CreateType;
++    [ImplementedAs=windowState] readonly attribute any WindowState;
++    [ImplementedAs=windowType] readonly attribute any WindowType;
+ 
+     readonly attribute WebExtensionAPIWindowsEvent onCreated;
+     readonly attribute WebExtensionAPIWindowsEvent onRemoved;
+     readonly attribute WebExtensionAPIWindowsEvent onFocusChanged;
+-    [Platform=SUMMIT] readonly attribute WebExtensionAPIWindowsEvent onBoundsChanged;
+ 
+ };
+diff --git a/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIScripting.idl b/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIScripting.idl
+--- a/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIScripting.idl
++++ b/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPIScripting.idl
+@@ -59,22 +59,16 @@
+     Conditional=WK_WEB_EXTENSIONS,
+     MainWorldOnly,
+     ReturnsPromiseWhenCallbackIsOmitted,
+-    UseCPPAPI,
+ ] interface WebExtensionAPIScripting {
+ 
+-    // Enum objects and constants of Chrome's types and Firefox's schemas (WebExtensionAPIEnumsSummit.cpp).
+-    [Platform=SUMMIT, ImplementedAs=enumStyleOrigin] readonly attribute any StyleOrigin;
++    [RaisesException] void executeScript([NSDictionary] any details, [Optional, CallbackHandler] function callback);
++    [RaisesException] void insertCSS([NSDictionary] any details, [Optional, CallbackHandler] function callback);
++    [RaisesException] void removeCSS([NSDictionary] any details, [Optional, CallbackHandler] function callback);
+ 
+-    // 'func' is a function, which no JSON conversion preserves, so the details value reaches the implementation unconverted.
+-    [RaisesStringException, NeedsScriptContext] void executeScript([ValuesAllowed] any details, [Optional, CallbackHandler] function callback);
+-    [RaisesStringException] void insertCSS([JSONValue] any details, [Optional, CallbackHandler] function callback);
+-    [RaisesStringException] void removeCSS([JSONValue] any details, [Optional, CallbackHandler] function callback);
++    [RaisesException] void registerContentScripts([NSArray=NSDictionary] array scripts, [Optional, CallbackHandler] function callback);
++    [RaisesException] void getRegisteredContentScripts([Optional, NSDictionary] any filter, [Optional, CallbackHandler] function callback);
++    [RaisesException] void unregisterContentScripts([Optional, NSDictionary] any filter, [Optional, CallbackHandler] function callback);
++    [RaisesException] void updateContentScripts([NSArray=NSDictionary] array scripts, [Optional, CallbackHandler] function callback);
+ 
+-    [RaisesStringException] void registerContentScripts([JSONValue=Array] any scripts, [Optional, CallbackHandler] function callback);
+-    [RaisesStringException] void getRegisteredContentScripts([Optional, JSONValue] any filter, [Optional, CallbackHandler] function callback);
+-    [RaisesStringException] void unregisterContentScripts([Optional, JSONValue] any filter, [Optional, CallbackHandler] function callback);
+-    [RaisesStringException] void updateContentScripts([JSONValue=Array] any scripts, [Optional, CallbackHandler] function callback);
+-
+-    [ImplementedAs=executionWorlds] readonly attribute any ExecutionWorld;
+-    [Platform=COCOA, NeedsScriptContext, ImplementedAs=executionWorld] readonly attribute any ExecutionWorld;
++    [NeedsScriptContext, ImplementedAs=executionWorld] readonly attribute any ExecutionWorld;
+ };
+diff --git a/Source/WebKit/DerivedSources.make b/Source/WebKit/DerivedSources.make
+--- a/Source/WebKit/DerivedSources.make
++++ b/Source/WebKit/DerivedSources.make
+@@ -1121,33 +1121,19 @@
+ #
+ 
+ EXTENSION_INTERFACES = \
+-    WebExtensionAPIAction \
+     WebExtensionAPIBookmarks \
+-    WebExtensionAPICommands \
+-    WebExtensionAPICookies \
++    WebExtensionAPIDOM \
+     WebExtensionAPIDeclarativeNetRequest \
+     WebExtensionAPIDevTools \
+     WebExtensionAPIDevToolsExtensionPanel \
+     WebExtensionAPIDevToolsInspectedWindow \
+     WebExtensionAPIDevToolsNetwork \
+     WebExtensionAPIDevToolsPanels \
+-    WebExtensionAPIDOM \
+-    WebExtensionAPIExtension \
+-    WebExtensionAPILocalization \
+-    WebExtensionAPIMenus \
+     WebExtensionAPINotifications \
+-    WebExtensionAPIOffscreen \
+-    WebExtensionAPIPermissions \
+     WebExtensionAPIScripting \
+     WebExtensionAPISidePanel \
+     WebExtensionAPISidebarAction \
+-    WebExtensionAPITabs \
+-    WebExtensionAPIWebNavigation \
+-    WebExtensionAPIWebNavigationEvent \
+-    WebExtensionAPIWebRequest \
+-    WebExtensionAPIWebRequestEvent \
+     WebExtensionAPIWindows \
+-    WebExtensionAPIWindowsEvent \
+ #
+ 
+ EXTENSION_INTERFACES += $(foreach I,$(WEBKITADDITIONS_EXTENSION_INTERFACES),$(if $(call find-webkitadditions-file,$I.idl),$I))
+@@ -1158,18 +1144,31 @@
+ SUPPLEMENTAL_DEPENDENCY_FILE = WebExtensionSupplementalDependencies.txt
+ 
+ CPP_EXTENSION_INTERFACES = \
++    WebExtensionAPIAction \
++    WebExtensionAPIAlarms \
++    WebExtensionAPICommands \
++    WebExtensionAPICookies \
+     WebExtensionAPIEvent \
+-	WebExtensionAPIAlarms \
+-    WebExtensionAPIEvent \
++    WebExtensionAPIExtension \
+     WebExtensionAPIExtensionTypes \
+-	WebExtensionAPINamespace \
++    WebExtensionAPILocalization \
++    WebExtensionAPIMenus \
++    WebExtensionAPINamespace \
++    WebExtensionAPIOffscreen \
++    WebExtensionAPIPermissions \
+     WebExtensionAPIPort \
+     WebExtensionAPIRuntime \
+     WebExtensionAPIStorage \
+     WebExtensionAPIStorageArea \
++    WebExtensionAPITabs \
+     WebExtensionAPITest \
+-	WebExtensionAPIWebPageNamespace \
++    WebExtensionAPIWebNavigation \
++    WebExtensionAPIWebNavigationEvent \
++    WebExtensionAPIWebPageNamespace \
+     WebExtensionAPIWebPageRuntime \
++    WebExtensionAPIWebRequest \
++    WebExtensionAPIWebRequestEvent \
++    WebExtensionAPIWindowsEvent \
+ #
+ 
+ $(SUPPLEMENTAL_DEPENDENCY_FILE) : $(WebKit2)/DerivedSources.make $(WEBKITADDITIONS_PARTIAL_IDL_FILES)
+@@ -1190,11 +1189,11 @@
+ 	@echo Generating bindings for $*...
+ 	$(PERL) -I $(WebCorePrivateHeaders) -I $(EXTENSIONS_SCRIPTS_DIR) $(WebCorePrivateHeaders)/generate-bindings.pl --defines "$(FEATURE_AND_PLATFORM_DEFINES)" --outputDir . --generator Extensions --idlAttributesFile $(IDL_ATTRIBUTES_FILE) --idlFileNamesList $(CPP_IDL_FILE_NAMES_LIST) --supplementalDependencyFile $(SUPPLEMENTAL_DEPENDENCY_FILE) $<
+ 
+-JSWebExtensionAPIUnified.mm: $(BINDINGS_SCRIPTS) $(EXTENSION_INTERFACES:%=JS%.mm)
++JSWebExtensionAPIUnified.mm: $(WebKit2)/DerivedSources.make $(BINDINGS_SCRIPTS) $(EXTENSION_INTERFACES:%=JS%.mm)
+ 	@echo "Generating $@..."
+ 	$(PERL) $(EXTENSIONS_SCRIPTS_DIR)/GenerateImports.pl --output=$@ -- $(EXTENSION_INTERFACES:%=JS%.mm)
+ 
+-JSWebExtensionAPIUnified.cpp: $(BINDINGS_SCRIPTS) $(CPP_EXTENSION_INTERFACES:%=JS%.cpp)
++JSWebExtensionAPIUnified.cpp: $(WebKit2)/DerivedSources.make $(BINDINGS_SCRIPTS) $(CPP_EXTENSION_INTERFACES:%=JS%.cpp)
+ 	@echo "Generating $@..."
+ 	$(PERL) $(EXTENSIONS_SCRIPTS_DIR)/GenerateImports.pl --output=$@ --cpp -- $(CPP_EXTENSION_INTERFACES:%=JS%.cpp)
+ 
+diff --git a/Source/WebKit/WebProcess/Extensions/Bindings/Scripts/CodeGeneratorExtensions.pm b/Source/WebKit/WebProcess/Extensions/Bindings/Scripts/CodeGeneratorExtensions.pm
+--- a/Source/WebKit/WebProcess/Extensions/Bindings/Scripts/CodeGeneratorExtensions.pm
++++ b/Source/WebKit/WebProcess/Extensions/Bindings/Scripts/CodeGeneratorExtensions.pm
+@@ -1112,6 +1112,9 @@
+ sub _includeHeaders
+ {
+     my ($self, $headers, $idlType, $signature) = @_;
++    # The Cocoa target has no generated bindings for the Summit-only
++    # extension backend. Its members already have matching feature guards.
++    return if ($signature->extendedAttributes->{"Platform"} // "") eq "SUMMIT";
+ 
+     $$headers{'"WebFrame.h"'} = 1 if $signature->extendedAttributes->{"NeedsFrame"} || $signature->extendedAttributes->{"NeedsFrameIdentifier"};
+ 
+diff --git a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIAction.h b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIAction.h
+--- a/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIAction.h
++++ b/Source/WebKit/WebProcess/Extensions/API/WebExtensionAPIAction.h
+@@ -80,6 +80,8 @@
+     void isShown(RefPtr<JSON::Value>, Ref<WebExtensionCallbackHandler>&&, String& exception);
+ #endif
+ #if PLATFORM(COCOA)
++    // Cocoa exposes action and browserAction, never the legacy pageAction.
++    bool isPropertyAllowed(const ASCIILiteral&, WebPage*) { return true; }
+     void getTitle(NSDictionary *details, Ref<WebExtensionCallbackHandler>&&, String& outExceptionString);
+     void setTitle(NSDictionary *details, Ref<WebExtensionCallbackHandler>&&, String& outExceptionString);
+ 
+diff --git a/Source/WebKit/WebProcess/Extensions/Bindings/JSWebExtensionWrapper.h b/Source/WebKit/WebProcess/Extensions/Bindings/JSWebExtensionWrapper.h
+--- a/Source/WebKit/WebProcess/Extensions/Bindings/JSWebExtensionWrapper.h
++++ b/Source/WebKit/WebProcess/Extensions/Bindings/JSWebExtensionWrapper.h
+@@ -39,6 +39,7 @@
+ #include <JavaScriptCore/JSStringRefCPP.h>
+ #if PLATFORM(COCOA)
+ #include <JavaScriptCore/JavaScriptCore.h>
++OBJC_CLASS NSDictionary;
+ #else
+ #include <JavaScriptCore/JavaScript.h>
+ #endif
+@@ -240,6 +241,9 @@
+ /// functions that were called without their namespace object as `this`.
+ JSObjectRef unboundExtensionNamespaceMember(JSContextRef, ASCIILiteral name);
+ RefPtr<JSON::Value> toJSONValue(JSContextRef, JSValueRef, NullValuePolicy = NullValuePolicy::NotAllowed, ValuePolicy = ValuePolicy::Recursive);
++#if PLATFORM(COCOA)
++JSValueRef toJSValueRefOrJSNull(JSContextRef, NSDictionary *);
++#endif
+ inline JSValueRef toJSValueRefOrJSNull(JSContextRef context, RefPtr<JSON::Object> value)
+ {
+     ASSERT(context);
+diff --git a/Source/WebKit/WebProcess/Extensions/Bindings/Cocoa/JSWebExtensionWrapperCocoa.mm b/Source/WebKit/WebProcess/Extensions/Bindings/Cocoa/JSWebExtensionWrapperCocoa.mm
+--- a/Source/WebKit/WebProcess/Extensions/Bindings/Cocoa/JSWebExtensionWrapperCocoa.mm
++++ b/Source/WebKit/WebProcess/Extensions/Bindings/Cocoa/JSWebExtensionWrapperCocoa.mm
+@@ -147,6 +147,11 @@
+     return object ? toJSValueRef(context, object) : JSValueMakeNull(context);
+ }
+ 
++JSValueRef toJSValueRefOrJSNull(JSContextRef context, NSDictionary *object)
++{
++    return toJSValueRefOrJSNull(context, static_cast<id>(object));
++}
++
+ NSArray *toNSArray(JSContextRef context, JSValueRef value, Class containingObjectsOfClass)
+ {
+     ASSERT(containingObjectsOfClass);
+diff --git a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIWebRequestCocoa.mm b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIWebRequestCocoa.mm
+--- a/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIWebRequestCocoa.mm
++++ b/Source/WebKit/WebProcess/Extensions/API/Cocoa/WebExtensionAPIWebRequestCocoa.mm
+@@ -67,6 +67,8 @@
+     return types;
+ }
+ 
++// Sources.txt builds the shared C++ events for Summit.
++#if !USE(SUMMIT)
+ WebExtensionAPIWebRequestEvent& WebExtensionAPIWebRequest::onBeforeRequest() LIFETIME_BOUND
+ {
+     // Documentation: https://developer.mozilla.org/docs/Mozilla/Add-ons/WebExtensions/API/webRequest/onBeforeRequest
+@@ -480,6 +482,8 @@
+     });
+ }
+ 
++#endif // !USE(SUMMIT)
++
+ } // namespace WebKit
+ 
+ #endif // ENABLE(WK_WEB_EXTENSIONS)
+diff --git a/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPICookies.idl b/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPICookies.idl
+--- a/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPICookies.idl
++++ b/Source/WebKit/WebProcess/Extensions/Interfaces/WebExtensionAPICookies.idl
+@@ -88,7 +88,7 @@
+ 
+     [RaisesStringException] void set([JSONValue] any details, [Optional, CallbackHandler] function callback);
+     [RaisesStringException] void remove([JSONValue] any details, [Optional, CallbackHandler] function callback);
+-    [RaisesStringException] void getPartitionKey([JSONValue] any details, [Optional, CallbackHandler] function callback);
++    [Platform=SUMMIT, RaisesStringException] void getPartitionKey([JSONValue] any details, [Optional, CallbackHandler] function callback);
+ 
+     void getAllCookieStores([Optional, CallbackHandler] function callback);
+ 
+diff --git a/Source/WebCore/page/LocalFrame.cpp b/Source/WebCore/page/LocalFrame.cpp
+--- a/Source/WebCore/page/LocalFrame.cpp
++++ b/Source/WebCore/page/LocalFrame.cpp
+@@ -805,7 +805,7 @@
+     return nullptr;
+ }
+ 
+-UserContentProvider* LocalFrame::userContentProvider()
++WEBCORE_EXPORT UserContentProvider* LocalFrame::userContentProvider()
+ {
+     auto* document = this->document();
+     if (auto* documentLoader = document ? document->loader() : nullptr) {
+diff --git a/Source/WebCore/history/HistoryItem.cpp b/Source/WebCore/history/HistoryItem.cpp
+--- a/Source/WebCore/history/HistoryItem.cpp
++++ b/Source/WebCore/history/HistoryItem.cpp
+@@ -362,7 +362,7 @@
+ 
+ // We do same-document navigation if going to a different item and the following is true:
+ // - The other item corresponds to the same document (for history entries created via pushState or fragment changes).
+-bool HistoryItem::shouldDoSameDocumentNavigationTo(HistoryItem& otherItem) const
++WEBCORE_EXPORT bool HistoryItem::shouldDoSameDocumentNavigationTo(HistoryItem& otherItem) const
+ {
+     if (m_itemID == otherItem.itemID())
+         return false;
+@@ -411,7 +411,7 @@
+     return equalIgnoringFragmentIdentifier(url(), document.url());
+ }
+ 
+-void HistoryItem::notifyChanged()
++WEBCORE_EXPORT void HistoryItem::notifyChanged()
+ {
+     m_client->historyItemChanged(*this);
+ }
+diff --git a/Source/WebCore/page/scrolling/ScrollingTree.cpp b/Source/WebCore/page/scrolling/ScrollingTree.cpp
+--- a/Source/WebCore/page/scrolling/ScrollingTree.cpp
++++ b/Source/WebCore/page/scrolling/ScrollingTree.cpp
+@@ -1408,7 +1408,7 @@
+     m_treeState.nominalFramesPerSecond = nominalFramesPerSecond;
+ }
+ 
+-PlatformDisplayID ScrollingTree::displayID()
++WEBCORE_EXPORT PlatformDisplayID ScrollingTree::displayID()
+ {
+     Locker locker { m_treeStateLock };
+     return m_treeState.displayID;
+diff --git a/Source/WebCore/contentextensions/ContentExtension.cpp b/Source/WebCore/contentextensions/ContentExtension.cpp
+--- a/Source/WebCore/contentextensions/ContentExtension.cpp
++++ b/Source/WebCore/contentextensions/ContentExtension.cpp
+@@ -42,7 +42,7 @@
+ namespace WebCore::ContentExtensions {
+ 
+ #if USE(SUMMIT)
+-ContentExtension::~ContentExtension() = default;
++WEBCORE_EXPORT ContentExtension::~ContentExtension() = default;
+ #endif
+ 
+ Ref<ContentExtension> ContentExtension::create(const String& identifier, Ref<CompiledContentExtension>&& compiledExtension, URL&& extensionBaseURL, ShouldCompileCSS shouldCompileCSS)
+diff --git a/Source/WebCore/platform/network/ResourceRequestBase.cpp b/Source/WebCore/platform/network/ResourceRequestBase.cpp
+--- a/Source/WebCore/platform/network/ResourceRequestBase.cpp
++++ b/Source/WebCore/platform/network/ResourceRequestBase.cpp
+@@ -464,7 +464,7 @@
+     return httpHeaderField(HTTPHeaderName::Referer);
+ }
+ 
+-bool ResourceRequestBase::hasHTTPReferrer() const
++WEBCORE_EXPORT bool ResourceRequestBase::hasHTTPReferrer() const
+ {
+     return m_requestData.m_httpHeaderFields.contains(HTTPHeaderName::Referer);
+ }
+@@ -748,7 +748,7 @@
+     m_requestData.m_isPrivateTokenUsageByThirdPartyAllowed = isPrivateTokenUsageByThirdPartyAllowed;
+ }
+ 
+-void ResourceRequestBase::setWasSchemeOptimisticallyUpgraded(bool wasSchemeOptimisticallyUpgraded)
++WEBCORE_EXPORT void ResourceRequestBase::setWasSchemeOptimisticallyUpgraded(bool wasSchemeOptimisticallyUpgraded)
+ {
+     m_requestData.m_wasSchemeOptimisticallyUpgraded = wasSchemeOptimisticallyUpgraded;
+ }
+diff --git a/Source/WebCore/dom/Document.cpp b/Source/WebCore/dom/Document.cpp
+--- a/Source/WebCore/dom/Document.cpp
++++ b/Source/WebCore/dom/Document.cpp
+@@ -3387,7 +3387,7 @@
+     return WTF::move(elementStyle.style);
+ }
+ 
+-bool Document::updateLayoutIfDimensionsOutOfDate(Element& element, OptionSet<DimensionsCheck> dimensionsCheck, OptionSet<LayoutOptions> layoutOptions)
++WEBCORE_EXPORT bool Document::updateLayoutIfDimensionsOutOfDate(Element& element, OptionSet<DimensionsCheck> dimensionsCheck, OptionSet<LayoutOptions> layoutOptions)
+ {
+     ASSERT_WITH_SECURITY_IMPLICATION(isMainThread());
+ 
+diff --git a/Source/WebCore/page/UserContentProvider.cpp b/Source/WebCore/page/UserContentProvider.cpp
+--- a/Source/WebCore/page/UserContentProvider.cpp
++++ b/Source/WebCore/page/UserContentProvider.cpp
+@@ -134,7 +134,7 @@
+     return !mainFrameURL.hasSpecialScheme() && initiatingURL.protocolIsInHTTPFamily();
+ }
+ 
+-ContentRuleListResults UserContentProvider::processContentRuleListsForLoad(Page& page, const URL& url, OptionSet<ContentExtensions::ResourceType> resourceType, DocumentLoader& initiatingDocumentLoader, const URL& redirectFrom, const String& requestMethod) const
++WEBCORE_EXPORT ContentRuleListResults UserContentProvider::processContentRuleListsForLoad(Page& page, const URL& url, OptionSet<ContentExtensions::ResourceType> resourceType, DocumentLoader& initiatingDocumentLoader, const URL& redirectFrom, const String& requestMethod) const
+ {
+     RefPtr<DocumentLoader> policyDocumentLoader;
+     RefPtr<RemoteFrame> policyRemoteFrame;
+diff --git a/Source/WebCore/platform/network/ResourceResponseBase.cpp b/Source/WebCore/platform/network/ResourceResponseBase.cpp
+--- a/Source/WebCore/platform/network/ResourceResponseBase.cpp
++++ b/Source/WebCore/platform/network/ResourceResponseBase.cpp
+@@ -579,7 +579,7 @@
+     return m_httpVersion.startsWith("HTTP/0.9"_s);
+ }
+ 
+-String ResourceResponseBase::httpHeaderField(StringView name) const
++WEBCORE_EXPORT String ResourceResponseBase::httpHeaderField(StringView name) const
+ {
+     lazyInit(CommonFieldsOnly);
+ 
+diff --git a/Source/JavaScriptCore/runtime/ArrayConstructor.cpp b/Source/JavaScriptCore/runtime/ArrayConstructor.cpp
+--- a/Source/JavaScriptCore/runtime/ArrayConstructor.cpp
++++ b/Source/JavaScriptCore/runtime/ArrayConstructor.cpp
+@@ -172,7 +172,7 @@
+     ASSERT_NOT_REACHED();
+ }
+ 
+-bool isArraySlow(JSGlobalObject* globalObject, ProxyObject* argument)
++JS_EXPORT_PRIVATE bool isArraySlow(JSGlobalObject* globalObject, ProxyObject* argument)
+ {
+     return isArraySlowInline(globalObject, argument);
+ }
+diff --git a/Source/ThirdParty/libwebrtc/Configurations/libwebrtc.exp b/Source/ThirdParty/libwebrtc/Configurations/libwebrtc.exp
+--- a/Source/ThirdParty/libwebrtc/Configurations/libwebrtc.exp
++++ b/Source/ThirdParty/libwebrtc/Configurations/libwebrtc.exp
+@@ -478,3 +478,11 @@
+ __ZN6webrtc10I410Buffer12MutableDataVEv
+ __ZN6webrtc14SdpVideoFormatC1ENSt3__117basic_string_viewIcNS1_11char_traitsIcEEEEONS_17CodecParameterMapE
+ __ZN6webrtc11MediaStreamC2ENSt3__117basic_string_viewIcNS1_11char_traitsIcEEEE
++__ZN6webrtc18callback_list_impl21CallbackListReceivers11AddReceiverINS_15UntypedFunction29NontrivialUntypedFunctionArgsEEEvPKvT_
++__ZN6webrtc18callback_list_impl21CallbackListReceivers15RemoveReceiversEPKv
++__ZN6webrtc28RtpHeaderExtensionCapabilityC1ENSt3__117basic_string_viewIcNS1_11char_traitsIcEEEENS_23RtpTransceiverDirectionE
++__ZN6webrtc5Clock16GetRealTimeClockEv
++__ZNK6webrtc18SessionDescription22GetTransportInfoByNameENSt3__117basic_string_viewIcNS1_11char_traitsIcEEEE
++__ZNK6webrtc27SessionDescriptionInterface10candidatesEm
++__ZNK6webrtc9Candidate20ToCandidateAttributeEb
++__ZN6webrtc7IPIsAnyERKNS_9IPAddressE
+diff --git a/Source/WebKit/Platform/summit/SummitWebPagePreferences.cpp b/Source/WebKit/Platform/summit/SummitWebPagePreferences.cpp
+--- a/Source/WebKit/Platform/summit/SummitWebPagePreferences.cpp
++++ b/Source/WebKit/Platform/summit/SummitWebPagePreferences.cpp
+@@ -178,7 +178,14 @@
+     // It still needs SUMMIT_WEBGPU=1 (#456) and a Vulkan adapter (#158).
+     // Hardened mode turns it off in any case.
+     const char* webGPU = std::getenv("SUMMIT_WEBGPU");
++#if PLATFORM(COCOA)
++    // Cocoa uses Metal. Preserve WebKit's OS and hardware defaults unless
++    // Summit explicitly overrides them.
++    if (webGPU || summitPreferenceOff("webgpu"))
++        preferences.setWebGPUEnabled(webGPU && !std::strcmp(webGPU, "1") && !summitPreferenceOff("webgpu"));
++#else
+     preferences.setWebGPUEnabled(webGPU && !std::strcmp(webGPU, "1") && !summitPreferenceOff("webgpu"));
++#endif
+ #endif
+     // <input type=checkbox switch> (Safari 17.4), drawn by the Adwaita
+     // toggle button control (ToggleButtonAdwaita::drawSwitch).
+diff --git a/Tools/Scripts/build-webkit b/Tools/Scripts/build-webkit
+--- a/Tools/Scripts/build-webkit
++++ b/Tools/Scripts/build-webkit
+@@ -454,6 +454,10 @@
+         exit exitStatus($result);
+     }
+ 
++    # The browser-only scheme needs no host layout-test utilities.
++    # ImageDiff is a separate project outside this Xcode workspace.
++    exit exitStatus($result) if $scheme eq "Everything up to WebKit";
++
+     # Build ImageDiff for host
+     my @command = File::Spec->catfile(getcwd(), "/Tools/Scripts/build-imagediff");
+     chdirWebKit();
+diff --git a/Source/WebKit/WebProcess/WebPage/summit/WebPageRequestedPictureInPictureSummit.cpp b/Source/WebKit/WebProcess/WebPage/summit/WebPageRequestedPictureInPictureSummit.cpp
+--- a/Source/WebKit/WebProcess/WebPage/summit/WebPageRequestedPictureInPictureSummit.cpp
++++ b/Source/WebKit/WebProcess/WebPage/summit/WebPageRequestedPictureInPictureSummit.cpp
+@@ -25,7 +25,7 @@
+ #include "config.h"
+ #include "WebPage.h"
+ 
+-#if USE(SUMMIT) && ENABLE(PICTURE_IN_PICTURE_API)
++#if USE(SUMMIT) && ENABLE(PICTURE_IN_PICTURE_API) && (PLATFORM(HAIKU) || PLATFORM(WPE))
+ #include "MessageSenderInlines.h"
+ #include "WebPageProxyMessages.h"
+ #include <WebCore/Document.h>
+diff --git a/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp b/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp
+--- a/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp
++++ b/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp
+@@ -83,7 +83,7 @@
+ using namespace WebCore;
+ 
+ #if USE(SUMMIT)
+-static bool traceWheelRoute()
++[[maybe_unused]] static bool traceWheelRoute()
+ {
+     static bool enabled = [] {
+         const char* value = std::getenv("SUMMIT_WHEEL_ROUTE_TRACE");
+diff --git a/Source/WebCore/platform/graphics/avfoundation/objc/CDMInstanceFairPlayStreamingAVFObjC.mm b/Source/WebCore/platform/graphics/avfoundation/objc/CDMInstanceFairPlayStreamingAVFObjC.mm
+--- a/Source/WebCore/platform/graphics/avfoundation/objc/CDMInstanceFairPlayStreamingAVFObjC.mm
++++ b/Source/WebCore/platform/graphics/avfoundation/objc/CDMInstanceFairPlayStreamingAVFObjC.mm
+@@ -362,3 +362,7 @@ bool CDMInstanceFairPlayStreamingAVFObjC::supportsMediaCapability(const CDMMediaCapability& capability)
+     // FairPlay only supports 'cbcs' encryption:
++#if USE(SUMMIT) && ENABLE(SUMMIT_ENCRYPTED_MEDIA_CAPABILITIES)
++    if (!capability.encryptionScheme.isNull() && capability.encryptionScheme != "cbcs"_s)
++#else
+     if (capability.encryptionScheme && capability.encryptionScheme.value() != CDMEncryptionScheme::cbcs)
++#endif
+         return false;

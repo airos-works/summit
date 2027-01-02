@@ -158,6 +158,20 @@ DetailOffer Details(Profile& profile, FormHistory& forms, uint32_t enabled, cons
     return offer;
 }
 
+DetailOffer WebDetailRequest(Profile& profile, FormHistory& forms, uint32_t enabled, const std::string& topURL,
+    bool secure, bool privateMode, bool passwords, std::string_view message)
+{
+    if (privateMode || !secure || !topURL.starts_with("https://") || SyncAuthorizationURL(topURL)
+        || message.empty() || message.size() > 256 * 1024)
+        return {};
+    auto body = Json::parse(message, nullptr, false);
+    if (!body.is_object()) return {};
+    auto offer = Details(profile, forms, enabled, topURL, true, passwords, body);
+    if (auto secret = body.find("password"); secret != body.end() && secret->is_string())
+        Erase(secret->get_ref<std::string&>());
+    return offer;
+}
+
 bool PopulateSignIns(DetailOffer& offer, LocalSignIns& store)
 {
     if (!offer.SignIn()) return false;

@@ -34,6 +34,12 @@ using SpaceMap = std::map<std::string, Space>;
 // The container a space's new tabs open in is this device's (containers
 // are not synced): kept apart, by space.
 using SpaceContainers = std::map<std::string, uint32_t>;
+// When the engine's named stores belong to spaces, a space can choose
+// another space's store for new tabs without losing access to its own.
+// An empty source opts out. The choice is local, just like the stores.
+using SpaceContainerSources = std::map<std::string, std::string>;
+SpaceContainerSources ValidSpaceContainerSources(const SpaceMap&, const SpaceContainers&, const SpaceContainerSources&);
+SpaceContainers NewTabContainers(const SpaceMap&, const SpaceContainers&, const SpaceContainerSources&);
 
 constexpr size_t kMaxSpaces = 32;
 constexpr size_t kMaxSpaceName = 64, kMaxSpaceIcon = 16, kMaxSpaceID = 32;
@@ -70,6 +76,16 @@ bool TabInSpace(const std::vector<SpaceEntry>&, const std::string& active, const
     bool pinned, uint32_t tabContainer);
 // The space before or after one (direction -1 or 1), wrapping around.
 std::string NeighbourSpace(const std::vector<SpaceEntry>&, const std::string& from, int direction);
+
+// The window supplies eligible tabs in strip order. Selection order is
+// independent of background navigation, sound and memory-saver activity.
+struct SpaceCandidate {
+    int64_t id;
+    uint64_t selectionOrder;
+    bool shared;
+};
+int64_t PreferredSpaceTab(const std::vector<SpaceCandidate>&);
+std::string UnusedSpaceColor(const SpaceMap&);
 
 // Editing the profile's list. A profile without spaces gets its default
 // one as a real space first, so that the tabs already open stay together

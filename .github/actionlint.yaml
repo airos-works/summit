@@ -2,4 +2,5 @@ self-hosted-runner:
   labels:
     - airos-android
     - airos-summit
+    - airos-summit-apple
     - airos-summit-windows

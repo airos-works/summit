@@ -21,6 +21,9 @@ namespace summit::pageselection {
 
 extern const char* const kJumpToSelectionScript;
 extern const char* const kSelectionForFindScript;
+// A selection in the focused frame, otherwise visible article or page
+// text. Returns { text, language, selected } for a local speech engine.
+extern const char* const kReadAloudScript;
 // The first line with something in it, trimmed, at most 1000 bytes.
 std::string FindText(std::string_view selected);
 

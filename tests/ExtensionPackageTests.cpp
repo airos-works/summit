@@ -1,5 +1,8 @@
 #include "core/BlockingRules.h"
 #include "core/ExtensionPackage.h"
+#ifdef SUMMIT_STORE_VERIFIER
+#include "core/SignedExtensionFolder.h"
+#endif
 #include "TestPosix.h"
 #include <cstdlib>
 #include <fstream>
@@ -128,6 +131,53 @@ int main(int argc, char** argv)
         for (const char* package : { "package.zip", "package.crx", "stored.xpi" })
             check(!SafariWebExtensionArchiveFolder(fixtures / package), std::string(package) + " is not a Safari app");
         check(!SafariWebExtensionArchiveFolder(fixtures / "unpacked"), "directory is not an archive");
+        const auto folder = root / "review";
+        auto refusedBase = [&](uint64_t offset) {
+            try {
+                ExtractArchiveFolder(fixtures / "package.zip", "", folder, 1 << 20, offset);
+            } catch (const std::runtime_error&) { return true; }
+            return false;
+        };
+        check(refusedBase(8) && !fs::exists(folder), "reject an unexpected ZIP offset before writing files");
+        check(!refusedBase(0) && fs::exists(folder / "manifest.json"), "unpack a complete ZIP");
+        check(refusedBase(0), "never overwrite a previous review folder");
+#ifdef SUMMIT_STORE_VERIFIER
+        InstalledExtension previous;
+        previous.identifier = "a@example.org";
+        previous.version = "2.10";
+        previous.source = "firefox";
+        previous.enabled = false;
+        auto accepts = [&](std::string id, std::string source, std::string version) {
+            InstalledExtension next;
+            next.identifier = id;
+            next.source = source;
+            next.version = version;
+            next.enabled = true;
+            try { PrepareStoreReplacement(next, previous); }
+            catch (const std::runtime_error&) { return false; }
+            check(!next.enabled, "updating a disabled extension leaves it disabled");
+            return true;
+        };
+        check(accepts(previous.identifier, "firefox", "2.11"), "accept a newer release");
+        check(!accepts(previous.identifier, "firefox", "2.9") && !accepts(previous.identifier, "firefox", "2.10.0"),
+            "no downgrade or reinstall");
+        check(!accepts(previous.identifier, "chrome", "3") && !accepts("b@example.org", "firefox", "3"),
+            "an update cannot switch extension or store");
+        const auto catalog = root / "catalog";
+        FirefoxStoreFile metadata { "", previous.identifier, "sha256:" + std::string(64, '0'), fs::file_size(fixtures / "stored.xpi") };
+        bool badDigest = false;
+        try { StageSignedExtension(catalog, fixtures / "stored.xpi", "firefox", previous.identifier, nullptr, &metadata); }
+        catch (const std::runtime_error& error) { badDigest = std::string(error.what()).find("hash") != std::string::npos; }
+        check(badDigest && fs::is_empty(catalog / "packages"), "check Mozilla hash before unpacking");
+
+        for (const char* package : { "package.zip", "package.crx", "stored.xpi", "safari.ipa" }) {
+            bool rejected = false;
+            try { StageSignedExtension(catalog, fixtures / package, "", ""); }
+            catch (const std::runtime_error&) { rejected = true; }
+            check(rejected && !fs::exists(catalog / "catalog.json") && fs::is_empty(catalog / "packages"),
+                std::string(package) + " must have a valid store signature before review");
+        }
+#endif
         for (const char* package : { "safari-app.zip", "safari.ipa" }) {
             const auto out = root / package;
             ExtractArchiveFolder(fixtures / package, *SafariWebExtensionArchiveFolder(fixtures / package), out, 1 << 20);

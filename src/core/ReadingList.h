@@ -40,6 +40,10 @@ void RemoveReadingListArchive(const std::filesystem::path& folder, const std::st
 // The item of an address (fragments ignored), or nullptr.
 const ReadingListItem* FindReadingListURL(const std::vector<ReadingListItem>& list, std::string_view url);
 ReadingListItem* FindReadingListItem(std::vector<ReadingListItem>& list, std::string_view id);
+// Check again when a background archive finishes. A deleted page can be
+// re-added under a different id, or Sync can replace its address.
+ReadingListItem* ReadingListArchiveTarget(std::vector<ReadingListItem>& list, std::string_view id,
+    std::string_view url, bool privateMode);
 // Adds a page at the top (unread), or moves the existing item of its address
 // there, unread again, with the newer title. Returns the item's id; empty
 // when the address is not kept. Past the limit the oldest read items go

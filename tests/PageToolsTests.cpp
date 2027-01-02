@@ -1,6 +1,6 @@
 // The page tools' rules (#718, #720, #732, #740): what the page scripts say
 // is read with care, where the Search button goes, when the toolbar hides.
-// The scripts themselves run in the engine only (docs/browser-ui.md).
+// Exercise the compiled speech script with Node and in the Apple browser.
 #include "core/PageSelection.h"
 #include "core/ScrollChrome.h"
 #include "core/SelectionSearch.h"
@@ -155,8 +155,12 @@ static void TestSettings()
         CHECK(summit::commands::Find(id));
 }
 
-int main()
+int main(int argc, char** argv)
 {
+    if (argc == 2 && std::string_view(argv[1]) == "--read-aloud") {
+        std::puts(summit::pageselection::kReadAloudScript);
+        return 0;
+    }
     TestSelection();
     TestToolbar();
     TestSettings();

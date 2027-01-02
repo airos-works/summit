@@ -6,8 +6,11 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../src/core/PageCapture.cpp', import.meta.url), 'utf8');
-const from = source.indexOf('R"js(', source.indexOf('kMetricsScript')) + 5;
-const script = source.slice(from, source.indexOf(')js"', from));
+function scriptFor(name) {
+    const from = source.indexOf('R"js(', source.indexOf(name)) + 5;
+    return source.slice(from, source.indexOf(')js"', from));
+}
+const script = scriptFor('kMetricsScript');
 
 const measured = ({ client, inner, scroll, view }) => {
     const root = { clientWidth: client[0], clientHeight: client[1], scrollWidth: scroll[0], scrollHeight: scroll[1] };
@@ -35,4 +38,28 @@ assert.deepEqual([page.viewWidth, page.viewHeight, page.width], [400, 700, 400])
 // Not to be trusted, or not there.
 assert.equal(measured({ client: [400, 700], inner: [415, 700], view: [300, 350, 1], scroll: [400, 5000] }).viewWidth, 400);
 assert.equal(measured({ client: [400, 700], inner: [415, 700], scroll: [400, 5000] }).viewWidth, 400);
+// WebKit serializes CSSOM writes lazily. A removal before synchronization
+// clears the properties but leaves an empty attribute when markup is read.
+for (const original of [null, '', 'color: blue']) {
+    const header = {
+        value: original, pending: 'position: absolute !important',
+        hasAttribute() {
+            if (this.pending !== null) this.value = this.pending;
+            this.pending = null;
+            return this.value !== null;
+        },
+        removeAttribute() {
+            if (this.pending !== null) this.pending = '';
+            this.value = null;
+        },
+        setAttribute(name, value) {
+            this.pending = null;
+            this.value = value;
+        },
+    };
+    const context = { summitCapture: { boxes: [[header, original]], lazy: [] }, scrollTo() {} };
+    assert.equal(vm.runInNewContext(scriptFor('kRestoreScript'), context), true);
+    assert.equal(header.hasAttribute('style'), original !== null);
+    assert.equal(header.value, original);
+}
 console.log('page capture script: ok');

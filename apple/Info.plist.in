@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    ${engine_metadata}
+    <key>TrackerRulesVersion</key><string>${rules_version}</string>
+    <key>CFBundleName</key><string>Summit</string>
+    <key>CFBundleDisplayName</key><string>Summit</string>
+    <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+    <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
+    <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key><string>works.airos.summit.tab</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+            <key>UTTypeDescription</key><string>Summit Tab</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>works.airos.summit.tab-group</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+            <key>UTTypeDescription</key><string>Summit Tab Group</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>works.airos.summit.bookmark</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+            <key>UTTypeDescription</key><string>Summit Bookmark</string>
+        </dict>
+    </array>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>$(PRODUCT_BUNDLE_IDENTIFIER).web</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>CFBundleURLSchemes</key>
+            <array><string>http</string><string>https</string></array>
+        </dict>
+    </array>
+    <key>NSFaceIDUsageDescription</key><string>Verify it’s you before accessing Summit’s saved sign-ins.</string>
+    <key>NSPhotoLibraryAddUsageDescription</key><string>Save a page capture to Photos when you choose Save to Photos.</string>
+    <key>NSCameraUsageDescription</key><string>Share video with a website when you allow it.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Share audio with a website when you allow it.</string>
+    <key>NSLocationWhenInUseUsageDescription</key><string>Share your location with a website when you allow it.</string>
+    <key>NSAppTransportSecurity</key>
+    <dict><key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict>
+    <key>UILaunchScreen</key><dict/>
+    <key>UISupportedInterfaceOrientations</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+        <string>UIInterfaceOrientationPortraitUpsideDown</string>
+        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>
+    </array>
+</dict>
+</plist>

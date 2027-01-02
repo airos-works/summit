@@ -20,6 +20,9 @@ Refresh refreshes the feed.
 
 On Windows they are in the same place; see [windows.md](windows.md#live-folders).
 
+On Mac and wide iPad windows, [GitHub and GitLab folders](apple.md#live-folders)
+appear in the sidebar and the Tabs panel. On iPhone, open the Tabs panel.
+
 ## What a folder lists
 
 - **GitHub**: yours, the ones you are asked to review, the ones assigned to

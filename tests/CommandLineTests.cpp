@@ -9,6 +9,9 @@
 #include <fstream>
 #include <iostream>
 #include <thread>
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 #ifndef _WIN32
 #include <sys/wait.h>
 #endif
@@ -156,7 +159,13 @@ int main(int argc, char** argv)
         const auto save = [&](bool enabled, const std::string& token) {
             std::ofstream(profile + "/profile.json") << Json({ { "mcp", { { "enabled", enabled }, { "port", http.BoundPort() }, { "token", token } } } });
         };
-        const std::string program = Quote(argv[1]) + " --profile " + Quote(profile) + " ";
+        std::string program = Quote(argv[1]) + " --profile " + Quote(profile) + " ";
+#if defined(__APPLE__) && TARGET_OS_SIMULATOR
+        // popen starts the Mac's /bin/sh, which drops dyld variables.
+        // Restore the simulator runtime for the iOS CLI it launches.
+        if (const char* root = std::getenv("DYLD_ROOT_PATH"))
+            program = "DYLD_ROOT_PATH=" + Quote(root) + " " + program;
+#endif
         std::string output;
         save(true, "secret");
         Expect(RunProgram(program + "tabs", output) == kOk && output == "1.1\t*\thttps://a.test/\tA\n" && client == "summit-cli", "tabs: " + output);

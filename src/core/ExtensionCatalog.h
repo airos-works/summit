@@ -75,6 +75,9 @@ public:
     explicit ExtensionCatalog(std::filesystem::path root);
     bool Load(std::vector<InstalledExtension>&, std::string& error) const;
     bool MayOverrideStartup() const;
+    // For engines that load unpacked folders without their own fingerprint.
+    // Pass a private staged copy. Throws on links or unreadable files.
+    static std::string UnpackedFingerprint(const std::filesystem::path& root);
     // The identity becomes a storage directory. Check for invalid names
     // and filesystem aliases before loading a new installation.
     static void CheckNewIdentity(const std::vector<InstalledExtension>&, const std::string& identifier);

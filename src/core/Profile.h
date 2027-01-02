@@ -800,6 +800,9 @@ struct Profile {
     // the next start) and the container new tabs open in
     // (kNewTabsNoContainer, kNewTabsTemporary or a container).
     std::vector<ContainerRule> containerRules;
+    // Where named stores are owned by spaces, the source for new tabs can
+    // be chosen separately from the space that owns the website data.
+    SpaceContainerSources spaceContainerSources;
     std::vector<uint32_t> temporaryContainers;
     int64_t newTabContainer = kNewTabsNoContainer;
     // The sites in Compatibility mode (#628): extensions are off there.

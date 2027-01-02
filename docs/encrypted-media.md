@@ -2,6 +2,12 @@
 
 Summit uses the system's [Widevine on Android](android-widevine.md) and
 [PlayReady on Windows](windows-playready.md) with per-site permission.
+The [Apple development builds](apple.md) use the Cocoa media backend
+with Summit WebKit on macOS and system WebKit on iPhone and iPad.
+Their automated checks cover FairPlay key creation and a separate encrypted
+HLS stream using Clear Key. A manual Netflix Test Patterns run on Apple
+silicon played with media keys attached. The test does not identify the key
+system or verify other services.
 
 Summit implements `navigator.requestMediaKeySystemAccess()`, `MediaKeys`,
 `MediaKeySession`, encrypted initialization-data events, key status changes,

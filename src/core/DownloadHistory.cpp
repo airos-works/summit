@@ -56,6 +56,21 @@ bool Flag(const json& item, const char* key)
 }
 }
 
+bool IsAttachmentDisposition(std::string_view field)
+{
+    auto token = field.substr(0, field.find(';'));
+    while (!token.empty() && (token.front() == ' ' || token.front() == '\t')) token.remove_prefix(1);
+    while (!token.empty() && (token.back() == ' ' || token.back() == '\t')) token.remove_suffix(1);
+    constexpr std::string_view attachment = "attachment";
+    if (token.size() != attachment.size()) return false;
+    for (size_t i = 0; i < token.size(); ++i) {
+        char c = token[i];
+        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        if (c != attachment[i]) return false;
+    }
+    return true;
+}
+
 std::string DownloadValidator(const DownloadAnswer& answer)
 {
     const auto lower = [](std::string text) {

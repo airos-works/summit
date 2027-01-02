@@ -49,6 +49,14 @@ ReadingListItem* FindReadingListItem(std::vector<ReadingListItem>& list, std::st
     return nullptr;
 }
 
+ReadingListItem* ReadingListArchiveTarget(std::vector<ReadingListItem>& list, std::string_view id,
+    std::string_view url, bool privateMode)
+{
+    if (privateMode || !IsReadingListID(id)) return nullptr;
+    auto* item = FindReadingListItem(list, id);
+    return item && IsReadingListURL(item->url) && SameReadingListPage(item->url, url) ? item : nullptr;
+}
+
 std::string AddToReadingList(std::vector<ReadingListItem>& list, const std::string& url, const std::string& title,
     int64_t now, std::vector<std::string>* dropped)
 {

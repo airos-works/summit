@@ -75,7 +75,8 @@ std::optional<std::string> SafariWebExtensionArchiveFolder(const std::filesystem
 // gives it) into destination, a new directory: at most 10,000 entries, 64 MiB
 // a file and limit bytes in all, each checked against its CRC. Paths that
 // leave the folder, and symbolic links, are refused. Throws
-// std::runtime_error with the reason.
+// std::runtime_error with the reason. For a signed package, expectedBase
+// is the offset where the verifier says the ZIP starts.
 void ExtractArchiveFolder(const std::filesystem::path& archive, const std::string& folder,
-    const std::filesystem::path& destination, uint64_t limit);
+    const std::filesystem::path& destination, uint64_t limit, std::optional<uint64_t> expectedBase = {});
 }

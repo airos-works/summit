@@ -7,9 +7,11 @@
 #include "core/CertificateRevocations.h"
 #include "core/ContentBlocker.h"
 #include "core/DevToolsFormat.h"
+#include "core/DownloadHistory.h"
 #include "core/ExtensionBlocklist.h"
 #include "core/ExtensionPackage.h"
 #include "core/ExtensionUpdate.h"
+#include "core/ExtensionStore.h"
 #include "core/Favicon.h"
 #include "core/PrintPaper.h"
 #include "core/NetworkSettings.h"
@@ -27,6 +29,7 @@
 #include "core/ReleaseSignature.h"
 #include "core/SafeBrowsing.h"
 #include "core/SyncVault.h"
+#include "core/SavedDetails.h"
 #include "core/TranslationModels.h"
 #include "core/UpdateCheck.h"
 #include "core/WebAppManifest.h"
@@ -155,6 +158,8 @@ void Updates(std::string_view input)
 {
     const std::string text(input);
     std::string error;
+    ParseExtensionStoreURL(input);
+    try { ParseFirefoxStoreFile(input); } catch (const std::runtime_error&) { }
     ParseRelease(text, error);
     ParseComparison(text, error);
     ParseChecksums(input);
@@ -279,6 +284,14 @@ void Signed(std::string_view input)
         Broken("only a signed revocation list is accepted");
 }
 
+void DetailMessages(std::string_view input)
+{
+    Profile profile;
+    FormHistory forms({}, false);
+    for (bool passwords : {true, false})
+        sync::WebDetailRequest(profile, forms, sync::Logins | sync::Forms, "https://example.org/", true, false, passwords, input);
+}
+
 void SyncRecord(std::string_view input)
 {
     static const std::string vault(64, 'a');
@@ -313,6 +326,12 @@ void Format(std::string_view input)
         Broken("valid UTF-8 stays as it is");
 }
 
+void Disposition(std::string_view input)
+{
+    if (IsAttachmentDisposition(input) && input.substr(0, input.find(';')).size() < 10)
+        Broken("Attachment disposition requires a complete token");
+}
+
 void SourceMaps(std::string_view input)
 {
     devtools::SourceMap map;
@@ -334,6 +353,7 @@ void PendingPage(std::string_view input)
 const std::vector<Target>& Targets()
 {
     static const std::vector<Target> targets {
+        { "detail-messages", DetailMessages }, { "disposition", Disposition },
         { "bookmarks", Bookmarks }, { "sessions", Sessions }, { "filter-list", FilterList }, { "feed", FeedDocument },
         { "character-references", CharacterReferences }, { "feed-html", FeedHTML }, { "zip", Zip }, { "extension-manifest", ExtensionManifest }, { "icon", Icon },
         { "svg", Svg }, { "web-app", WebApp }, { "urls", URLs }, { "print-paper", PrintPaper }, { "mcp", McpRequest }, { "signed", Signed },
