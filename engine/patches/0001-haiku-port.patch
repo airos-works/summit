@@ -310686,7 +310686,7 @@ index b39088824921493a661fa6c644e32322eaa7ef2c..559317c712f2b651c6768a195f18e129
          if (m_fpsThrottleCallCounter >= m_fpsThrottleRatio) {
              notifyObserversDisplayDidRefresh();
 diff --git a/Source/WebKit/UIProcess/glib/InPageDragSession.cpp b/Source/WebKit/UIProcess/glib/InPageDragSession.cpp
-index 99b31b727ae696940f804987a774bd344fd9a008..477c06bef4fd751b7ffefb566e55880847f7288a 100644
+index 99b31b727ae696940f804987a774bd344fd9a008..ee4bf942e9f208ca64933940efb16f87b7cf87c4 100644
 --- a/Source/WebKit/UIProcess/glib/InPageDragSession.cpp
 +++ b/Source/WebKit/UIProcess/glib/InPageDragSession.cpp
 @@ -31,12 +31,25 @@
@@ -310744,7 +310744,7 @@ index 99b31b727ae696940f804987a774bd344fd9a008..477c06bef4fd751b7ffefb566e558808
      // Pending updates still point to the selection data, so it is moved to the callback and not copied.
      page.doAfterProcessingAllPendingDragUpdates([page = Ref { page }, selectionData = std::exchange(m_selectionData, nullptr), operationMask = m_operationMask, clientPosition = m_clientPosition, globalPosition = m_globalPosition] {
 +#if USE(SUMMIT)
-+        DragData dragData(selectionData.get(), clientPosition, globalPosition, operationMask, dragFlagsForPage(*page));
++        DragData dragData(selectionData.get(), clientPosition, globalPosition, operationMask, dragFlagsForPage(page.get()));
 +#else
          DragData dragData(selectionData.get(), clientPosition, globalPosition, operationMask);
 +#endif
