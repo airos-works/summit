@@ -55,6 +55,15 @@ every earlier message keeps its number, and Summit uses neither of the two.
 The packages do not import `set_window_effects`. This was a comparison of the
 source, not a run on the floor image.
 
+SDK 5251 (ea98cc78b5) changes two private syscall declarations. It adds
+`_kern_spawn_team` (5bab95c0db) at the end of `syscalls.h`, so every earlier
+syscall keeps its number. `_kern_register_file_device` takes a second argument
+(3cbfc8d5df). The packages import neither: their only `_kern_` imports are
+`_kern_block_thread`, `_kern_debugger`, `_kern_open_dir`, `_kern_read_dir` and
+`_kern_rewind_dir`, whose declarations are the same. Both SDKs carry the same
+`syscalls.h`, and the other 20 tracked headers match. This too was a comparison
+of the source.
+
 The time-range cookie clearing code also uses the indexed overload of
 `BMessage::GetInt64`. Both the arm64 and x86_64 libbe.so in the 4896
 updates export `_ZNK8BMessage8GetInt64EPKcil` at `LIBBE_BASE`.
