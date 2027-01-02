@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check pull to reload, viewport restoration and video calls in an installed Summit on a disposable emulator."""
+"""Check taps, pull to reload, viewport restoration and video calls in an installed Summit on a disposable emulator."""
 import argparse
 import http.server
 import json
@@ -65,6 +65,22 @@ RESULT = b"""<!doctype html><meta name="viewport" content="width=device-width,in
 <script>onpageshow = () => fetch('/report', {method:'POST', body:'submitted'});</script>"""
 
 
+# A checkbox in another site's frame, as the "Verify you are human" boxes are.
+TAP = b"""<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body {margin:0} iframe {width:100vw;height:80vh;border:0}</style>
+<iframe src="http://localhost:%d/box"></iframe>"""
+BOX = b"""<!doctype html><style>body {margin:0} input {width:100vw;height:80vh;margin:0}</style>
+<input type="checkbox">
+<script>
+const seen = [];
+for (const type of ['pointerdown', 'pointermove', 'pointerup', 'mousedown', 'click'])
+    addEventListener(type, e => seen.push([type, e.pointerType, e.pointerId, e.isTrusted]), true);
+document.querySelector('input').onchange = () => setTimeout(() => fetch('/report', {method:'POST',
+    body:JSON.stringify({touchPoints:navigator.maxTouchPoints, seen})}));
+requestAnimationFrame(() => fetch('/report', {method:'POST', body:'box'}));
+</script>"""
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path in ("/GET", "/POST"):
@@ -72,6 +88,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         if self.path.split("?")[0] == "/result":
             self.send_page(RESULT)
+            return
+        if self.path in ("/tap", "/box"):
+            self.send_page(TAP % self.server.server_port if self.path == "/tap" else BOX, cache=False)
             return
         page = (FIXTURES / "android-video-call.html").read_bytes() if self.path == "/call?report" else PAGE
         self.send_page(page, cache=False)
@@ -106,8 +125,26 @@ def check(server, package, test):
         url = f"http://127.0.0.1:{server.server_port}/{path}"
         adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, package)
 
-    if test in ("back", "pull", "all"):
+    if test in ("back", "pull", "tap", "all"):
         width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
+
+    if test in ("tap", "all"):
+        # The click belongs to the finger that pressed. As a mouse's, it was a click without a press: what a script makes.
+        visit("tap")
+        if server.events.get(timeout=35) != "box":
+            raise RuntimeError("the frame did not load")
+        time.sleep(1)
+        adb("shell", "input", "tap", str(width // 2), str(height // 2))
+        result = json.loads(server.events.get(timeout=10))
+        print("tap", result, flush=True)
+        pointers = [event for event in result["seen"] if event[0] != "mousedown"]
+        kinds = [event[0] for event in result["seen"]]
+        if kinds != ["pointerdown", "pointerup", "mousedown", "click"] or not all(event[3] for event in result["seen"]):
+            raise RuntimeError("unexpected events for a tap")
+        if {tuple(event[1:3]) for event in pointers} != {("touch", pointers[0][2])}:
+            raise RuntimeError("a tap's click is not its finger's")
+        if result["touchPoints"] < 1:
+            raise RuntimeError("no touch points on a touch screen")
 
     if test in ("back", "all"):
         # Tap a real submit button across sites (127.0.0.1 to localhost).
@@ -188,7 +225,7 @@ def check(server, package, test):
 if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--package", default="works.airos.summit")
-    args.add_argument("--test", default="all", choices=("back", "call", "pull", "all"))
+    args.add_argument("--test", default="all", choices=("back", "call", "pull", "tap", "all"))
     options = args.parse_args()
     if not re.fullmatch(r"emulator-\d+", os.environ.get("ANDROID_SERIAL", "")):
         args.error("Set ANDROID_SERIAL to the disposable emulator")

@@ -46588,7 +46588,7 @@ index 10a9d82c56df8ebacdbe3b9c7414451fb78485c3..287d413abbe3271b4184190245d7cc27
  
  } // namespace WebCore
 diff --git a/Source/WebCore/dom/Element.cpp b/Source/WebCore/dom/Element.cpp
-index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fac8239502 100644
+index cc9c78beeb71655e813c358b36c9efad6d150dda..2ae771782c64ba533b5459074ccbba4dc77c3167 100644
 --- a/Source/WebCore/dom/Element.cpp
 +++ b/Source/WebCore/dom/Element.cpp
 @@ -24,8 +24,19 @@
@@ -46619,7 +46619,19 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fa
  #include <wtf/text/TextStream.h>
  
  #if ENABLE(MATHML)
-@@ -1033,9 +1045,24 @@ static bool isNeverRenderedSVGElement(const Element& element)
+@@ -570,6 +582,11 @@ static ShouldIgnoreMouseEvent dispatchPointerEventIfNeeded(Element& element, con
+ #if PLATFORM(GTK)
+             if (platformEvent.isTouchEvent())
+                 return true;
++#endif
++#if USE(SUMMIT) && PLATFORM(WPE)
++            // The mouse move before a tap's press: the finger has sent its own pointer events.
++            if (platformEvent.pointerType() == touchPointerEventType())
++                return true;
+ #endif
+             return false;
+         }();
+@@ -1033,9 +1050,24 @@ static bool isNeverRenderedSVGElement(const Element& element)
      }
  }
  
@@ -46644,7 +46656,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fa
          return false;
  
      if (!renderer()) {
-@@ -2309,8 +2336,15 @@ std::optional<std::pair<CheckedPtr<RenderElement>, FloatRect>> Element::bounding
+@@ -2309,8 +2341,15 @@ std::optional<std::pair<CheckedPtr<RenderElement>, FloatRect>> Element::bounding
      } else if (auto pair = listBoxElementBoundingBox(*this)) {
          renderer = WTF::move(pair.value().first);
          quads.append(renderer->localToAbsoluteQuad(FloatQuad { pair.value().second }));
@@ -46661,7 +46673,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fa
  
      if (quads.isEmpty())
          return std::nullopt;
-@@ -2318,14 +2352,44 @@ std::optional<std::pair<CheckedPtr<RenderElement>, FloatRect>> Element::bounding
+@@ -2318,14 +2357,44 @@ std::optional<std::pair<CheckedPtr<RenderElement>, FloatRect>> Element::bounding
      return std::make_pair(WTF::move(renderer), unitedBoundingBoxes(quads));
  }
  
@@ -46706,7 +46718,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fa
      LocalFrameView::AutoPreventLayerAccess preventAccess(document->view());
      auto pair = boundingAbsoluteRectWithoutLayout();
      if (!pair)
-@@ -2442,6 +2506,14 @@ ExceptionOr<void> Element::setAttribute(const AtomString& qualifiedName, const T
+@@ -2442,6 +2511,14 @@ ExceptionOr<void> Element::setAttribute(const AtomString& qualifiedName, const T
          AttributeTypeAndSink type;
          if (protect(document().contextDocument())->requiresTrustedTypes())
              type = trustedTypeForAttribute(nodeName(), name.localName(), this->namespaceURI(), name.namespaceURI());
@@ -46721,7 +46733,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fa
          auto compliantValue = trustedTypesCompliantAttributeValue(protect(document().contextDocument()), type.attributeType, value, type.sink);
  
          if (compliantValue.hasException())
-@@ -2547,6 +2619,52 @@ bool Element::isElementsArrayReflectionAttribute(const QualifiedName& name)
+@@ -2547,6 +2624,52 @@ bool Element::isElementsArrayReflectionAttribute(const QualifiedName& name)
      return false;
  }
  
@@ -46774,7 +46786,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fa
  void Element::setUserInfo(JSC::JSGlobalObject& globalObject, JSC::JSValue userInfo)
  {
      auto throwScope = DECLARE_THROW_SCOPE(globalObject.vm());
-@@ -2555,9 +2673,55 @@ void Element::setUserInfo(JSC::JSGlobalObject& globalObject, JSC::JSValue userIn
+@@ -2555,9 +2678,55 @@ void Element::setUserInfo(JSC::JSGlobalObject& globalObject, JSC::JSValue userIn
      if (throwScope.exception())
          return;
  
@@ -46830,7 +46842,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fa
  String Element::userInfo() const
  {
      if (!hasRareData())
-@@ -2583,7 +2747,14 @@ void Element::notifyAttributeChanged(const QualifiedName& name, const AtomString
+@@ -2583,7 +2752,14 @@ void Element::notifyAttributeChanged(const QualifiedName& name, const AtomString
          IsMutationBySetInnerHTML isMutationBySetInnerHTML = reason == AttributeModificationReason::ParserFastPath
              ? IsMutationBySetInnerHTML::Yes
              : IsMutationBySetInnerHTML::No;
@@ -46845,7 +46857,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fa
          if (SUPPRESS_UNCOUNTED_ARG CheckedPtr cache = document().existingAXObjectCache())
              cache->deferAttributeChangeIfNeeded(*this, name, oldValue, newValue);
  
-@@ -2599,6 +2770,16 @@ void Element::parserNotifyAttributeAdded(const QualifiedName& name, const AtomSt
+@@ -2599,6 +2775,16 @@ void Element::parserNotifyAttributeAdded(const QualifiedName& name, const AtomSt
      notifyAttributeChangedCommon(name, nullAtom(), value, reason);
  }
  
@@ -46862,7 +46874,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fa
  void Element::attributeChanged(const QualifiedName& name, const AtomString& oldValue, const AtomString& newValue, AttributeModificationReason reason)
  {
      if (oldValue == newValue)
-@@ -2607,6 +2788,9 @@ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldV
+@@ -2607,6 +2793,9 @@ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldV
      switch (name.nodeName()) {
      case AttributeNames::classAttr:
          classAttributeChanged(newValue, reason);
@@ -46872,7 +46884,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fa
          break;
      case AttributeNames::idAttr: {
          AtomString oldId = elementData()->idForStyleResolution();
-@@ -2618,6 +2802,9 @@ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldV
+@@ -2618,6 +2807,9 @@ void Element::attributeChanged(const QualifiedName& name, const AtomString& oldV
          if (newId != newValue)
              m_elementData->setIdOrClassMayBeFoldedForQuirksMode(true);
  
@@ -46882,7 +46894,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fa
          if (CheckedPtr observerRegistry = treeScope().idTargetObserverRegistryIfExists()) {
              if (!oldValue.isEmpty())
                  observerRegistry->notifyObservers(*this, oldValue);
-@@ -2895,6 +3082,14 @@ void Element::classAttributeChanged(const AtomString& newClassString, AttributeM
+@@ -2895,6 +3087,14 @@ void Element::classAttributeChanged(const AtomString& newClassString, AttributeM
              classList->associatedAttributeValueChanged();
      }
  
@@ -46897,7 +46909,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fa
      if (reason == AttributeModificationReason::Parser || reason == AttributeModificationReason::ParserFastPath) {
          // If ElementData is ShareableElementData created in parserSetAttributes,
          // it is possible that SpaceSplitString is already created and set.
-@@ -3415,6 +3610,9 @@ Node::NeedsPostConnectionSteps Element::insertionSteps(InsertionType insertionTy
+@@ -3415,6 +3615,9 @@ Node::NeedsPostConnectionSteps Element::insertionSteps(InsertionType insertionTy
      }
  
      if (insertionType.connectedToDocument) {
@@ -46907,7 +46919,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fa
          if (isCustomElementUpgradeCandidate()) [[unlikely]] {
              ASSERT(isConnected());
              if (usesNullCustomElementRegistry() || !CustomElementReactionQueue::tryToUpgradeElement(*this))
-@@ -3574,6 +3772,9 @@ void Element::removingSteps(RemovalType removalType, ContainerNode& oldParentOfR
+@@ -3574,6 +3777,9 @@ void Element::removingSteps(RemovalType removalType, ContainerNode& oldParentOfR
  void Element::movingSteps(MovingType movingType, ContainerNode& oldParent, Node& subtreeRoot)
  {
      ContainerNode::movingSteps(movingType, oldParent, subtreeRoot);
@@ -46917,7 +46929,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fa
  
      RefPtr htmlDocument = dynamicDowncast<HTMLDocument>(document());
      if (movingType.didRemoveFromOldTreeScope) {
-@@ -4034,11 +4235,13 @@ void Element::childrenChanged(const ChildChange& change)
+@@ -4034,11 +4240,13 @@ void Element::childrenChanged(const ChildChange& change)
          } else {
              // No light DOM dir=auto ancestor, but this element may be slotted
              // into a dir=auto slot whose direction depends on slotted content.
@@ -46932,7 +46944,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fa
                  }
              }
          }
-@@ -4290,6 +4493,14 @@ ExceptionOr<void> Element::setAttributeNS(const AtomString& namespaceURI, const
+@@ -4290,6 +4498,14 @@ ExceptionOr<void> Element::setAttributeNS(const AtomString& namespaceURI, const
          AttributeTypeAndSink type;
          if (protect(document().contextDocument())->requiresTrustedTypes())
              type = trustedTypeForAttribute(nodeName(), parsedAttributeName.localName(), this->namespaceURI(), parsedAttributeName.namespaceURI());
@@ -46947,7 +46959,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fa
          auto compliantValue = trustedTypesCompliantAttributeValue(protect(document().contextDocument()), type.attributeType, value, type.sink);
  
          if (compliantValue.hasException())
-@@ -4436,6 +4647,10 @@ static bool isProgramaticallyFocusable(Element& element)
+@@ -4436,6 +4652,10 @@ static bool isProgramaticallyFocusable(Element& element)
      if (element.document().haveStylesheetsLoaded()) {
          if (!element.isFocusable())
              return false;
@@ -46958,7 +46970,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fa
      }
      return element.supportsFocus();
  }
-@@ -4529,6 +4744,14 @@ void Element::focus(const FocusOptions& options)
+@@ -4529,6 +4749,14 @@ void Element::focus(const FocusOptions& options)
      if (renderer() && document->haveStylesheetsLoaded())
          document->updateStyleIfNeeded();
  
@@ -46973,7 +46985,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fa
      if (&newTarget->document() != document.ptr())
          return;
  
-@@ -4570,6 +4793,14 @@ void Element::focus(const FocusOptions& options)
+@@ -4570,6 +4798,14 @@ void Element::focus(const FocusOptions& options)
      }
  
      newTarget->findTargetAndUpdateFocusAppearance(options.selectionRestorationMode, options.preventScroll ? SelectionRevealMode::DoNotReveal : SelectionRevealMode::Reveal);
@@ -46988,7 +47000,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fa
  }
  
  void Element::focusForBindings(FocusOptions&& options)
-@@ -5936,7 +6167,13 @@ bool Element::isSpellCheckingEnabled() const
+@@ -5936,7 +6172,13 @@ bool Element::isSpellCheckingEnabled() const
  
  bool Element::computedWritingSuggestionsValue() const
  {
@@ -47002,7 +47014,7 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..c02b97060fc39b28d6929d689fdb20fa
          auto& value = ancestor->attributeWithoutSynchronization(HTMLNames::writingsuggestionsAttr);
          if (value.isNull())
              continue;
-@@ -6312,8 +6549,15 @@ void Element::detachAllAttrNodesFromElement()
+@@ -6312,8 +6554,15 @@ void Element::detachAllAttrNodesFromElement()
  
  void Element::resetComputedStyle()
  {
@@ -63995,7 +64007,7 @@ index dcd75996b94514c53fc6b33ed082183d1bd65acd..0f67591ad86f54296cae4d22a0363856
  
      onMainThenDispatchToAllWorkerOrWorkletThreads([] {
 diff --git a/Source/WebCore/page/Navigator.cpp b/Source/WebCore/page/Navigator.cpp
-index 431782fd3609e78d0206e6e7cd07e6c9582ba491..01b8e270feea8c91bfcc938b8f87e04cea96cac1 100644
+index 431782fd3609e78d0206e6e7cd07e6c9582ba491..4af3700fb3ccc34d54927a5ce08c754792cc84f8 100644
 --- a/Source/WebCore/page/Navigator.cpp
 +++ b/Source/WebCore/page/Navigator.cpp
 @@ -23,8 +23,25 @@
@@ -64175,6 +64187,16 @@ index 431782fd3609e78d0206e6e7cd07e6c9582ba491..01b8e270feea8c91bfcc938b8f87e04c
      }
  #endif
  
+@@ -481,6 +597,9 @@ int Navigator::maxTouchPoints() const
+     if (document && (document->quirks().needsZeroMaxTouchPointsQuirk() || document->settings().shouldReportZeroMaxTouchPoints()))
+         return 0;
+ 
++    return 5;
++#elif USE(SUMMIT) && OS(ANDROID)
++    // As in Chrome on every phone. 0 contradicted the touch events a page gets.
+     return 5;
+ #else
+     return 0;
 diff --git a/Source/WebCore/page/Navigator.h b/Source/WebCore/page/Navigator.h
 index 1f37560be983a3034109a270c39189e383e1453d..ca4fb115c9884fcee9064e922b49c066e065305b 100644
 --- a/Source/WebCore/page/Navigator.h
@@ -65356,7 +65378,7 @@ index 4f0457bab5765eba9fbbc7ff526d397bf945d21d..45c34f15d2fb3e4a893b9a257c3399da
      bool m_isTypeObserver { false };
      bool m_hasNavigationTiming { false };
 diff --git a/Source/WebCore/page/PointerCaptureController.cpp b/Source/WebCore/page/PointerCaptureController.cpp
-index b14585807934f0acc736baf1b12b346cc69375b9..2a5db6d114ee987e5bb01553eff6829b77deacc4 100644
+index b14585807934f0acc736baf1b12b346cc69375b9..4e96d3e92aeba13b873508badc9733beb0517e8e 100644
 --- a/Source/WebCore/page/PointerCaptureController.cpp
 +++ b/Source/WebCore/page/PointerCaptureController.cpp
 @@ -32,6 +32,7 @@
@@ -65441,7 +65463,7 @@ index b14585807934f0acc736baf1b12b346cc69375b9..2a5db6d114ee987e5bb01553eff6829b
  #endif
  
      dispatchEvent(pointerEvent, &target);
-@@ -531,10 +552,59 @@ void PointerCaptureController::clearUnmatchedMouseDown(PointerID pointerID)
+@@ -531,10 +552,64 @@ void PointerCaptureController::clearUnmatchedMouseDown(PointerID pointerID)
          capturingData->pointerIsPressed = false;
  }
  
@@ -65455,6 +65477,11 @@ index b14585807934f0acc736baf1b12b346cc69375b9..2a5db6d114ee987e5bb01553eff6829b
 +#if ENABLE(POINTER_RAW_UPDATE)
 +RefPtr<PointerEvent> PointerCaptureController::rawUpdateForMouseEvent(Element& target, const PlatformMouseEvent& platformEvent, const AtomString& type)
 +{
++#if PLATFORM(WPE)
++    // The mouse events of a tap: the finger has sent its own pointer events.
++    if (platformEvent.pointerType() == touchPointerEventType())
++        return nullptr;
++#endif
 +    auto& names = eventNames();
 +    auto& document = target.document();
 +    if (!document.eventListenerCountsOfType(names.pointerrawupdateEvent).hasAny() || !document.isSecureContext())
@@ -65501,7 +65528,7 @@ index b14585807934f0acc736baf1b12b346cc69375b9..2a5db6d114ee987e5bb01553eff6829b
      for (auto& capturingData : borrow(m_activePointerIdsToCapturingData).values()) {
          if (capturingData->pointerType == touchPointerEventType() && capturingData->state == CapturingData::State::Ready)
              return nullptr;
-@@ -548,14 +618,7 @@ RefPtr<PointerEvent> PointerCaptureController::pointerEventForMouseEvent(const M
+@@ -548,14 +623,7 @@ RefPtr<PointerEvent> PointerCaptureController::pointerEventForMouseEvent(const M
  
      auto newButton = mouseEvent.button();
      std::expected<MouseButton, MouseButtonState> previousMouseButton = capturingData ? capturingData->previousMouseButton : std::unexpected { MouseButtonState::PointerHasNotChanged };
@@ -65517,7 +65544,7 @@ index b14585807934f0acc736baf1b12b346cc69375b9..2a5db6d114ee987e5bb01553eff6829b
  
      // https://w3c.github.io/pointerevents/#chorded-button-interactions
      // Some pointer devices, such as mouse or pen, support multiple buttons. In the Mouse Event model, each button
-@@ -771,28 +834,27 @@ void PointerCaptureController::processPendingPointerCapture(PointerID pointerId)
+@@ -771,28 +839,27 @@ void PointerCaptureController::processPendingPointerCapture(PointerID pointerId)
      // 1. If the pointer capture target override for this pointer is set and is not equal to the pending pointer capture target override,
      // then fire a pointer event named lostpointercapture at the pointer capture target override node.
      if (auto targetOverride = capturingData->targetOverride; targetOverride && targetOverride != pendingTargetOverride) {
@@ -223025,7 +223052,7 @@ index f5d41f9410efabb8d866d24437488dac215547c2..891ec9e84aa7874834c6f2ca776f0f78
      NativeWebKeyboardEvent(WebKeyboardEventInit&&, ::WebEvent *);
  
 diff --git a/Source/WebKit/Shared/NativeWebMouseEvent.h b/Source/WebKit/Shared/NativeWebMouseEvent.h
-index 60d9e616ce6e4321b1ea4501e32830c630d3a21b..25c92d85f1e64c2ae29e579145feef1fccc230cc 100644
+index 60d9e616ce6e4321b1ea4501e32830c630d3a21b..7af11dbb4b7c6a1dc4168504ab2ca9eac74af1e1 100644
 --- a/Source/WebKit/Shared/NativeWebMouseEvent.h
 +++ b/Source/WebKit/Shared/NativeWebMouseEvent.h
 @@ -26,6 +26,11 @@
@@ -223040,7 +223067,15 @@ index 60d9e616ce6e4321b1ea4501e32830c630d3a21b..25c92d85f1e64c2ae29e579145feef1f
  #include <WebCore/PointerID.h>
  
  #if USE(APPKIT)
-@@ -90,6 +95,10 @@ public:
+@@ -84,12 +89,17 @@ public:
+     static Ref<NativeWebMouseEvent> create(struct wpe_input_pointer_event*, float deviceScaleFactor, WebMouseEventSyntheticClickType = WebMouseEventSyntheticClickType::NoTap);
+ #endif
+ #if ENABLE(WPE_PLATFORM)
+-    static Ref<NativeWebMouseEvent> create(WPEEvent*);
++    // touchSequenceID: the finger whose tap or long press the event stands for.
++    static Ref<NativeWebMouseEvent> create(WPEEvent*, std::optional<uint32_t> touchSequenceID = std::nullopt);
+ #endif
+ #elif PLATFORM(PLAYSTATION)
      static Ref<NativeWebMouseEvent> create(struct wpe_input_pointer_event*, float deviceScaleFactor, WebMouseEventSyntheticClickType = WebMouseEventSyntheticClickType::NoTap);
  #elif PLATFORM(WIN)
      static Ref<NativeWebMouseEvent> create(HWND, UINT message, WPARAM, LPARAM, bool, float deviceScaleFactor);
@@ -223051,7 +223086,7 @@ index 60d9e616ce6e4321b1ea4501e32830c630d3a21b..25c92d85f1e64c2ae29e579145feef1f
  #endif
  
  #if USE(APPKIT)
-@@ -100,6 +109,8 @@ public:
+@@ -100,6 +110,8 @@ public:
      ::WebEvent* nativeEvent() const LIFETIME_BOUND { return m_nativeEvent.get(); }
  #elif PLATFORM(WIN)
      const MSG* nativeEvent() const LIFETIME_BOUND { return &m_nativeEvent; }
@@ -223060,7 +223095,7 @@ index 60d9e616ce6e4321b1ea4501e32830c630d3a21b..25c92d85f1e64c2ae29e579145feef1f
  #else
      const void* nativeEvent() const { return nullptr; }
  #endif
-@@ -125,6 +136,9 @@ private:
+@@ -125,6 +137,9 @@ private:
      NativeWebMouseEvent(WebMouseEventInit&&, const MSG&);
  
      MSG m_nativeEvent;
@@ -227795,6 +227830,29 @@ index 55c44d5be0c04091ef77d2a9bc129d8919205f36..aff147dd0585d444117922481729953a
      // We may spawn subprocesses, like a crash handler, that keep the connection open beyond the life of our process.
      setCloseOnExec(m_parameters.connectionIdentifier.handle.value());
  
+diff --git a/Source/WebKit/Shared/wpe/NativeWebMouseEventWPE.cpp b/Source/WebKit/Shared/wpe/NativeWebMouseEventWPE.cpp
+index 4769ed741c290094adf0c1048705e925b68cc758..eb08d82205cefec68a6ebc868864ca1070a51168 100644
+--- a/Source/WebKit/Shared/wpe/NativeWebMouseEventWPE.cpp
++++ b/Source/WebKit/Shared/wpe/NativeWebMouseEventWPE.cpp
+@@ -33,9 +33,16 @@
+ 
+ namespace WebKit {
+ 
+-Ref<NativeWebMouseEvent> NativeWebMouseEvent::create(WPEEvent* event)
++Ref<NativeWebMouseEvent> NativeWebMouseEvent::create(WPEEvent* event, std::optional<uint32_t> touchSequenceID)
+ {
+-    return adoptRef(*new NativeWebMouseEvent(WebEventFactory::createWebMouseEvent(event)));
++    auto init = WebEventFactory::createWebMouseEvent(event);
++    if (touchSequenceID) {
++        // The click of a tap comes from the finger's pointer, as its pointerdown and pointerup did
++        // (PointerEvent::pointerIdForTouchPoint()). As the mouse's it was a click without a press.
++        init.mouse.pointerId = WebCore::mousePointerID + 1 + *touchSequenceID;
++        init.mouse.pointerType = WebCore::touchPointerEventType();
++    }
++    return adoptRef(*new NativeWebMouseEvent(WTF::move(init)));
+ }
+ 
+ } // namespace WebKit
 diff --git a/Source/WebKit/Shared/wpe/ProcessDiagnosticsReceiver.cpp b/Source/WebKit/Shared/wpe/ProcessDiagnosticsReceiver.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..5cc81b6ba1885d15575fe7454c7abfc60ea994cf
@@ -242788,7 +242846,7 @@ index 17faa577b107fe154c654d8f6155b82a0b5905c3..91db320d39c75bcd67da001e8f213acc
  
  } // namespace WKWPE
 diff --git a/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp b/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp
-index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..f16f6e3c8e36c796e8b5029731e252aa078490c1 100644
+index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..4d2ac8ed58b37a2bc410290bd1b7371282b22f05 100644
 --- a/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp
 +++ b/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp
 @@ -33,10 +33,17 @@
@@ -242882,7 +242940,7 @@ index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..f16f6e3c8e36c796e8b5029731e252aa
  #if ENABLE(TOUCH_EVENTS)
          m_touchEvents.set(wpe_event_touch_get_sequence_id(event), event);
          auto points = touchPointsForEvent(event);
-@@ -503,29 +540,151 @@ gboolean ViewPlatform::handleEvent(WPEEvent* event)
+@@ -503,29 +540,152 @@ gboolean ViewPlatform::handleEvent(WPEEvent* event)
      return FALSE;
  }
  
@@ -243014,6 +243072,7 @@ index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..f16f6e3c8e36c796e8b5029731e252aa
      }
  
      WPEGesture gesture = wpe_gesture_controller_get_gesture(gestureController);
++    m_gestureTouchID = wpe_event_touch_get_sequence_id(event);
 +#if USE(SUMMIT) && OS(ANDROID)
 +    SummitSpareProcess::navigationTrace("gesture: event %d gesture %d", static_cast<int>(wpe_event_get_event_type(event)), static_cast<int>(gesture));
 +#endif
@@ -243035,7 +243094,7 @@ index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..f16f6e3c8e36c796e8b5029731e252aa
  
      bool longPressFired = m_longPressFired;
      switch (wpe_event_get_event_type(event)) {
-@@ -584,14 +743,35 @@ void ViewPlatform::handleGesture(WPEEvent* event)
+@@ -584,14 +744,35 @@ void ViewPlatform::handleGesture(WPEEvent* event)
  
  #if ENABLE(COORDINATED_TOUCH_EVENTS)
              auto panPhase = phase == WebWheelEvent::Phase::Began ? TouchActionPanFilter::Phase::Begin : phase == WebWheelEvent::Phase::Ended ? TouchActionPanFilter::Phase::End : TouchActionPanFilter::Phase::Update;
@@ -243072,8 +243131,34 @@ index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..f16f6e3c8e36c796e8b5029731e252aa
          }
          break;
      }
+@@ -626,14 +807,14 @@ void ViewPlatform::simulateClick(double x, double y, WPEModifiers modifiers, gui
+     {
+         GRefPtr<WPEEvent> simulatedEvent = adoptGRef(wpe_event_pointer_move_new(
+             WPE_EVENT_POINTER_MOVE, m_wpeView.get(), WPE_INPUT_SOURCE_TOUCHSCREEN, 0, static_cast<WPEModifiers>(0), x, y, 0, 0));
+-        page().handleMouseEvent(WebKit::NativeWebMouseEvent::create(simulatedEvent.get()));
++        page().handleMouseEvent(WebKit::NativeWebMouseEvent::create(simulatedEvent.get(), m_gestureTouchID));
+     }
+ 
+     // Mouse down on the point of the click.
+     {
+         GRefPtr<WPEEvent> simulatedEvent = adoptGRef(wpe_event_pointer_button_new(
+             WPE_EVENT_POINTER_DOWN, m_wpeView.get(), WPE_INPUT_SOURCE_TOUCHSCREEN, 0, modifiers, button, x, y, 1));
+-        page().handleMouseEvent(WebKit::NativeWebMouseEvent::create(simulatedEvent.get()));
++        page().handleMouseEvent(WebKit::NativeWebMouseEvent::create(simulatedEvent.get(), m_gestureTouchID));
+     }
+ 
+     wpe_view_focus_in(m_wpeView.get());
+@@ -642,7 +823,7 @@ void ViewPlatform::simulateClick(double x, double y, WPEModifiers modifiers, gui
+     {
+         GRefPtr<WPEEvent> simulatedEvent = adoptGRef(wpe_event_pointer_button_new(
+             WPE_EVENT_POINTER_UP, m_wpeView.get(), WPE_INPUT_SOURCE_TOUCHSCREEN, 0, static_cast<WPEModifiers>(0), button, x, y, 0));
+-        page().handleMouseEvent(WebKit::NativeWebMouseEvent::create(simulatedEvent.get()));
++        page().handleMouseEvent(WebKit::NativeWebMouseEvent::create(simulatedEvent.get(), m_gestureTouchID));
+     }
+ }
+ 
 diff --git a/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.h b/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.h
-index 582d44db201a40ea5d116260e8e09b0bf3bd690e..c3fbac8f2c95395336a0d31bfe2a6a7986d05602 100644
+index 582d44db201a40ea5d116260e8e09b0bf3bd690e..e862a6bf9edea4d08558a3950c5b12d1d010f8aa 100644
 --- a/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.h
 +++ b/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.h
 @@ -76,6 +76,9 @@ public:
@@ -243086,7 +243171,15 @@ index 582d44db201a40ea5d116260e8e09b0bf3bd690e..c3fbac8f2c95395336a0d31bfe2a6a79
  
  #if ENABLE(CONTEXT_MENUS)
      void cancelLongPress();
-@@ -131,6 +134,27 @@ private:
+@@ -113,6 +116,7 @@ private:
+     GRefPtr<WPEView> m_wpeView;
+     RefPtr<WebKit::AcceleratedBackingStore> m_backingStore;
+     uint32_t m_displayID { 0 };
++    std::optional<uint32_t> m_gestureTouchID;
+     unsigned long m_bufferRenderedID { 0 };
+     Vector<CompletionHandler<void()>> m_nextPresentationUpdateCallbacks;
+ #if ENABLE(TOUCH_EVENTS)
+@@ -131,6 +135,27 @@ private:
      double m_longPressY { 0 };
  #endif // ENABLE(CONTEXT_MENUS)
      bool m_touchPanInProgress { false };
