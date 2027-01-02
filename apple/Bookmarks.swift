@@ -539,7 +539,7 @@ struct BookmarkLibrary: View {
     }
 }
 
-private struct BookmarkFile: FileDocument {
+struct BookmarkFile: FileDocument {
     static var readableContentTypes: [UTType] { [.html] }
     let data: Data
 

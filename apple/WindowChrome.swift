@@ -6,18 +6,18 @@ enum ChromeEdge { case top, side }
 // edge still goes to the page. Only wake up for an edge dwell or a reveal.
 struct ChromePointer: NSViewRepresentable {
     let browser: Browser
-    let pageOrigin: CGPoint
+    let pageFrame: CGRect
 
     func makeNSView(context: Context) -> TrackingView { TrackingView() }
     func updateNSView(_ view: TrackingView, context: Context) {
         view.browser = browser
-        view.pageOrigin = pageOrigin
+        view.pageFrame = pageFrame
         if !browser.autoHide { view.stop() }
     }
 
     final class TrackingView: NSView {
         weak var browser: Browser?
-        var pageOrigin = CGPoint.zero
+        var pageFrame = CGRect.zero
         private var edge: ChromeEdge?
         private var entered = Duration.zero
         private var left: Duration?
@@ -63,7 +63,7 @@ struct ChromePointer: NSViewRepresentable {
         private func moved(_ event: NSEvent) {
             guard let browser, browser.autoHide else { return }
             let point = convert(event.locationInWindow, from: nil)
-            let next = bounds.contains(point) ? browser.edge(at: point) : nil
+            let next = bounds.contains(point) ? browser.edge(at: point, width: bounds.width) : nil
             if next != edge { edge = next; entered = now }
             guard timer == nil, edge != nil || !browser.revealed.isEmpty else { return }
             timer = Task { [weak self] in
@@ -93,8 +93,9 @@ struct ChromePointer: NSViewRepresentable {
             }
             let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
             let inside = bounds.contains(point)
-            let overTop = browser.showTop && point.y <= max(6, pageOrigin.y)
-            let overSide = browser.showSide && point.x <= pageOrigin.x + 2
+            let overTop = browser.showTop && point.y <= max(6, pageFrame.minY)
+            let overSide = browser.showSide && (browser.sidebarRight
+                ? point.x >= pageFrame.maxX - 2 : point.x <= pageFrame.minX + 2)
             if (inside && (overTop || overSide)) || browser.focusAddress || menus > 0
                 || window.attachedSheet != nil || NSEvent.pressedMouseButtons != 0 {
                 left = nil
@@ -111,10 +112,11 @@ struct ChromePointer: NSViewRepresentable {
 }
 
 extension Browser {
-    func edge(at point: CGPoint) -> ChromeEdge? {
+    func edge(at point: CGPoint, width: CGFloat) -> ChromeEdge? {
         guard autoHide, point.y >= 0, point.x >= 0 else { return nil }
         if point.y < 6 && !showTop { return .top }
-        if point.x < 6 && verticalTabs && !focusMode && !showSide { return .side }
+        let distance = sidebarRight ? width - point.x : point.x
+        if distance >= 0 && distance < 6 && verticalTabs && !focusMode && !showSide { return .side }
         return nil
     }
 }

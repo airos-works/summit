@@ -189,3 +189,96 @@ struct TabBatchConfirmation: ViewModifier {
         }
     }
 }
+
+enum PaneDirection: String, CaseIterable {
+    case left = "pane-left", right = "pane-right", up = "pane-up", down = "pane-down"
+    var label: String {
+        switch self {
+        case .left: "Pane on the Left"
+        case .right: "Pane on the Right"
+        case .up: "Pane Above"
+        case .down: "Pane Below"
+        }
+    }
+}
+
+// Rebuild the choices at dispatch. A tab, split, pin or space may have
+// disappeared between presenting an address suggestion and choosing it.
+extension Browser {
+    func tabCommands(for tab: Tab, compact: Bool) -> [String: () -> Void] {
+        guard active === tab else { return [:] }
+        var choices: [String: () -> Void] = [:]
+        let peers = matching(tab)
+        if peers.count > 1 {
+            choices["sort-tabs-site"] = { self.sortTabs(byTitle: false) }
+            choices["sort-tabs-title"] = { self.sortTabs(byTitle: true) }
+            if peers.contains(where: { $0 !== tab && $0.pinID.isEmpty }) {
+                choices["close-other-tabs"] = { self.askForBatch(.others, at: tab) }
+                choices["close-duplicate-tabs"] = { self.askForBatch(.duplicates, at: tab) }
+            }
+            if replacementForUnload(tab) != nil {
+                choices["unload-tab"] = { self.unloading = tab }
+            }
+        }
+        if !compact && verticalTabs {
+            choices["sidebar-side"] = { self.sidebarRight.toggle() }
+        }
+        if !compact && !paneTabs.isEmpty {
+            for direction in PaneDirection.allCases {
+                let id = direction.rawValue
+                if let target = pane(towards: id) { choices[id] = { self.select(target) } }
+            }
+        }
+        #if os(macOS)
+        choices["mute-all-tabs"] = { self.toggleAllTabSound() }
+        #endif
+        choices["pause-all-media"] = {
+            for window in self.profile.browsers {
+                for item in window.tabs { item.existingView?.pauseAllMediaPlayback() }
+            }
+        }
+        guard !tab.hidden, showsSpaces else { return choices }
+        choices["copy-space-links"] = { self.copySpaceLinks() }
+        choices["export-spaces"] = { self.exportSpaces() }
+        choices["new-space"] = { self.editSpace(SpaceDraft()) }
+        choices["move-to-space"] = { self.choosingSpaceFor = tab }
+        for (index, space) in core.spaces.prefix(9).enumerated() {
+            choices["space-\(index + 1)"] = { self.showSpace(space) }
+        }
+        choices["new-pin-folder"] = { self.creatingPinFolder = true }
+        guard let page = tab.page, !tab.temporary, !SummitCore.isSyncAuthorization(page.address) else { return choices }
+        if tab.pinID.isEmpty {
+            choices["pin-tab"] = { self.pin(tab, favorite: false) }
+            choices["favorite-tab"] = { self.pin(tab, favorite: true) }
+        } else if let pin = core.pins.first(where: { $0.available && $0.page.pinID == tab.pinID && $0.page.container == tab.container }) {
+            choices["pin-tab"] = { self.pinChanged(self.core.unpin(tab.pinID)) }
+            choices["favorite-tab"] = {
+                self.pinChanged(self.core.movePin(tab.pinID, space: pin.favorite ? tab.space : "", favorite: !pin.favorite, parent: ""))
+            }
+            if pin.page.address != page.address {
+                choices["back-to-pin"] = { self.openPin(pin, reset: true) }
+            }
+        }
+        return choices
+    }
+
+    // The next tab in this strip, then the previous one. Another live
+    // pane cannot replace the page the user is trying to put to sleep.
+    func replacementForUnload(_ tab: Tab) -> Tab? {
+        guard active === tab, canReleasePage(tab) else { return nil }
+        let visible = Set(paneTabs)
+        let strip = matching(tab)
+        guard let index = strip.firstIndex(of: tab) else { return nil }
+        return strip.dropFirst(index + 1).first { !visible.contains($0) }
+            ?? strip.prefix(index).last { !visible.contains($0) }
+    }
+
+    func confirmUnload(_ tab: Tab) {
+        if active === tab {
+            guard let next = replacementForUnload(tab) else { return }
+            if paneTabs.contains(tab) { separate(tab, all: false) }
+            select(next)
+        }
+        unload(tab)
+    }
+}

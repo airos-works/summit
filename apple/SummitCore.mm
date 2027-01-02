@@ -13,6 +13,8 @@
 #include "core/PullToReload.h"
 #include "core/PrintPaper.h"
 #include "core/TabHygiene.h"
+#include "core/PlaceLinks.h"
+#include "core/SpaceLock.h"
 #include "core/WindowTabs.h"
 #include "core/TabOrganizer.h"
 #include "core/SyncPanel.h"
@@ -2364,6 +2366,41 @@ static std::string SpaceToEdit(SpaceMap& spaces, NSString *identifier)
         _profile.Visit(record);
     [self save];
 }
++ (BOOL)leftPin:(NSString *)target page:(NSString *)page
+{
+    return LeftPin(Native(target), Native(page));
+}
+
+static std::map<std::string, std::vector<PageRecord>> OpenSpacePages(const Profile& profile, NSArray<SummitPage *> *pages)
+{
+    std::map<std::string, std::vector<PageRecord>> result;
+    for (SummitPage *page in pages) {
+        if (page.temporary || page.pinID.length || SyncAuthorizationURL(Native(page.address))) continue;
+        auto id = Native(page.space);
+        if (!spacelock::MayShow(profile, id)) continue;
+        auto record = Record(page);
+        if ([page.title isEqual:page.address]) record.title = record.url;
+        record.tabName = Native(page.tabName);
+        result[id].push_back(std::move(record));
+    }
+    return result;
+}
+
+- (NSString *)spaceLinks:(NSString *)space pages:(NSArray<SummitPage *> *)pages
+{
+    auto id = Native(space);
+    if (!spacelock::MayShow(_profile, id)) return @"";
+    auto links = PinLinks(_profile, id);
+    for (auto& page : TabLinks(OpenSpacePages(_profile, pages)[id])) links.push_back(std::move(page));
+    return String(LinksMarkdown(links));
+}
+
+- (NSData *)exportSpaces:(NSArray<SummitPage *> *)pages
+{
+    auto html = SpacesFile(_profile, OpenSpacePages(_profile, pages));
+    return [NSData dataWithBytes:html.data() length:html.size()];
+}
+
 - (NSData *)exportBookmarks
 {
     auto html = WriteNetscapeBookmarks(_profile.bookmarks);
@@ -2820,6 +2857,8 @@ static std::string SpaceToEdit(SpaceMap& spaces, NSString *identifier)
 - (void)setSwitcherCards:(BOOL)value { _profile.tabPreferences.switcherCards = value; [self save]; }
 - (BOOL)addressInSidebar { return _profile.addressInSidebar; }
 - (void)setAddressInSidebar:(BOOL)value { _profile.addressInSidebar = value; [self save]; }
+- (BOOL)sidebarRight { return _profile.sidebarSide == "right"; }
+- (void)setSidebarRight:(BOOL)value { _profile.sidebarSide = value ? "right" : "left"; [self save]; }
 - (BOOL)verticalTabs { return _profile.verticalTabs; }
 - (BOOL)compactMode { return _profile.compactMode; }
 - (void)setCompactMode:(BOOL)value { _profile.compactMode = value; [self save]; }

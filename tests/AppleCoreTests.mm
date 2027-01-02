@@ -163,6 +163,8 @@ int main()
             CHECK(![opened findAddress:@"https://example.org/guide#/page" container:7 scope:core.switchToOpen]);
             core.newTabsNextToCurrent = YES;
             core.returnToOpener = YES;
+            CHECK(!core.sidebarRight);
+            core.sidebarRight = YES;
             core.verticalTabs = YES;
             core.compactMode = YES;
             core.verticalTabsWidth = 228;
@@ -279,7 +281,7 @@ int main()
             CHECK(!core.mutedSites.count);
 #endif
             CHECK([core.switchToOpen isEqual:@"all"]);
-            CHECK(core.verticalTabs && core.verticalTabsCollapsed && core.verticalTabsWidth == 228);
+            CHECK(core.sidebarRight && core.verticalTabs && core.verticalTabsCollapsed && core.verticalTabsWidth == 228);
             auto restored = core.windows.firstObject;
             CHECK(core.compactMode && core.windows.count == 2);
             CHECK(restored.focus && !restored.compact);
@@ -296,6 +298,24 @@ int main()
             auto frames = [layout panes:ids[1].longLongValue size:CGSizeMake(1000, 750)];
             CHECK(frames.count == 7 && frames[4].splitter);
             CHECK((frames[4].horizontal ? frames[4].frame.origin.y : frames[4].frame.origin.x) == 260);
+            auto first = ids[0].longLongValue;
+            CHECK([layout pane:first towards:@"pane-right"] == ids[1].longLongValue);
+            CHECK([layout pane:first towards:@"pane-down"] == ids[2].longLongValue);
+            CHECK([layout pane:ids[3].longLongValue towards:@"pane-up"] == ids[1].longLongValue);
+            CHECK([layout pane:ids[3].longLongValue towards:@"pane-left"] == ids[2].longLongValue);
+            CHECK(![layout pane:first towards:@"pane-left"] && ![layout pane:first towards:@"unknown"]);
+            const auto size = CGSizeMake(1000, 750);
+            CHECK(![layout equalize:first splitter:0 size:size] && ![layout equalize:first splitter:-4 size:size]);
+            CHECK([layout equalize:first splitter:-1 size:size]);
+            auto equal = [layout panes:first size:size];
+            CHECK(!CGRectEqualToRect(equal[4].frame, frames[4].frame) && [layout.undoName isEqual:@"Equalize Tiles"]);
+            auto version = layout.arrangementVersion;
+            CHECK(![layout equalize:first splitter:-1 size:size] && version == layout.arrangementVersion);
+            [layout restoreChange:NO];
+            CHECK(CGRectEqualToRect([layout panes:first size:size][4].frame, frames[4].frame));
+            [layout restoreChange:YES];
+            CHECK(CGRectEqualToRect([layout panes:first size:size][4].frame, equal[4].frame));
+            CHECK([layout follower:ids[1].longLongValue] == ids[2].longLongValue);
         }
         // Imported copies of a URL may have distinct identities and metadata.
         NSURL *library = [folder URLByAppendingPathComponent:@"BookmarkTree"];
@@ -850,6 +870,21 @@ int main()
             CHECK([core addPinFolder:@"Research" space:second.space favorite:YES]);
             second.pinID = [core pinPage:second favorite:NO privateMode:NO];
             CHECK(second.pinID.length == 32 && core.pins.count == 2);
+            auto visible = [[SummitPage alloc] initWithAddress:@"https://handle:example@work.test/a" title:@"Report"];
+            visible.tabName = @"Project";
+            auto temp = [[SummitPage alloc] initWithAddress:@"https://temporary.test/" title:@"Temp"];
+            temp.temporary = YES;
+            auto rows = @[visible, temp, auth, second];
+            for (SummitPage *page in rows) page.space = second.space;
+            NSString *markdown = [core spaceLinks:second.space pages:rows];
+            CHECK([markdown containsString:@"[Project](https://work.test/a)"] && ![markdown containsString:@"handle"]
+                && ![markdown containsString:@"temporary.test"] && ![markdown containsString:@"53682"]);
+            CHECK(![[core spaceLinks:@"home" pages:rows] containsString:@"Project"]);
+            NSString *html = [[NSString alloc] initWithData:[core exportSpaces:rows] encoding:NSUTF8StringEncoding];
+            CHECK([html containsString:@"Research"] && [html containsString:@"Project"] && ![html containsString:@"handle"]
+                && ![html containsString:@"temporary.test"] && ![html containsString:@"53682"]);
+            CHECK([SummitCore leftPin:@"https://work.test/a" page:@"https://work.test/b"]);
+            CHECK(![SummitCore leftPin:@"https://work.test/a" page:@"https://work.test/a#section"]);
             auto folderID = core.pins[0].page.pinID;
             CHECK([core movePin:second.pinID space:@"" favorite:YES parent:folderID]);
             CHECK([core renamePin:second.pinID title:@"Reading"]);

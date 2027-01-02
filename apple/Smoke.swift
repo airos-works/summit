@@ -313,8 +313,8 @@ extension Browser {
             view.mouseMoved(with: event)
         }
         compactMode = true
-        guard core.compactMode, !showTop, !showSide, edge(at: CGPoint(x: 2, y: 30)) == .side,
-              edge(at: CGPoint(x: 6, y: 6)) == nil else { throw CocoaError(.fileReadUnknown) }
+        guard core.compactMode, !showTop, !showSide, edge(at: CGPoint(x: 2, y: 30), width: 900) == .side,
+              edge(at: CGPoint(x: 6, y: 6), width: 900) == nil else { throw CocoaError(.fileReadUnknown) }
         try await wait("Compact Mode") { $0.width > initial.width + 100 }
         try move(3, 80)
         try move(60, 80)
@@ -324,6 +324,17 @@ extension Browser {
         try await wait("left edge") { $0.width == initial.width && revealed.contains(.side) }
         resetChrome()
         try await wait("concealed sidebar") { $0.width > initial.width + 100 }
+        let documents = pages.map(\.document)
+        tabCommands(for: active, compact: false)["sidebar-side"]?()
+        guard sidebarRight, edge(at: CGPoint(x: 2, y: 30), width: 900) == nil,
+              edge(at: CGPoint(x: 898, y: 30), width: 900) == .side,
+              let content = nativeWindow?.contentView, let tracking = tracker(content) else { throw CocoaError(.fileReadCorruptFile) }
+        try move(tracking.bounds.width - 3, 80)
+        try await wait("right edge") { $0.width == initial.width && $0.minX < initial.minX - 100 && revealed.contains(.side) }
+        guard pages.map(\.document) == documents else { throw CocoaError(.fileReadCorruptFile) }
+        sidebarRight = false
+        try await wait("concealed right sidebar") { $0.width > initial.width + 100 }
+        print("Compact Mode revealed both sidebar edges without reloading the grid")
         focusAddress = true
         func acceptingInput() -> Bool {
             guard let editor = nativeWindow?.firstResponder as? NSTextView else { return false }
@@ -331,8 +342,8 @@ extension Browser {
         }
         try await wait("sidebar address") { $0.width == initial.width && acceptingInput() }
         focusMode = true
-        guard !addressOnSide, !showSide, edge(at: CGPoint(x: 2, y: 30)) == nil,
-              edge(at: CGPoint(x: 30, y: 2)) == .top else { throw CocoaError(.fileReadUnknown) }
+        guard !addressOnSide, !showSide, edge(at: CGPoint(x: 2, y: 30), width: 900) == nil,
+              edge(at: CGPoint(x: 30, y: 2), width: 900) == .top else { throw CocoaError(.fileReadUnknown) }
         try await wait("Focus Mode") { $0.width > initial.width + 100 && abs($0.height - initial.height) < 6 }
         try move(80, 3)
         try await wait("top edge") { $0.height < initial.height - 20 && revealed.contains(.top) && !showSide }
@@ -680,6 +691,14 @@ extension Browser {
         privateAudioTab.toggleSiteMute()
         guard privateAudioTab.sound.siteMuted, privateAudioTab.view.summitMutedState() & 1 != 0,
               privateAudioTab.setTabMuted(false), core.siteMuted(page.address), page.sound.muted else { throw failure() }
+        tabCommands(for: privateAudioTab, compact: false)["mute-all-tabs"]?()
+        guard page.sound.muted, !page.sound.mutedByAll, mainPage.sound.mutedByAll, privateAudioTab.sound.mutedByAll,
+              mainPage.view.summitMutedState() & 1 != 0, privateAudioTab.setTabMuted(false),
+              privateAudioTab.setTabMuted(true) else { throw failure() }
+        small.toggleAllTabSound()
+        guard page.sound.muted, privateAudioTab.sound.muted, !privateAudioTab.sound.mutedByAll, !mainPage.sound.muted,
+              mainPage.view.summitMutedState() & 1 == 0 else { throw failure() }
+        print("Mute All Tabs preserved prior and later mutes across regular, private and small windows")
         close(privateAudioTab)
         select(mainPage)
         let unloaded = Tab(self, hidden: false)
@@ -1334,6 +1353,13 @@ extension Browser {
         guard batchTargets(.left, at: middle) == [left], batchTargets(.right, at: middle) == [right],
               batchTargets(.others, at: middle) == [left, right],
               batchTargets(.duplicates, at: right) == [left] else { throw CocoaError(.fileReadCorruptFile) }
+        let choices = tabCommands(for: right, compact: false)
+        guard choices["pin-tab"] == nil, choices["move-to-space"] == nil, choices["new-space"] == nil,
+              choices["space-1"] == nil, choices["new-pin-folder"] == nil, choices["close-other-tabs"] != nil,
+              choices["unload-tab"] != nil, replacementForUnload(right) === middle,
+              tabCommands(for: middle, compact: false).isEmpty,
+              addressCommands("Close Duplicate Tabs", for: right, compact: false).first?.identifier == "close-duplicate-tabs"
+        else { throw CocoaError(.fileReadNoPermission) }
         let stale = TabBatch(.left, middle, [left])
         await applyBatch(TabBatch(.unload, right, [left]))
         guard left.unloaded, left.existingView == nil else { throw CocoaError(.fileReadUnknown) }
@@ -2898,7 +2924,11 @@ extension Browser {
               groupMembers(group) == [page, other] else { throw CocoaError(.fileReadCorruptFile) }
         restoreLayout(redo: true)
         guard page.space == study.identifier, layout.tiles(page.number).isEmpty else { throw CocoaError(.fileReadCorruptFile) }
-        showSpace(study)
+        guard let index = core.spaces.firstIndex(where: { $0.identifier == study.identifier }),
+              addressCommands("Go to Space \(index + 1)", for: active, compact: false).first?.identifier == "space-\(index + 1)" else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        tabCommands(for: active, compact: false)["space-\(index + 1)"]?()
         guard active === page, web === page.existingView, page.document == document, web.canGoBack,
               page.container == container, web.configuration.websiteDataStore === store,
               try await web.evaluateJavaScript("document.querySelector('textarea').value") as? String == "work in progress"
@@ -3253,6 +3283,17 @@ extension Browser {
         _ = try await waitForWidth("restore") { abs($0 - originalWidth) < 2 }
         print("iPad vertical tabs kept four pages live through sidebar changes", originalWidth, narrow, wide, folded)
         #endif
+        let expected = [("pane-left", 2), ("pane-up", 0), ("pane-right", 1), ("pane-down", 3)]
+        guard pane(towards: "pane-down") == nil, pane(towards: "pane-right") == nil,
+              tabCommands(for: active, compact: true)["pane-left"] == nil,
+              addressCommands("Pane on the Left", for: active, compact: false).first?.identifier == "pane-left" else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        for (id, index) in expected {
+            tabCommands(for: active, compact: false)[id]?()
+            guard active === pages[index], paneTabs == pages else { throw CocoaError(.fileReadCorruptFile) }
+        }
+        print("Directional commands selected four adjacent panes without wrapping")
         selectPane(previous: false)
         guard active === pages.first else { throw CocoaError(.fileReadUnknown) }
         layout.follow(active.number)

@@ -449,6 +449,9 @@ final class Browser: NSObject, ObservableObject {
     @Published var engineDraft: EngineDraft?
     @Published var groupEditor: GroupEditor?
     @Published var spaceEditor: SpaceDraft?
+    @Published var choosingSpaceFor: Tab?
+    @Published var creatingPinFolder = false
+    @Published var spaceExport: BookmarkFile?
     @Published var removingSpace: SummitSpace?
     @Published var bookmarkEditor: BookmarkDraft?
     @Published var deletingBookmark: SummitBookmark?
@@ -469,6 +472,18 @@ final class Browser: NSObject, ObservableObject {
         set {
             core.verticalTabs = newValue
             for window in profile.browsers { window.objectWillChange.send() }
+        }
+    }
+    var sidebarRight: Bool {
+        get { core.sidebarRight }
+        set {
+            core.sidebarRight = newValue
+            for window in profile.browsers {
+                #if os(macOS)
+                window.revealed.remove(.side)
+                #endif
+                window.objectWillChange.send()
+            }
         }
     }
     func changeSidebar(collapsed: Bool, width: CGFloat? = nil) {
@@ -1130,8 +1145,11 @@ final class Browser: NSObject, ObservableObject {
     }
 
     func canUnload(_ tab: Tab) -> Bool {
-        guard tabs.contains(where: { $0 === tab }), tab !== active, !paneTabs.contains(tab),
-              let view = tab.existingView, let page = tab.page, !tab.loading, !view.isLoading,
+        tab !== active && !paneTabs.contains(tab) && canReleasePage(tab)
+    }
+
+    func canReleasePage(_ tab: Tab) -> Bool {
+        guard tabs.contains(where: { $0 === tab }), let view = tab.existingView, let page = tab.page, !tab.loading, !view.isLoading,
               !SummitCore.isSyncAuthorization(page.address), tab.pendingLoad == nil,
               !tab.reader, tab.failure == nil, !tab.postPage, view.fullscreenState == .notInFullscreen,
               tab.dialog == nil, tab.fieldPrompt == nil, resend?.tab !== tab, view.cameraCaptureState == .none,
@@ -1459,15 +1477,16 @@ final class Browser: NSObject, ObservableObject {
 
     enum LinkFormat { case address, clean, markdown, highlight }
 
+    func copy(_ value: String) {
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        #else
+        UIPasteboard.general.string = value
+        #endif
+    }
+
     func copyLink(_ format: LinkFormat, from target: Tab? = nil) {
-        func copy(_ value: String) {
-            #if os(macOS)
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(value, forType: .string)
-            #else
-            UIPasteboard.general.string = value
-            #endif
-        }
         #if os(macOS)
         if format == .address, let target {
             let addresses = selectedAddresses(at: target)

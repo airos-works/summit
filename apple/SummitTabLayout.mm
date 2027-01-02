@@ -378,6 +378,28 @@ CGRect Bounds(TileRect r) { return CGRectMake(r.left, r.top, r.Width(), r.Height
     auto* layout = _model.TilingOf(tab);
     return layout ? NextTile(*layout, tab, previous ? -1 : 1) : 0;
 }
+- (int64_t)pane:(int64_t)tab towards:(NSString *)command
+{
+    auto* layout = _model.TilingOf(tab);
+    if (!layout) return 0;
+    if ([command isEqual:@"pane-left"]) return TileTowards(*layout, tab, TileSide::Left);
+    if ([command isEqual:@"pane-right"]) return TileTowards(*layout, tab, TileSide::Right);
+    if ([command isEqual:@"pane-up"]) return TileTowards(*layout, tab, TileSide::Top);
+    if ([command isEqual:@"pane-down"]) return TileTowards(*layout, tab, TileSide::Bottom);
+    return 0;
+}
+- (BOOL)equalize:(int64_t)tab splitter:(int64_t)number size:(CGSize)size
+{
+    auto* layout = _model.TilingOf(tab);
+    if (!layout) return NO;
+    auto gaps = TileSplitters(*layout, Area(size), kTileGap);
+    if (number >= 0 || number < -int64_t(gaps.size())) return NO;
+    auto adjusted = *layout;
+    if (!EqualizeTiles(adjusted, gaps[size_t(-number - 1)])) return NO;
+    [self noteChange:@"Equalize Tiles"];
+    *layout = std::move(adjusted);
+    return YES;
+}
 - (int64_t)follower:(int64_t)tab
 {
     auto* layout = _model.TilingOf(tab);

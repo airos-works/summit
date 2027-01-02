@@ -43,6 +43,23 @@ struct PinForm: View {
 }
 #endif
 
+struct PinFolderPrompt: ViewModifier {
+    @ObservedObject var browser: Browser
+    @State private var title = ""
+    func body(content: Content) -> some View {
+        content.alert("New Pin Folder", isPresented: $browser.creatingPinFolder) {
+            TextField("Name", text: $title)
+            Button("Cancel", role: .cancel) { title = "" }
+            Button("Save") {
+                if !browser.active.hidden && browser.showsSpaces {
+                    browser.pinChanged(browser.core.addPinFolder(title, space: browser.active.space, favorite: false))
+                }
+                title = ""
+            }.disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+}
+
 // A pin is shared across windows. It needs a web view only when opened.
 struct PinList: View {
     @ObservedObject var browser: Browser

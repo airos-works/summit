@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SpaceDraft: Identifiable {
     let id = UUID()
@@ -8,6 +9,28 @@ struct SpaceDraft: Identifiable {
 }
 
 extension Browser {
+    var spacePages: [SummitPage] {
+        profile.browsers.filter { !$0.smallWindow && !$0.privateWindow }.flatMap { window in
+            window.tabs.compactMap { tab -> SummitPage? in
+                guard !tab.hidden, !tab.temporary, tab.pinID.isEmpty, !tab.loading,
+                      tab.failure == nil, !SummitCore.isSyncAuthorization(tab.address) else { return nil }
+                return tab.page
+            }
+        }
+    }
+
+    func copySpaceLinks() {
+        guard showsSpaces, !active.hidden else { return }
+        let links = core.spaceLinks(active.space, pages: spacePages)
+        if links.isEmpty { notice = "There are no links to copy." }
+        else { copy(links) }
+    }
+
+    func exportSpaces() {
+        guard showsSpaces, !active.hidden else { return }
+        spaceExport = BookmarkFile(data: core.exportSpaces(spacePages))
+    }
+
     func editSpace(_ draft: SpaceDraft) {
         panel = nil
         spaceEditor = draft
@@ -25,6 +48,16 @@ struct SpaceDialogs: ViewModifier {
     @ObservedObject var browser: Browser
     func body(content: Content) -> some View {
         content
+            .fileExporter(isPresented: Binding(get: { browser.spaceExport != nil },
+                set: { if !$0 { browser.spaceExport = nil } }), document: browser.spaceExport,
+                contentType: .html, defaultFilename: "Summit Spaces") { result in
+                if case .failure(let error) = result { browser.notice = error.localizedDescription }
+            }
+            .confirmationDialog("Move Tab to Space", isPresented: Binding(
+                get: { browser.choosingSpaceFor != nil }, set: { if !$0 { browser.choosingSpaceFor = nil } }),
+                titleVisibility: .visible, presenting: browser.choosingSpaceFor) { tab in
+                SpaceDestinations(browser: browser, tab: tab)
+            }
             .sheet(item: $browser.spaceEditor) { draft in
                 if draft.theme, let space = draft.space { SpaceThemeForm(browser: browser, space: space) }
                 else { SpaceForm(browser: browser, draft: draft) }
@@ -159,14 +192,24 @@ struct MoveToSpace: View {
     @ObservedObject var tab: Tab
     var body: some View {
         if browser.canMoveToSpace(tab) {
-            let favorite = !tab.pinID.isEmpty && browser.core.pins.contains { $0.page.pinID == tab.pinID && $0.favorite }
             Menu("Move Tab to Space", systemImage: "square.stack.3d.up") {
-                ForEach(browser.core.spaces.filter { favorite || $0.identifier != tab.space }, id: \.identifier) { space in
-                    Button("\(space.mark)  \(space.name)") { browser.move(tab, toSpace: space.identifier) }
-                }
-                Divider()
-                Button("New Space…", systemImage: "plus") { browser.editSpace(SpaceDraft(moving: tab)) }
+                SpaceDestinations(browser: browser, tab: tab)
             }
+        }
+    }
+}
+
+private struct SpaceDestinations: View {
+    @ObservedObject var browser: Browser
+    @ObservedObject var tab: Tab
+    var body: some View {
+        let favorite = !tab.pinID.isEmpty && browser.core.pins.contains { $0.page.pinID == tab.pinID && $0.favorite }
+        ForEach(browser.core.spaces.filter { favorite || $0.identifier != tab.space }, id: \.identifier) { space in
+            Button("\(space.mark)  \(space.name)") { browser.move(tab, toSpace: space.identifier) }
+        }
+        Divider()
+        Button("New Space…", systemImage: "plus") {
+            if browser.canMoveToSpace(tab) { browser.editSpace(SpaceDraft(moving: tab)) }
         }
     }
 }
@@ -214,6 +257,10 @@ struct SpaceMenuItems: View {
         #endif
         Button("New Space…") { browser.editSpace(SpaceDraft()) }
         Menu("Current Space") { SpaceActions(browser: browser, space: browser.activeSpace) }
+        if !browser.active.hidden {
+            Button("Copy Links of This Space") { browser.copySpaceLinks() }
+            Button("Export Spaces…") { browser.exportSpaces() }
+        }
     }
 }
 

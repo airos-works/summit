@@ -128,6 +128,7 @@ struct BrowserView: View {
                 Button(request.question.confirm, role: .destructive) { request.answer(true) }
             } message: { request in Text(request.question.message) }
             .modifier(SpaceDialogs(browser: browser))
+            .modifier(PinFolderPrompt(browser: browser))
             .modifier(LiveFolderSheet(browser: browser))
             .sheet(item: $browser.feedSheet) { FeedReader(sheet: $0) }
             .sheet(item: $browser.tweakPanel) { PageTweaks(panel: $0) }
@@ -260,7 +261,11 @@ extension Browser {
             available.append("device-tabs")
             if canReopen { available.append("reopen-closed-tab") }
         }
-        return core.commands(text, available: available, page: tab.page != nil, privateMode: tab.hidden)
+        available += tabCommands(for: tab, compact: compact).keys
+        return core.commands(text, available: available, page: tab.page != nil, privateMode: tab.hidden).filter {
+            // Avoid scanning every page for duplicates on every keystroke.
+            $0.identifier != "close-duplicate-tabs" || !batchTargets(.duplicates, at: tab).isEmpty
+        }
     }
 }
 
@@ -286,7 +291,7 @@ private struct Chrome: View {
     @State private var dismissedSuggestions = false
     @State private var site: SummitSiteSearch?
     #if os(macOS)
-    @State private var pageOrigin = CGPoint.zero
+    @State private var pageFrame = CGRect.zero
     @FocusState private var finding: Bool
     #else
     @State private var sharedAddress: SharedAddress?
@@ -314,8 +319,8 @@ private struct Chrome: View {
         #endif
     }
 
-    var body: some View {
-        HStack(spacing: 0) {
+    @Environment(\.layoutDirection) private var direction
+    @ViewBuilder private var sidebar: some View {
             #if os(macOS)
             if browser.showSide {
                 VerticalTabs(browser: browser) {
@@ -337,12 +342,21 @@ private struct Chrome: View {
                     .buttonStyle(.borderless)
             }
             #endif
+    }
+
+    var body: some View {
+        // Keep the page subtree in the same SwiftUI slot when moving the
+        // sidebar. The profile stores a physical side, even in RTL locales.
+        let trailing = browser.sidebarRight != (direction == .rightToLeft)
+        HStack(spacing: 0) {
+            if !trailing { sidebar }
             toolbarAndPages
+            if trailing { sidebar }
         }
         #if os(macOS)
         .coordinateSpace(name: "browserChrome")
         .background {
-            if browser.autoHide { ChromePointer(browser: browser, pageOrigin: pageOrigin) }
+            if browser.autoHide { ChromePointer(browser: browser, pageFrame: pageFrame) }
         }
         #else
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
@@ -362,9 +376,9 @@ private struct Chrome: View {
             if editing && !dismissedSuggestions { suggestions }
         }
         #if os(macOS)
-        .onGeometryChange(for: CGPoint.self) { proxy in
-            proxy.frame(in: .named("browserChrome")).origin
-        } action: { pageOrigin = $0 }
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .named("browserChrome"))
+        } action: { pageFrame = $0 }
         #endif
     }
 
@@ -769,7 +783,7 @@ private struct Chrome: View {
         case "downloads": browser.panel = .downloads
         case "extensions": browser.panel = .extensions
         case "device-tabs": browser.panel = .sync
-        default: break
+        default: browser.tabCommands(for: tab, compact: compact)[command.identifier]?()
         }
     }
 
@@ -1124,7 +1138,7 @@ private struct UnloadConfirmation: ViewModifier {
         content.confirmationDialog("Unload this tab?", isPresented: Binding(
             get: { browser.unloading != nil && (browser.panel == .tabs) == inTabs },
             set: { if !$0 { browser.unloading = nil } }), presenting: browser.unloading) { item in
-            Button("Unload", role: .destructive) { browser.unload(item) }
+            Button("Unload", role: .destructive) { browser.confirmUnload(item) }
         } message: { item in
             Text("Selecting “" + item.label + "” will reload the page. Unsaved changes may be lost and media playback will stop.")
         }
@@ -1673,6 +1687,7 @@ private struct LibraryPanel: View {
                 verticalToggle
                 #if os(macOS)
                 Toggle("Bookmarks Bar", isOn: browser.barBinding)
+                Toggle("Sidebar on the Right", isOn: $browser.sidebarRight).disabled(!browser.verticalTabs)
                 Toggle("Show the address field in the sidebar", isOn: preference(\.addressInSidebar))
                     .disabled(!browser.verticalTabs)
                 Toggle("Show tab details on hover", isOn: preference(\.hoverCards))
@@ -1694,6 +1709,7 @@ private struct LibraryPanel: View {
                 }
                 #else
                 if UIDevice.current.userInterfaceIdiom == .pad && browser.verticalTabs {
+                    Toggle("Sidebar on the Right", isOn: $browser.sidebarRight)
                     Toggle("Bookmarks in Sidebar", isOn: browser.barBinding)
                 }
                 Toggle("Switch to an open page", isOn: Binding(
@@ -1847,6 +1863,8 @@ struct BrowserCommands: Commands {
                 if browser.showsSpaces { Menu("Spaces") { SpaceMenuItems(browser: browser) } }
                 Toggle("Vertical Tabs", isOn: Binding(get: { browser.verticalTabs }, set: { browser.verticalTabs = $0 }))
                     .keyboardShortcut("v", modifiers: [.command, .option])
+                Toggle("Sidebar on the Right", isOn: Binding(get: { browser.sidebarRight }, set: { browser.sidebarRight = $0 }))
+                    .disabled(!browser.verticalTabs)
                 Button(browser.core.verticalTabsCollapsed ? "Expand Sidebar" : "Collapse Sidebar") {
                     browser.changeSidebar(collapsed: !browser.core.verticalTabsCollapsed)
                 }.keyboardShortcut("b", modifiers: [.command, .option]).disabled(!browser.verticalTabs)
@@ -1892,6 +1910,13 @@ struct BrowserCommands: Commands {
                 Divider()
                 Menu("Tiling") {
                     TilingMenu(browser: browser, tab: browser.active)
+                    if !browser.paneTabs.isEmpty {
+                        ForEach(PaneDirection.allCases, id: \.self) { direction in
+                            Button(direction.label) {
+                                if let target = browser.pane(towards: direction.rawValue) { browser.select(target) }
+                            }.disabled(browser.pane(towards: direction.rawValue) == nil)
+                        }
+                    }
                     Button("Next Tile") { browser.selectPane(previous: false) }
                         .keyboardShortcut("]", modifiers: [.command, .option]).disabled(browser.paneTabs.isEmpty)
                     Button("Previous Tile") { browser.selectPane(previous: true) }

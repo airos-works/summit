@@ -7,6 +7,7 @@ struct TabSound: Equatable {
     var site = ""
     var siteMuted = false
     var muted = false
+    var mutedByAll = false
     var audible = false
 }
 
@@ -21,7 +22,10 @@ extension Tab {
         next.siteMuted = rule
         // An exception to a site mute lasts through same-site navigation.
         // An independent tab mute also survives ordinary site changes.
-        if rule || sound.siteMuted { next.muted = rule }
+        if rule || sound.siteMuted {
+            next.muted = rule
+            next.mutedByAll = false
+        }
         updateSound(next, retryAfterCapture: true)
     }
 
@@ -57,9 +61,10 @@ extension Tab {
     }
 
     @discardableResult
-    func setTabMuted(_ muted: Bool) -> Bool {
+    func setTabMuted(_ muted: Bool, byAll: Bool = false) -> Bool {
         var next = sound
         next.muted = muted
+        next.mutedByAll = muted && byAll
         return updateSound(next)
     }
 
@@ -72,6 +77,7 @@ extension Tab {
             soundRetry = nil
         } else {
             next.muted = sound.muted
+            next.mutedByAll = sound.mutedByAll
             // Camera and microphone have KVO, but display and system audio
             // can finish independently. Retry only a pending profile rule.
             if retryAfterCapture {
@@ -104,6 +110,22 @@ extension Tab {
             return
         }
         BrowserProfile.shared.soundRulesChanged()
+    }
+}
+
+extension Browser {
+    func toggleAllTabSound() {
+        // Ownership travels with a tab across windows. Undo leaves preexisting
+        // mutes and subsequent per-tab overrides alone.
+        let pages = profile.browsers.flatMap(\.tabs)
+        let undo = pages.contains { $0.sound.mutedByAll }
+        for item in pages {
+            if undo {
+                if item.sound.mutedByAll { item.setTabMuted(false) }
+            } else if !item.sound.muted && item.existingView != nil {
+                item.setTabMuted(true, byAll: true)
+            }
+        }
     }
 }
 

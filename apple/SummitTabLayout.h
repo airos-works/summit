@@ -104,6 +104,8 @@ typedef struct {
 - (void)untile:(int64_t)number all:(BOOL)all;
 - (NSArray<NSNumber *> *)tiles:(int64_t)number;
 - (int64_t)neighbor:(int64_t)tab previous:(BOOL)previous;
+- (int64_t)pane:(int64_t)tab towards:(NSString *)command;
+- (BOOL)equalize:(int64_t)tab splitter:(int64_t)splitter size:(CGSize)size;
 - (int64_t)follower:(int64_t)tab;
 - (void)follow:(int64_t)tab;
 - (void)follow:(int64_t)tab withPage:(int64_t)page;

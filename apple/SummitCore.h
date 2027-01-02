@@ -493,6 +493,7 @@ typedef NS_ENUM(NSInteger, SummitLiveFilter) {
 
 + (NSArray<NSNumber *> *)openTabs:(NSArray<SummitPage *> *)pages matching:(NSString *)typed limit:(NSUInteger)limit;
 @property(nonatomic) BOOL verticalTabs;
+@property(nonatomic) BOOL sidebarRight;
 @property(nonatomic) BOOL compactMode;
 @property(nonatomic) BOOL verticalTabsCollapsed;
 @property(nonatomic) NSInteger verticalTabsWidth;
@@ -522,6 +523,9 @@ typedef NS_ENUM(NSInteger, SummitLiveFilter) {
 - (void)markReading:(NSString *)address read:(BOOL)read;
 - (void)removeReading:(NSString *)url;
 - (void)clearHistory;
++ (BOOL)leftPin:(NSString *)target page:(NSString *)page;
+- (NSString *)spaceLinks:(NSString *)space pages:(NSArray<SummitPage *> *)pages;
+- (NSData *)exportSpaces:(NSArray<SummitPage *> *)pages;
 - (NSData *)exportBookmarks;
 - (NSString *)importBookmarks:(NSURL *)file;
 - (double)zoom:(NSString *)url;

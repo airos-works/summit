@@ -118,6 +118,13 @@ extension Browser {
         layout.members(group).compactMap { tabByID($0.int64Value) }.filter { $0.space == active.space }
     }
 
+    // The shared edge test handles uneven rows and custom splits. Unlike
+    // Next Tile, these actions stop at the outside edge of the layout.
+    func pane(towards command: String) -> Tab? {
+        let id = layout.pane(active.number, towards: command)
+        return id == 0 ? nil : paneTabs.first { $0.number == id }
+    }
+
     func selectPane(previous: Bool) {
         if let tab = tabByID(layout.neighbor(active.number, previous: previous)) { select(tab) }
     }
@@ -683,16 +690,18 @@ struct VerticalTabs<Header: View>: View {
         browser.changeSidebar(collapsed: width < collapseAt, width: width < collapseAt ? nil : limited(width))
     }
     private func proposed(_ drag: DragGesture.Value) -> CGFloat {
-        initial + (direction == .rightToLeft ? -drag.translation.width : drag.translation.width)
+        initial + (browser.sidebarRight ? -drag.translation.width : drag.translation.width)
     }
     var body: some View {
         let actual = dragging ?? initial
         let collapsed = actual < collapseAt
+        let trailing = browser.sidebarRight != (direction == .rightToLeft)
         HStack(spacing: 0) {
+            if trailing { handle(collapsed, actual) }
             VStack(spacing: 8) {
                 HStack {
                     Button { browser.changeSidebar(collapsed: !folded) } label: {
-                        Image(systemName: folded ? "sidebar.leading" : "sidebar.left")
+                        Image(systemName: browser.sidebarRight ? "sidebar.right" : "sidebar.left")
                             .frame(width: 26, height: 28)
                     }
                     .help(folded ? "Expand Sidebar" : "Collapse Sidebar")
@@ -746,6 +755,11 @@ struct VerticalTabs<Header: View>: View {
             }.padding(6)
             .frame(width: collapsed ? 46 : limited(actual))
             .modifier(SpaceBackground(space: browser.showsSpaces ? browser.activeSpace : nil))
+            if !trailing { handle(collapsed, actual) }
+        }
+    }
+
+    private func handle(_ collapsed: Bool, _ actual: CGFloat) -> some View {
             Rectangle().fill(Color.secondary.opacity(0.18))
                 #if os(macOS)
                 .frame(width: 4)
@@ -768,7 +782,6 @@ struct VerticalTabs<Header: View>: View {
                 .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { dragging = proposed($0) }
                     .onEnded { dragging = nil; resize(proposed($0)) })
-        }
     }
 }
 
@@ -777,6 +790,13 @@ struct PaneDivider: View {
     let pane: SummitPane
     let size: CGSize
     @State private var resizing = false
+
+    private func equalize() {
+        if !resizing && browser.layout.equalize(browser.active.number, splitter: pane.number, size: size) {
+            browser.layoutChanged()
+        }
+    }
+
     var body: some View {
         Rectangle().fill(Color.secondary.opacity(0.18)).contentShape(Rectangle())
             #if os(macOS)
@@ -785,6 +805,9 @@ struct PaneDivider: View {
                 else { NSCursor.pop() }
             }
             #endif
+            .accessibilityLabel(pane.horizontal ? "Horizontal tile divider" : "Vertical tile divider")
+            .accessibilityAction(named: "Equalize Tiles", equalize)
+            .simultaneousGesture(TapGesture(count: 2).onEnded { equalize() })
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("SummitPanes"))
                 .onChanged { value in
                     if !resizing {
